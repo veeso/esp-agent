@@ -134,6 +134,45 @@ fn firmware_home_runs_the_serial_walkthrough() {
 }
 
 #[test]
+fn empty_line_cancels_both_questions() {
+    let mut knowledge = Knowledge::new(Embedder::new(TINY));
+    knowledge.extend(home::EXAMPLES);
+    let mut agent = Agent::builder(TINY, &knowledge).context(2).build().unwrap();
+    let mut home = home::Home::new();
+    let empty = console::SubmittedLine::Complete(String::new());
+
+    assert_eq!(home.respond(&mut agent, &empty), None);
+    assert!(say(&mut home, &mut agent, "Dim the lamp").starts_with("Which lamp"));
+    assert_eq!(
+        home.respond(&mut agent, &empty).as_deref(),
+        Some("Okay, never mind.")
+    );
+    assert_eq!(
+        say(&mut home, &mut agent, "The desk one"),
+        "Sorry, I did not understand. Try \"Turn on the lamp\"."
+    );
+    assert_eq!(
+        say(&mut home, &mut agent, "Dim desk lamp"),
+        "To what brightness?"
+    );
+    assert_eq!(
+        home.respond(&mut agent, &empty).as_deref(),
+        Some("Okay, never mind.")
+    );
+    assert_eq!(
+        say(&mut home, &mut agent, "37 percent"),
+        "Sorry, I did not understand. Try \"Turn on the lamp\"."
+    );
+    assert_eq!(home.state(home::DESK), Some((false, 100)));
+    assert_eq!(
+        say(&mut home, &mut agent, "Turn it on"),
+        "The desk lamp is on."
+    );
+    assert_eq!(home.state(home::DESK), Some((true, 100)));
+    assert_eq!(home.state(home::FLOOR), Some((false, 100)));
+}
+
+#[test]
 fn brightness_question_belongs_to_one_session() {
     let mut knowledge = Knowledge::new(Embedder::new(TINY));
     knowledge.extend(home::EXAMPLES);
