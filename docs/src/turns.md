@@ -19,6 +19,9 @@ original input, including every argument, before returning a command.
 
 ## The handler
 
+- `cancels` tells whether the input is a [cancel phrase](#cancel-phrases). The
+  agent asks before `parse`, and the default accepts nothing.
+- `on_cancel` is an optional place to clean up firmware state after a cancel.
 - `parse` extracts a `Command` with an action and a `TargetSelector`.
   `Explicit` carries a device name, alias, or group. `Previous` refers to
   the target of the last successful command, as in “dim it”.
@@ -47,6 +50,7 @@ original input, including every argument, before returning a command.
 | `Clarify`      | Ask the user to choose one of the returned targets.               |
 | `NeedTarget`   | Ask for a complete command with a more specific target.           |
 | `Unrecognized` | The input did not parse as a command, and no question is pending. |
+| `Cancelled`    | The user said a cancel phrase. Any question is already dropped.   |
 
 ## Conversation memory
 
@@ -99,6 +103,43 @@ Okay, never mind.
 > The desk one
 Sorry, I did not understand. Try "Turn on the lamp".
 ```
+
+### Cancel phrases
+
+A user can also end a question by saying so. Declare the phrases next to the
+commands:
+
+```rust
+{{#include ../../crates/esp-agent/tests/vocabulary.rs:actions}}
+```
+
+When the input is one of them, the agent drops any pending question, keeps the
+remembered targets, and dispatches nothing. It then calls `on_cancel` with the
+action of the dropped question, or `None`, and returns `Cancelled`, even when no
+question was pending. A cancel phrase wins over a command with the same text.
+
+> **Note:** the agent has already dropped its question when `on_cancel` runs. Do
+> not call `Agent::cancel` or `Agent::forget` from the hook or when you handle
+> `Cancelled`: `forget` would also drop the remembered targets. Clean up only
+> state that your firmware owns.
+
+The home assistant firmware uses `on_cancel` to drop its
+[brightness question](#a-question-that-the-firmware-owns), as its
+[handler](#example-with-the-home-assistant) shows.
+
+```text
+> Dim the lamp
+Which lamp, the desk lamp or the floor lamp?
+> Never mind
+Okay, never mind.
+> Dim desk lamp
+To what brightness?
+> Cancel
+Okay, never mind.
+```
+
+With the generated `CommandHandler`, pass a closure to `with_cancel` instead of
+writing `on_cancel`.
 
 ## Declare the vocabulary instead
 

@@ -2,6 +2,7 @@
 //! replace it at run time, and the handler adapter.
 
 use core::fmt;
+use core::marker::PhantomData;
 
 use crate::catalog::{TargetCatalog, TargetLookup, trim_target_suffix};
 use crate::context::{Command, TargetId, TargetMatch, TargetSelector, TurnHandler};
@@ -27,6 +28,9 @@ use crate::runtime_vocabulary::RuntimeVocabulary;
 /// declined as ambiguous. Variants without `#[command]` are skipped, so handwritten code
 /// can construct them.
 ///
+/// `#[commands(cancel("cancel", "never mind"))]` on the enum declares the phrases that
+/// cancel a pending question, which [`CANCEL`](Self::CANCEL) holds.
+///
 /// The derive also implements [`NamedActions`](crate::NamedActions), so that a
 /// [`RuntimeVocabulary`] can spell the same variants by name.
 ///
@@ -36,7 +40,7 @@ use crate::runtime_vocabulary::RuntimeVocabulary;
 ///
 /// ```rust,ignore
 /// #[derive(TurnCommands)]
-/// #[commands(previous = "it")]
+/// #[commands(previous = "it", cancel("cancel", "never mind"))]
 /// enum Action {
 ///     #[command("turn on {target}", "turn {target} on")]
 ///     TurnOn,
@@ -47,6 +51,12 @@ use crate::runtime_vocabulary::RuntimeVocabulary;
 /// }
 /// ```
 pub trait TurnCommands: Sized {
+    /// The phrases that cancel, normalized.
+    ///
+    /// [`handler`](Self::handler) and [`Vocabulary::derived`] match them against the whole
+    /// input, ignoring ASCII case, outer whitespace, and trailing sentence punctuation.
+    const CANCEL: &'static [&'static str] = &[];
+
     /// Extracts the command that spells all of `input`, or returns `None`.
     ///
     /// This is the same parser that [`handler`](Self::handler) uses, so a handwritten
@@ -74,7 +84,7 @@ pub trait TurnCommands: Sized {
     {
         Handler {
             catalog,
-            parse: Self::parse_command,
+            parse: Derived::<Self>(PhantomData),
             dispatch,
         }
     }
@@ -93,13 +103,28 @@ type Parser<T> = for<'a> fn(&'a str) -> Option<Command<'a, T>>;
 /// [`Vocabulary::new`] can allocate.
 pub struct Vocabulary<T> {
     parse: Parser<T>,
+    cancel: &'static [&'static str],
 }
 
 impl<T> Vocabulary<T> {
     /// Wraps a parser that extracts the command spelled by all of its input.
     #[must_use]
     pub const fn new(parse: fn(&str) -> Option<Command<'_, T>>) -> Self {
-        Self { parse }
+        Self { parse, cancel: &[] }
+    }
+
+    /// Replaces the phrases that cancel, which are none by default.
+    ///
+    /// The input is trimmed like it is for other phrases and then compared with each of
+    /// `phrases`, ignoring ASCII case. [`vocabulary!`](crate::vocabulary) normalizes and
+    /// checks its `cancel` phrases at build time, while this method does not: a phrase
+    /// with outer whitespace or trailing sentence punctuation never matches.
+    #[must_use]
+    pub const fn with_cancel(self, phrases: &'static [&'static str]) -> Self {
+        Self {
+            parse: self.parse,
+            cancel: phrases,
+        }
     }
 
     /// Extracts the command that spells all of `input`, or returns `None`.
@@ -107,16 +132,23 @@ impl<T> Vocabulary<T> {
     pub fn parse<'a>(&self, input: &'a str) -> Option<Command<'a, T>> {
         (self.parse)(input)
     }
+
+    /// Returns whether all of `input` is one of the cancel phrases.
+    #[must_use]
+    pub fn cancels(&self, input: &str) -> bool {
+        is_cancel(self.cancel.iter().copied(), input)
+    }
 }
 
 impl<T: TurnCommands> Vocabulary<T> {
-    /// Wraps the action's [`TurnCommands::parse_command`] as a vocabulary.
+    /// Wraps the action's [`TurnCommands::parse_command`] and [`TurnCommands::CANCEL`] as a
+    /// vocabulary.
     ///
     /// Pass it to [`CommandHandler::new`] to start with that parser, or to
     /// [`CommandHandler::set_vocabulary`] to restore it after switching languages.
     #[must_use]
     pub const fn derived() -> Self {
-        Self::new(T::parse_command)
+        Self::new(T::parse_command).with_cancel(T::CANCEL)
     }
 }
 
@@ -141,7 +173,7 @@ impl<T> fmt::Debug for Vocabulary<T> {
 pub struct ActiveVocabulary<T>(Source<T>);
 
 enum Source<T> {
-    Compiled(Parser<T>),
+    Compiled(Vocabulary<T>),
     Runtime(RuntimeVocabulary<T>),
 }
 
@@ -150,15 +182,24 @@ impl<T> ActiveVocabulary<T> {
     #[must_use]
     pub fn parse<'a>(&self, input: &'a str) -> Option<Command<'a, T>> {
         match &self.0 {
-            Source::Compiled(parse) => parse(input),
+            Source::Compiled(words) => words.parse(input),
             Source::Runtime(words) => words.parse(input),
+        }
+    }
+
+    /// Returns whether all of `input` is one of the cancel phrases.
+    #[must_use]
+    pub fn cancels(&self, input: &str) -> bool {
+        match &self.0 {
+            Source::Compiled(words) => words.cancels(input),
+            Source::Runtime(words) => words.cancels(input),
         }
     }
 }
 
 impl<T> From<Vocabulary<T>> for ActiveVocabulary<T> {
     fn from(vocabulary: Vocabulary<T>) -> Self {
-        Self(Source::Compiled(vocabulary.parse))
+        Self(Source::Compiled(vocabulary))
     }
 }
 
@@ -172,7 +213,7 @@ impl<T> fmt::Debug for ActiveVocabulary<T> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut tuple = formatter.debug_tuple("ActiveVocabulary");
         match &self.0 {
-            Source::Compiled(parse) => tuple.field(&Vocabulary::new(*parse)),
+            Source::Compiled(words) => tuple.field(words),
             Source::Runtime(words) => tuple.field(words),
         };
         tuple.finish()
@@ -183,9 +224,12 @@ impl<T> fmt::Debug for ActiveVocabulary<T> {
 ///
 /// It parses with its current [`ActiveVocabulary`], so firmware can switch the command
 /// language between turns while the [`Agent`](crate::Agent) keeps the conversation memory.
-pub struct CommandHandler<'c, T, F, C: ?Sized = TargetCatalog>(
-    Handler<'c, C, ActiveVocabulary<T>, F>,
-);
+/// Its vocabulary also holds the cancel phrases, and
+/// [`with_cancel`](Self::with_cancel) adds firmware work to run on each cancel.
+pub struct CommandHandler<'c, T, F, C: ?Sized = TargetCatalog, G = fn(Option<T>)> {
+    handler: Handler<'c, C, ActiveVocabulary<T>, F>,
+    cancel: Option<G>,
+}
 
 impl<'c, T, F, C: TargetLookup + ?Sized> CommandHandler<'c, T, F, C> {
     /// Creates a handler that parses with the supplied vocabulary.
@@ -204,11 +248,37 @@ impl<'c, T, F, C: TargetLookup + ?Sized> CommandHandler<'c, T, F, C> {
     where
         F: FnMut(T, &[TargetId]) -> Result<S, E>,
     {
-        Self(Handler {
-            catalog,
-            parse: vocabulary.into(),
-            dispatch,
-        })
+        Self {
+            handler: Handler {
+                catalog,
+                parse: vocabulary.into(),
+                dispatch,
+            },
+            cancel: None,
+        }
+    }
+}
+
+impl<'c, T, F, C: TargetLookup + ?Sized, G> CommandHandler<'c, T, F, C, G> {
+    /// Runs `hook` each time the user cancels, replacing any previous hook.
+    ///
+    /// The hook does what [`TurnHandler::on_cancel`] does. The agent calls it once for
+    /// each cancel phrase, after it has already dropped its own pending question, and
+    /// passes that question's action, or `None` when nothing was pending. Only clean up
+    /// state that the firmware owns: neither the hook nor the code handling
+    /// [`TurnOutcome::Cancelled`](crate::TurnOutcome::Cancelled) should call
+    /// [`Agent::cancel`](crate::Agent::cancel) or [`Agent::forget`](crate::Agent::forget).
+    /// The agent's question is already gone, and `forget` would also drop the remembered
+    /// targets that a cancel keeps.
+    #[must_use]
+    pub fn with_cancel<H>(self, hook: H) -> CommandHandler<'c, T, F, C, H>
+    where
+        H: FnMut(Option<T>),
+    {
+        CommandHandler {
+            handler: self.handler,
+            cancel: Some(hook),
+        }
     }
 
     /// Replaces the phrases the handler understands from the next turn on.
@@ -218,74 +288,95 @@ impl<'c, T, F, C: TargetLookup + ?Sized> CommandHandler<'c, T, F, C> {
     /// any pending question, because they belong to the agent and not to the handler.
     /// A replaced [`RuntimeVocabulary`] is dropped, which frees its heap.
     pub fn set_vocabulary(&mut self, vocabulary: impl Into<ActiveVocabulary<T>>) {
-        self.0.parse = vocabulary.into();
+        self.handler.parse = vocabulary.into();
     }
 }
 
-impl<T, F, C: fmt::Debug + ?Sized> fmt::Debug for CommandHandler<'_, T, F, C> {
+impl<T, F, C: fmt::Debug + ?Sized, G> fmt::Debug for CommandHandler<'_, T, F, C, G> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("CommandHandler")
-            .field("catalog", &self.0.catalog)
-            .field("vocabulary", &self.0.parse)
+            .field("catalog", &self.handler.catalog)
+            .field("vocabulary", &self.handler.parse)
             .finish_non_exhaustive()
     }
 }
 
-impl<T, F, C, S, E> TurnHandler<T> for CommandHandler<'_, T, F, C>
+impl<T, F, C, G, S, E> TurnHandler<T> for CommandHandler<'_, T, F, C, G>
 where
     C: TargetLookup + ?Sized,
     F: FnMut(T, &[TargetId]) -> Result<S, E>,
+    G: FnMut(Option<T>),
 {
     type Success = S;
     type Error = E;
 
     fn parse<'a>(&self, input: &'a str, suggested: Option<&T>) -> Option<Command<'a, T>> {
-        self.0.parse(input, suggested)
+        self.handler.parse(input, suggested)
+    }
+
+    fn cancels(&self, input: &str) -> bool {
+        self.handler.cancels(input)
+    }
+
+    fn on_cancel(&mut self, pending: Option<T>) {
+        if let Some(hook) = &mut self.cancel {
+            hook(pending);
+        }
     }
 
     fn resolve_targets(&self, selector: &str) -> TargetMatch {
-        self.0.resolve_targets(selector)
+        self.handler.resolve_targets(selector)
     }
 
     fn target_available(&self, target: TargetId) -> bool {
-        self.0.target_available(target)
+        self.handler.target_available(target)
     }
 
     fn matches_target(&self, target: TargetId, reply: &str) -> bool {
-        self.0.matches_target(target, reply)
+        self.handler.matches_target(target, reply)
     }
 
     fn dispatch(&mut self, action: T, targets: &[TargetId]) -> Result<S, E> {
-        self.0.dispatch(action, targets)
+        self.handler.dispatch(action, targets)
     }
 }
 
-/// Shares catalog and dispatch handling, storing no pointer for a fixed function item.
+/// Shares catalog and dispatch handling, storing nothing for the derived phrases.
 struct Handler<'c, C: ?Sized, P, F> {
     catalog: &'c C,
     parse: P,
     dispatch: F,
 }
 
-/// What [`Handler`] parses with: a parser function or the vocabulary of a
+/// What [`Handler`] parses with: the derived patterns or the vocabulary of a
 /// [`CommandHandler`].
 trait ParseInput<T> {
     fn parse_input<'a>(&self, input: &'a str) -> Option<Command<'a, T>>;
+
+    fn cancels_input(&self, input: &str) -> bool;
 }
 
-impl<T, P> ParseInput<T> for P
-where
-    P: for<'a> Fn(&'a str) -> Option<Command<'a, T>>,
-{
+/// The patterns and cancel phrases that `#[derive(TurnCommands)]` declares.
+struct Derived<T>(PhantomData<fn() -> T>);
+
+impl<T: TurnCommands> ParseInput<T> for Derived<T> {
     fn parse_input<'a>(&self, input: &'a str) -> Option<Command<'a, T>> {
-        self(input)
+        T::parse_command(input)
+    }
+
+    fn cancels_input(&self, input: &str) -> bool {
+        is_cancel(T::CANCEL.iter().copied(), input)
     }
 }
 
 impl<T> ParseInput<T> for ActiveVocabulary<T> {
     fn parse_input<'a>(&self, input: &'a str) -> Option<Command<'a, T>> {
         self.parse(input)
+    }
+
+    fn cancels_input(&self, input: &str) -> bool {
+        self.cancels(input)
     }
 }
 
@@ -300,6 +391,10 @@ where
 
     fn parse<'a>(&self, input: &'a str, _suggested: Option<&T>) -> Option<Command<'a, T>> {
         self.parse.parse_input(input)
+    }
+
+    fn cancels(&self, input: &str) -> bool {
+        self.parse.cancels_input(input)
     }
 
     fn resolve_targets(&self, selector: &str) -> TargetMatch {
@@ -317,6 +412,14 @@ where
     fn dispatch(&mut self, action: T, targets: &[TargetId]) -> Result<S, E> {
         (self.dispatch)(action, targets)
     }
+}
+
+/// Returns whether all of `input` is one of the normalized cancel `phrases`.
+pub(crate) fn is_cancel<'a>(phrases: impl IntoIterator<Item = &'a str>, input: &str) -> bool {
+    let input = trim_vocabulary(input);
+    phrases
+        .into_iter()
+        .any(|phrase| phrase.eq_ignore_ascii_case(input))
 }
 
 /// Removes outer whitespace and trailing sentence punctuation.

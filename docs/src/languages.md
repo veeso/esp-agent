@@ -42,6 +42,10 @@ one.
 {{#include ../../crates/esp-agent/tests/support/italian_vocabulary.rs:italian}}
 ```
 
+The `cancel` line lists the phrases that [cancel](turns.md#cancel-phrases) in
+this language. They switch with the vocabulary: in Italian “annulla” cancels and
+“never mind” does not.
+
 Target lookups still use the shared [catalog normalization](reference/turn-macros.md#normalization),
 which ignores ASCII case and one leading “the”, but does not strip Italian “il”
 or “la”. To capture only the name from “Accendi la Luna”, replace

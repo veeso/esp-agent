@@ -104,8 +104,10 @@ question and the targets of the last successful command. Without `context`, or
 with zero, the agent keeps no memory and explicit commands still work. The
 handler parses the original text, resolves targets in its own catalog, and
 dispatches the action. A search hit is only a suggestion and never runs a
-command. `turn` returns `Executed`, `Failed`, `Clarify`, `NeedTarget`, or
-`Unrecognized`.
+command. `turn` returns `Executed`, `Failed`, `Clarify`, `NeedTarget`,
+`Unrecognized`, or `Cancelled`, which answers a
+[cancel phrase](https://esp-agent.veeso.dev/turns.html#cancel-phrases) such as
+"never mind".
 
 An agent owns its conversation, so it is no longer `Copy`, and it is `Clone`
 only when its payload is. Each clone has an independent conversation.

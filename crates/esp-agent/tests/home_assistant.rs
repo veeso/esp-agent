@@ -307,3 +307,27 @@ fn serial_command_requires_the_entire_line() {
         assert_eq!(home.state(home::FLOOR), Some((false, 100)));
     }
 }
+
+#[test]
+fn never_mind_drops_the_brightness_question() {
+    let mut knowledge = Knowledge::new(Embedder::new(TINY));
+    knowledge.extend(home::EXAMPLES);
+    let mut agent = Agent::builder(TINY, &knowledge).context(2).build().unwrap();
+    let mut home = home::Home::new();
+
+    assert!(say(&mut home, &mut agent, "Dim the lamp").starts_with("Which lamp"));
+    assert_eq!(
+        say(&mut home, &mut agent, "Never mind"),
+        "Okay, never mind."
+    );
+    assert_eq!(
+        say(&mut home, &mut agent, "Dim desk lamp"),
+        "To what brightness?"
+    );
+    assert_eq!(say(&mut home, &mut agent, "cancel"), "Okay, never mind.");
+    assert_eq!(
+        say(&mut home, &mut agent, "37 percent"),
+        "Sorry, I did not understand. Try \"Turn on the lamp\"."
+    );
+    assert_eq!(home.state(home::DESK), Some((false, 100)));
+}

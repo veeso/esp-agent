@@ -2,8 +2,8 @@
 
 use esp_agent::{
     Agent, Command, CommandHandler, DynamicTarget, DynamicTargetCatalog, Embedder, Knowledge,
-    Model, TargetCatalog, TargetId, TargetLookup, TargetSelector, TurnCommands, TurnOutcome,
-    Vocabulary, model, targets, vocabulary,
+    Model, TargetCatalog, TargetId, TargetLookup, TargetSelector, TurnCommands, TurnHandler,
+    TurnOutcome, Vocabulary, model, targets, vocabulary,
 };
 
 static TINY: Model = model!("tests/fixtures/tiny-2d");
@@ -30,7 +30,7 @@ impl core::str::FromStr for Level {
 
 // ANCHOR: actions
 #[derive(Debug, Clone, Copy, PartialEq, Eq, TurnCommands)]
-#[commands(previous = "it")]
+#[commands(previous = "it", cancel("cancel", "never mind"))]
 enum Action {
     #[command("turn on {target}", "turn {target} on")]
     TurnOn,
@@ -608,4 +608,58 @@ fn switching_back_restores_the_derived_commands() {
         agent.turn("Turn it off", &mut handler),
         done(Action::TurnOff, &[1])
     );
+}
+
+#[test]
+fn derived_cancel_phrases_match_the_whole_normalized_input() {
+    assert_eq!(Action::CANCEL, ["cancel", "never mind"]);
+    let handler = Action::handler(&LAMPS, run);
+    for input in ["never mind", "  NEVER MIND!? ", "Cancel."] {
+        assert!(handler.cancels(input), "{input}");
+    }
+    for input in ["never", "never mind the lamp", "turn on Luna"] {
+        assert!(!handler.cancels(input), "{input}");
+    }
+}
+
+#[test]
+fn a_language_switch_also_switches_the_cancel_phrases() {
+    let knowledge = Knowledge::new(Embedder::new(TINY));
+    let mut agent = Agent::builder(TINY, &knowledge).context(2).build().unwrap();
+    let mut handler = CommandHandler::new(&LAMPS, Vocabulary::derived(), run);
+
+    assert_eq!(
+        agent.turn("Turn on the lamp", &mut handler),
+        TurnOutcome::Clarify(vec![1, 2])
+    );
+    handler.set_vocabulary(ITALIAN);
+    assert!(!handler.cancels("never mind"));
+    assert_eq!(
+        agent.turn("Lascia stare!", &mut handler),
+        TurnOutcome::Cancelled
+    );
+    handler.set_vocabulary(Vocabulary::derived());
+    assert!(!handler.cancels("annulla"));
+    assert!(handler.cancels("never mind"));
+}
+
+#[test]
+fn cancel_hook_receives_the_dropped_action() {
+    let knowledge = Knowledge::new(Embedder::new(TINY));
+    let mut agent = Agent::builder(TINY, &knowledge).context(2).build().unwrap();
+    let mut cancelled = Vec::new();
+    let mut handler = CommandHandler::new(&LAMPS, Vocabulary::derived(), run)
+        .with_cancel(|pending| cancelled.push(pending));
+
+    assert_eq!(
+        agent.turn("Turn on the lamp", &mut handler),
+        TurnOutcome::Clarify(vec![1, 2])
+    );
+    assert_eq!(
+        agent.turn("never mind", &mut handler),
+        TurnOutcome::Cancelled
+    );
+    assert_eq!(agent.turn("cancel", &mut handler), TurnOutcome::Cancelled);
+    drop(handler);
+    assert_eq!(cancelled, [Some(Action::TurnOn), None]);
 }

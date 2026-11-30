@@ -9,7 +9,7 @@ use core::str::FromStr;
 
 use esp_agent::{
     Agent, Command, TargetCatalog, TargetId, TargetMatch, TargetSelector, TurnCommands,
-    TurnHandler, TurnOutcome, targets,
+    TurnHandler, TurnOutcome, Vocabulary, targets,
 };
 
 use crate::console::SubmittedLine;
@@ -47,7 +47,7 @@ pub const EXAMPLES: [(&str, Action); 2] = [
 
 /// What the user can ask a lamp to do, with the arguments read from the original input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, TurnCommands)]
-#[commands(previous = "it")]
+#[commands(previous = "it", cancel("cancel", "never mind"))]
 pub enum Action {
     /// Switch the lamp on.
     #[command("turn on {target}", "turn {target} on")]
@@ -245,6 +245,7 @@ impl Home {
                 }
                 reply.push('?');
             }
+            TurnOutcome::Cancelled => reply.push_str("Okay, never mind."),
             TurnOutcome::NeedTarget => {
                 reply.push_str("Please give the full command and name a lamp.")
             }
@@ -321,6 +322,15 @@ impl TurnHandler<Action> for Home {
                 target: TargetSelector::Explicit(LAMPS.name(lamp)?),
             })
         })
+    }
+
+    fn cancels(&self, input: &str) -> bool {
+        Vocabulary::<Action>::derived().cancels(input)
+    }
+
+    fn on_cancel(&mut self, _pending: Option<Action>) {
+        // The agent already dropped its own question; only the firmware's is left.
+        self.awaiting_brightness = None;
     }
 
     fn resolve_targets(&self, selector: &str) -> TargetMatch {

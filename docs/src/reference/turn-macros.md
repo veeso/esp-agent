@@ -253,6 +253,11 @@ variants by name.
 `#[commands(previous = "it")]` on the enum names the word that means the
 previous target. Without it, every target is explicit.
 
+`#[commands(cancel("cancel", "never mind"))]` declares the
+[cancel phrases](vocabularies.md#cancel-phrases), alone or next to `previous`.
+The derive stores them, normalized, in `TurnCommands::CANCEL`, which the adapter
+and `Vocabulary::derived()` use. Without it, nothing cancels.
+
 ### Patterns
 
 A pattern is literals and captures in braces. Literals match ignoring ASCII
@@ -285,6 +290,10 @@ them, a duplicate pattern in the enum after ignoring case, more than eight
 captures, a field named `target`, and a tuple variant. Each `#[command(..)]`
 attribute must include at least one pattern.
 
+It also rejects an empty `cancel()` list, a second `cancel` clause, and a cancel
+phrase that holds a capture or a brace, is empty after trimming, or repeats
+another ignoring case.
+
 ### The adapter
 
 `Action::handler(&CATALOG, callback)` returns a `TurnHandler` that parses with
@@ -293,6 +302,8 @@ the derived parser, looks targets up in the catalog, and forwards dispatch to
 `TargetCatalog`, a `DynamicTargetCatalog`, or any type that implements
 `TargetLookup`. The adapter uses `TargetLookup::target_available` to check
 pending choices. The default keeps every choice and is used by `TargetCatalog`.
+The adapter recognizes the phrases of `TurnCommands::CANCEL`. It has no cancel
+hook, so use `CommandHandler::with_cancel` when your firmware needs one.
 
 The adapter ignores the agent's suggestion and always checks the input. Use
 `CommandHandler::new(&CATALOG, Vocabulary::<Action>::derived(), callback)`
