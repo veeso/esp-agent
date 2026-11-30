@@ -165,7 +165,9 @@ impl Home {
         }
         let input = input.trim_end();
         if input.is_empty() {
-            return None;
+            // An empty line drops both questions, so `|` must evaluate both sides.
+            let cancelled = agent.cancel() | self.awaiting_brightness.take().is_some();
+            return cancelled.then(|| String::from("Okay, never mind."));
         }
         let outcome = agent.turn(input, self);
         Some(self.reply(&outcome))

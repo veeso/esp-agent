@@ -66,6 +66,40 @@ Each agent owns its conversation state. It can be cloned when its payload is
 `Clone`, and each clone keeps an independent conversation. `Agent` never
 implements `Copy`.
 
+## Cancel and forget
+
+Call `agent.cancel()` to drop a pending clarification without any user input,
+for example after a timeout or a button press. It returns whether a question
+was pending, and keeps the remembered targets so “it” still works.
+
+```rust
+{{#include ../../crates/esp-agent/tests/smart_home_context.rs:cancel}}
+```
+
+Call `agent.forget()` to drop the question and the remembered targets, for
+example when a new person starts talking to the device. The context limit
+stays as configured.
+
+```rust
+{{#include ../../crates/esp-agent/tests/smart_home_context.rs:forget}}
+```
+
+Neither call reaches your handler. A question that your firmware owns, such as
+the [brightness question](#a-question-that-the-firmware-owns), is yours to
+clear.
+
+The home assistant firmware cancels both questions when you submit an empty
+line:
+
+```text
+> Dim the lamp
+Which lamp, the desk lamp or the floor lamp?
+>
+Okay, never mind.
+> The desk one
+Sorry, I did not understand. Try "Turn on the lamp".
+```
+
 ## Declare the vocabulary instead
 
 You do not need to write the handler by hand. `targets!` declares the devices

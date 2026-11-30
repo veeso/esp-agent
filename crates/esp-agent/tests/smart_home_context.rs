@@ -423,3 +423,124 @@ fn explicit_selector_without_available_devices_never_dispatches() {
         assert!(house.calls.is_empty(), "{input}");
     }
 }
+
+#[test]
+fn cancel_drops_the_question_and_keeps_the_last_target() {
+    let knowledge = knowledge();
+    let mut agent = contextual_agent(&knowledge, 2);
+    let mut house = House::default();
+
+    assert!(!agent.cancel());
+    agent.turn("Turn on the desk lamp", &mut house);
+    assert_eq!(
+        agent.turn("Turn on the lamp", &mut house),
+        TurnOutcome::Clarify(vec![DESK, FLOOR])
+    );
+    // ANCHOR: cancel
+    // The user did not answer "Which lamp?" in time.
+    let was_pending = agent.cancel();
+    // ANCHOR_END: cancel
+    assert!(was_pending);
+    assert!(!agent.cancel());
+    assert_eq!(
+        agent.turn("The desk one", &mut house),
+        TurnOutcome::Unrecognized
+    );
+    assert_eq!(
+        agent.turn("Dim it to 30 percent", &mut house),
+        TurnOutcome::Executed(Action::SetBrightness(30))
+    );
+    assert_eq!(
+        house.calls,
+        [
+            (Action::TurnOn, vec![DESK]),
+            (Action::SetBrightness(30), vec![DESK]),
+        ]
+    );
+}
+
+#[test]
+fn cancel_only_affects_one_clone() {
+    let knowledge = knowledge();
+    let mut agent = contextual_agent(&knowledge, 2);
+    let mut house = House::default();
+
+    agent.turn("Turn on the lamp", &mut house);
+    let mut clone = agent.clone();
+    assert!(agent.cancel());
+    assert_eq!(
+        clone.turn("The floor one", &mut house),
+        TurnOutcome::Executed(Action::TurnOn)
+    );
+    assert_eq!(house.calls, [(Action::TurnOn, vec![FLOOR])]);
+}
+
+#[test]
+fn forget_clears_targets_and_keeps_the_limit() {
+    let knowledge = knowledge();
+    let mut agent = contextual_agent(&knowledge, 2);
+    let mut house = House::default();
+
+    // ANCHOR: forget
+    agent.turn("Turn on the desk lamp", &mut house);
+    agent.turn("Turn on the lamp", &mut house);
+    // A new person starts talking to the device.
+    agent.forget();
+    assert_eq!(
+        agent.turn("Dim it to 30 percent", &mut house),
+        TurnOutcome::NeedTarget
+    );
+    // ANCHOR_END: forget
+    assert_eq!(
+        agent.turn("Turn on the lamp", &mut house),
+        TurnOutcome::Clarify(vec![DESK, FLOOR])
+    );
+    agent.forget();
+    assert_eq!(
+        agent.turn("The desk one", &mut house),
+        TurnOutcome::Unrecognized
+    );
+    assert_eq!(house.calls, [(Action::TurnOn, vec![DESK])]);
+}
+
+#[test]
+fn forget_after_a_completed_command_preserves_the_one_target_limit() {
+    let knowledge = knowledge();
+    let mut agent = contextual_agent(&knowledge, 1);
+    let mut house = House::default();
+
+    assert_eq!(
+        agent.turn("Turn on the desk lamp", &mut house),
+        TurnOutcome::Executed(Action::TurnOn)
+    );
+    agent.forget();
+    assert_eq!(
+        agent.turn("Dim it to 30 percent", &mut house),
+        TurnOutcome::NeedTarget
+    );
+    assert_eq!(
+        agent.turn("Turn on the lamp", &mut house),
+        TurnOutcome::NeedTarget
+    );
+    assert_eq!(house.calls, [(Action::TurnOn, vec![DESK])]);
+}
+
+#[test]
+fn cancel_and_forget_do_nothing_without_memory() {
+    let knowledge = knowledge();
+    let mut agent = Agent::new(TINY, &knowledge).unwrap();
+    let mut house = House::default();
+
+    assert!(!agent.cancel());
+    agent.forget();
+    assert_eq!(
+        agent.turn("Turn on the desk lamp", &mut house),
+        TurnOutcome::Executed(Action::TurnOn)
+    );
+    assert!(!agent.cancel());
+    assert_eq!(
+        agent.turn("Dim it to 30 percent", &mut house),
+        TurnOutcome::NeedTarget
+    );
+    assert_eq!(house.calls, [(Action::TurnOn, vec![DESK])]);
+}

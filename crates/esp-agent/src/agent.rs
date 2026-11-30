@@ -186,6 +186,23 @@ impl<'k, T> Agent<'k, T> {
         }
     }
 
+    /// Drops the pending clarification and returns whether one was pending.
+    ///
+    /// Drops the question that a [`TurnOutcome::Clarify`] left pending, for example after
+    /// a timeout. The remembered targets stay, and no handler is called.
+    pub fn cancel(&mut self) -> bool {
+        self.context.pending.take().is_some()
+    }
+
+    /// Drops the pending clarification and the remembered targets.
+    ///
+    /// The conversation memory is left as in a newly built agent with the same context
+    /// limit, and no handler is called.
+    pub fn forget(&mut self) {
+        self.context.pending = None;
+        self.context.last.clear();
+    }
+
     /// Returns the payload closest to `input` when it is similar to it at all.
     fn suggestion(&self, input: &str) -> Option<&'k T> {
         self.prompt(input, 1)
