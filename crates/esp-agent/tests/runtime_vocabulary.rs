@@ -812,3 +812,110 @@ fn compiled_vocabularies_need_no_named_actions() {
         TurnOutcome::NeedTarget
     );
 }
+
+#[test]
+fn runtime_cancel_phrases_cancel_like_compiled_ones() {
+    let mut words = italian();
+    words.insert_cancel("Annulla!").unwrap();
+    assert!(words.cancels("  annulla?"));
+    assert!(!words.cancels("never mind"));
+    assert_eq!(
+        words.insert_cancel("ANNULLA"),
+        Err(VocabularyError::DuplicatePattern)
+    );
+    assert_eq!(
+        words.insert_cancel("stop {target}"),
+        Err(VocabularyError::CaptureInCancel)
+    );
+    assert_eq!(
+        words.insert_cancel(" . "),
+        Err(VocabularyError::EmptyPhrase)
+    );
+}
+
+#[test]
+fn existing_vocabulary_errors_keep_their_numeric_values() {
+    assert_eq!(VocabularyError::TooManyCaptures as u8, 12);
+    assert_eq!(VocabularyError::DuplicatePattern as u8, 13);
+    assert_eq!(VocabularyError::TooLarge as u8, 14);
+    assert_eq!(VocabularyError::OutOfMemory as u8, 15);
+}
+
+#[test]
+fn cancel_wins_when_the_active_vocabulary_declares_the_same_command() {
+    let compiled = vocabulary! {
+        cancel ["stop"];
+        Action::TurnOff => previous ["stop"];
+    };
+    let mut runtime = RuntimeVocabulary::<Action>::new();
+    runtime.insert_previous("TurnOff", "stop").unwrap();
+    runtime.insert_cancel("stop").unwrap();
+
+    let knowledge = Knowledge::new(Embedder::new(TINY));
+    for words in [
+        ActiveVocabulary::from(compiled),
+        ActiveVocabulary::from(runtime),
+    ] {
+        assert_eq!(words.parse("stop"), previous(Action::TurnOff));
+        let mut agent = Agent::builder(TINY, &knowledge).context(2).build().unwrap();
+        let mut initial = Action::handler(&LAMPS, run);
+        assert_eq!(
+            agent.turn("turn on Luna", &mut initial),
+            done(Action::TurnOn, &[1])
+        );
+        let mut handler =
+            CommandHandler::new(&LAMPS, words, |_, _: &[TargetId]| -> Result<(), ()> {
+                panic!("dispatched a cancelled command")
+            });
+        assert_eq!(agent.turn("stop", &mut handler), TurnOutcome::Cancelled);
+    }
+}
+
+#[test]
+fn runtime_cancel_phrases_count_against_the_limits() {
+    let mut words = RuntimeVocabulary::<Action>::with_limits(VocabularyLimits {
+        max_phrases: 1,
+        max_bytes: 64,
+    });
+    words.insert_cancel("annulla").unwrap();
+    assert_eq!((words.len(), words.bytes()), (1, 7));
+    assert!(!words.is_empty());
+    assert_eq!(words.clone().len(), 1);
+    assert_eq!(words.insert_cancel("basta"), Err(VocabularyError::TooLarge));
+    assert_eq!(
+        words.insert_explicit("TurnOn", "accendi {target}"),
+        Err(VocabularyError::TooLarge)
+    );
+
+    let command = "accendila";
+    let cancel = "  annulla! ";
+    let max_bytes = command.len() + cancel.len();
+    let mut words = RuntimeVocabulary::<Action>::with_limits(VocabularyLimits {
+        max_phrases: 3,
+        max_bytes,
+    });
+    words.insert_previous("TurnOn", command).unwrap();
+    assert_eq!(
+        words.insert_cancel(&format!("{cancel} ")),
+        Err(VocabularyError::TooLarge)
+    );
+    assert_eq!((words.len(), words.bytes()), (1, command.len()));
+    words.insert_cancel(cancel).unwrap();
+    assert_eq!((words.len(), words.bytes()), (2, max_bytes));
+}
+
+#[test]
+fn a_runtime_cancel_phrase_drops_the_pending_question() {
+    let knowledge = Knowledge::new(Embedder::new(TINY));
+    let mut agent = Agent::builder(TINY, &knowledge).context(2).build().unwrap();
+    let mut words = italian();
+    words.insert_cancel("annulla").unwrap();
+    let mut handler = CommandHandler::new(&LAMPS, words, run);
+
+    assert_eq!(
+        agent.turn("accendi lamp", &mut handler),
+        TurnOutcome::Clarify(vec![1, 2])
+    );
+    assert_eq!(agent.turn("Annulla.", &mut handler), TurnOutcome::Cancelled);
+    assert_eq!(agent.turn("Luna", &mut handler), TurnOutcome::Unrecognized);
+}

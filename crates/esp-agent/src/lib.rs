@@ -360,9 +360,14 @@ macro_rules! target {
 /// semicolons; the final semicolon is optional.
 ///
 /// ```text
+/// BODY := ITEM [; ITEM ..]
+/// ITEM := ENTRY | cancel ["phrase", ..]
 /// ENTRY := Enum::Variant [ { field: Type, .. } ] => CLAUSE [, CLAUSE]
 /// CLAUSE := explicit ["pattern", ..] | previous ["phrase", ..]
 /// ```
+///
+/// A body holds at least one entry and at most one `cancel` clause, with the capture-free
+/// phrases that cancel a pending question (see [`TurnHandler::cancels`]).
 ///
 /// * `explicit` patterns must hold a `{target}` capture, which becomes
 ///   [`TargetSelector::Explicit`].

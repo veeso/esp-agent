@@ -1,14 +1,15 @@
 //! Vocabularies that firmware builds from strings it receives at run time.
 
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
 use esp_agent_patterns::{
-    MAX_CAPTURES, Normalization, Pattern, PatternError, TARGET, TargetRule, parse_pieces,
-    same_pattern, validate,
+    MAX_CAPTURES, Normalization, Pattern, PatternError, TARGET, TargetRule, cancel_phrase,
+    parse_pieces, same_pattern, validate,
 };
 
-use crate::commands::{CaptureMatch, selector, split, trim_vocabulary};
+use crate::commands::{CaptureMatch, is_cancel, selector, split, trim_vocabulary};
 use crate::context::{Command, TargetSelector};
 
 /// An action enum whose variants a run-time vocabulary can spell by name.
@@ -71,6 +72,7 @@ pub struct ActionSpec {
 /// [`max_bytes`](Self::max_bytes) counts phrase text only, not the heap it takes: each
 /// stored phrase also costs bookkeeping, and a short one can occupy a few hundred bytes.
 /// Choose [`max_phrases`](Self::max_phrases) for the heap the firmware can spare.
+/// Command phrases and cancel phrases count together against both limits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VocabularyLimits {
     /// The most phrases.
@@ -128,6 +130,8 @@ pub enum VocabularyError {
     TooLarge,
     /// A memory reservation failed.
     OutOfMemory,
+    /// A cancel phrase holds a capture or a brace.
+    CaptureInCancel,
 }
 
 impl VocabularyError {
@@ -144,6 +148,7 @@ impl VocabularyError {
             PatternError::MissingField(_) => Self::MissingField,
             PatternError::EmptyPhrase => Self::EmptyPhrase,
             PatternError::TooManyCaptures => Self::TooManyCaptures,
+            PatternError::CaptureInCancel => Self::CaptureInCancel,
         }
     }
 }
@@ -165,6 +170,7 @@ impl fmt::Display for VocabularyError {
             Self::MalformedCapture => "a capture is not closed or has no name",
             Self::UnmatchedBrace => "unmatched `}`, write `}}` for a literal brace",
             Self::EmptyPhrase => "the phrase is empty",
+            Self::CaptureInCancel => "a cancel phrase cannot hold a capture",
             Self::TooManyCaptures => "a pattern holds at most 8 captures",
             Self::DuplicatePattern => "the vocabulary already holds this phrase",
             Self::TooLarge => "the phrase exceeds the limits of the vocabulary",
@@ -199,7 +205,7 @@ struct Phrase {
 /// This is the owned counterpart of [`Vocabulary`](crate::Vocabulary), for phrases that a
 /// coordinator sends. Each insertion is checked with the rules that
 /// [`vocabulary!`](crate::vocabulary) applies at build time, and the vocabulary matches
-/// input like a compiled one with the same phrases.
+/// input like a compiled one with the same phrases and cancel phrases.
 ///
 /// Insertions allocate, only with fallible reservations, so a phrase that does not fit in
 /// memory returns [`VocabularyError::OutOfMemory`] instead of aborting. Cloning allocates
@@ -212,6 +218,8 @@ pub struct RuntimeVocabulary<T> {
     actions: &'static [ActionSpec],
     match_phrase: fn(usize, RuntimeMatch<'_, '_, T>) -> bool,
     phrases: Vec<Phrase>,
+    /// The normalized cancel phrases.
+    cancel: Vec<String>,
     limits: VocabularyLimits,
     bytes: usize,
 }
@@ -230,6 +238,7 @@ impl<T: NamedActions> RuntimeVocabulary<T> {
             actions: T::ACTIONS,
             match_phrase: T::match_phrase,
             phrases: Vec::new(),
+            cancel: Vec::new(),
             limits,
             bytes: 0,
         }
@@ -267,6 +276,47 @@ impl<T> RuntimeVocabulary<T> {
         self.insert(action, pattern, TargetRule::Forbidden)
     }
 
+    /// Adds a phrase that cancels, such as "never mind".
+    ///
+    /// The phrase follows the rules of a `cancel` phrase of
+    /// [`vocabulary!`](crate::vocabulary): it has no captures, and its outer whitespace
+    /// and trailing sentence punctuation are removed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VocabularyError::TooLarge`] when the phrase exceeds the limits,
+    /// [`VocabularyError::CaptureInCancel`] for a phrase with a capture or a brace,
+    /// [`VocabularyError::EmptyPhrase`] when nothing is left of it,
+    /// [`VocabularyError::DuplicatePattern`] for a cancel phrase the vocabulary already
+    /// holds, and [`VocabularyError::OutOfMemory`] when a reservation fails. The
+    /// vocabulary is unchanged after an error.
+    pub fn insert_cancel(&mut self, phrase: &str) -> Result<(), VocabularyError> {
+        let bytes = self.admit(phrase)?;
+        let phrase = cancel_phrase(phrase).map_err(VocabularyError::from_pattern)?;
+        if self.cancels(phrase) {
+            return Err(VocabularyError::DuplicatePattern);
+        }
+        self.cancel
+            .try_reserve(1)
+            .map_err(|_| VocabularyError::OutOfMemory)?;
+        let mut text = String::new();
+        text.try_reserve_exact(phrase.len())
+            .map_err(|_| VocabularyError::OutOfMemory)?;
+        text.push_str(phrase);
+        self.cancel.push(text);
+        self.bytes = bytes;
+        Ok(())
+    }
+
+    /// Returns whether all of `input` is one of the cancel phrases.
+    ///
+    /// Matching ignores ASCII case, leading whitespace, and a trailing run of whitespace
+    /// and sentence punctuation. It allocates nothing.
+    #[must_use]
+    pub fn cancels(&self, input: &str) -> bool {
+        is_cancel(self.cancel.iter().map(String::as_str), input)
+    }
+
     /// Extracts the command that spells all of `input`, or returns `None`.
     ///
     /// Matching follows [`vocabulary!`](crate::vocabulary): literals ignore ASCII case,
@@ -293,16 +343,16 @@ impl<T> RuntimeVocabulary<T> {
         found
     }
 
-    /// Returns the number of phrases.
+    /// Returns the number of phrases, counting command and cancel phrases.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.phrases.len()
+        self.phrases.len() + self.cancel.len()
     }
 
     /// Returns whether the vocabulary has no phrase, and therefore recognizes nothing.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.phrases.is_empty()
+        self.len() == 0
     }
 
     /// Returns what the vocabulary may hold.
@@ -311,10 +361,23 @@ impl<T> RuntimeVocabulary<T> {
         self.limits
     }
 
-    /// Returns the bytes of phrase text that count against [`VocabularyLimits::max_bytes`].
+    /// Returns the bytes of command and cancel phrase text that count against
+    /// [`VocabularyLimits::max_bytes`].
     #[must_use]
     pub fn bytes(&self) -> usize {
         self.bytes
+    }
+
+    /// Checks the limits for `phrase` and returns the bytes held once it is added.
+    ///
+    /// Insertions call it first, so an oversized payload is refused without touching the
+    /// heap.
+    fn admit(&self, phrase: &str) -> Result<usize, VocabularyError> {
+        let bytes = self.bytes.saturating_add(phrase.len());
+        if self.len() >= self.limits.max_phrases || bytes > self.limits.max_bytes {
+            return Err(VocabularyError::TooLarge);
+        }
+        Ok(bytes)
     }
 
     fn insert(
@@ -323,11 +386,7 @@ impl<T> RuntimeVocabulary<T> {
         pattern: &str,
         rule: TargetRule,
     ) -> Result<(), VocabularyError> {
-        // The limits come first, so an oversized payload is refused without touching the heap.
-        let bytes = self.bytes.saturating_add(pattern.len());
-        if self.phrases.len() >= self.limits.max_phrases || bytes > self.limits.max_bytes {
-            return Err(VocabularyError::TooLarge);
-        }
+        let bytes = self.admit(pattern)?;
         let (action, spec) = self
             .actions
             .iter()
@@ -476,6 +535,7 @@ impl<T> Clone for RuntimeVocabulary<T> {
             actions: self.actions,
             match_phrase: self.match_phrase,
             phrases: self.phrases.clone(),
+            cancel: self.cancel.clone(),
             limits: self.limits,
             bytes: self.bytes,
         }
@@ -486,7 +546,7 @@ impl<T> fmt::Debug for RuntimeVocabulary<T> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("RuntimeVocabulary")
-            .field("phrases", &self.phrases.len())
+            .field("phrases", &self.len())
             .field("bytes", &self.bytes)
             .field("limits", &self.limits)
             .finish_non_exhaustive()

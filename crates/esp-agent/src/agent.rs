@@ -151,7 +151,13 @@ impl<'k, T> Agent<'k, T> {
 
     /// Handles one line of conversation and runs the command it holds, if any.
     ///
-    /// The handler's [`parse`](TurnHandler::parse) gets the original input and, as a hint,
+    /// The agent first asks the handler whether the input is a [cancel
+    /// phrase](TurnHandler::cancels). If it is, the agent drops any pending clarification,
+    /// keeps the remembered targets, passes the dropped action to
+    /// [`TurnHandler::on_cancel`], and returns [`TurnOutcome::Cancelled`] without parsing
+    /// the input or dispatching anything.
+    ///
+    /// Otherwise the handler's [`parse`](TurnHandler::parse) gets the original input and, as a hint,
     /// the payload of the closest stored text with a positive similarity. A parsed command
     /// supersedes any pending clarification. Its targets then resolve as follows:
     ///
@@ -179,6 +185,11 @@ impl<'k, T> Agent<'k, T> {
     where
         H: TurnHandler<T>,
     {
+        if handler.cancels(input) {
+            let pending = self.take_pending();
+            handler.on_cancel(pending);
+            return TurnOutcome::Cancelled;
+        }
         let suggested = self.suggestion(input);
         match handler.parse(input, suggested) {
             Some(command) => self.run_command(command, handler),
@@ -191,7 +202,7 @@ impl<'k, T> Agent<'k, T> {
     /// Drops the question that a [`TurnOutcome::Clarify`] left pending, for example after
     /// a timeout. The remembered targets stay, and no handler is called.
     pub fn cancel(&mut self) -> bool {
-        self.context.pending.take().is_some()
+        self.take_pending().is_some()
     }
 
     /// Drops the pending clarification and the remembered targets.
@@ -201,6 +212,11 @@ impl<'k, T> Agent<'k, T> {
     pub fn forget(&mut self) {
         self.context.pending = None;
         self.context.last.clear();
+    }
+
+    /// Drops the pending clarification and returns its action.
+    fn take_pending(&mut self) -> Option<T> {
+        self.context.pending.take().map(|pending| pending.action)
     }
 
     /// Returns the payload closest to `input` when it is similar to it at all.

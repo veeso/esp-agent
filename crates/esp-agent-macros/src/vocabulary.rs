@@ -10,7 +10,7 @@ use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
 use syn::{Field, Ident, LitStr, Path, Token, Type, braced, bracketed};
 
-use crate::commands::{Action, Bindings, alternative, parse_pattern, parser_body};
+use crate::commands::{Action, Bindings, alternative, cancel_phrases, parse_pattern, parser_body};
 
 /// One action variant with its clauses.
 struct Entry {
@@ -26,6 +26,7 @@ struct Entry {
 struct Vocabulary {
     library: TokenStream,
     entries: Vec<Entry>,
+    cancel: Option<Vec<LitStr>>,
 }
 
 impl Parse for Vocabulary {
@@ -34,14 +35,57 @@ impl Parse for Vocabulary {
         bracketed!(path in input);
         let library = path.parse()?;
         let mut entries = Vec::new();
+        let mut cancel = None;
         while !input.is_empty() {
-            entries.push(input.parse()?);
+            if starts_cancel_clause(input) {
+                parse_cancel_clause(input, &mut cancel)?;
+            } else {
+                entries.push(input.parse()?);
+            }
             if !input.is_empty() {
                 input.parse::<Token![;]>()?;
             }
         }
-        Ok(Self { library, entries })
+        Ok(Self {
+            library,
+            entries,
+            cancel,
+        })
     }
+}
+
+/// Tells a `cancel [..]` clause apart from an entry of an enum that is named `cancel`.
+fn starts_cancel_clause(input: ParseStream<'_>) -> bool {
+    let fork = input.fork();
+    fork.call(Ident::parse_any)
+        .is_ok_and(|keyword| keyword == "cancel")
+        && fork.peek(syn::token::Bracket)
+}
+
+/// Reads one `cancel ["phrase", ..]` clause into `slot`.
+fn parse_cancel_clause(input: ParseStream<'_>, slot: &mut Option<Vec<LitStr>>) -> syn::Result<()> {
+    let keyword = input.call(Ident::parse_any)?;
+    if slot.is_some() {
+        return Err(syn::Error::new(keyword.span(), "repeated `cancel` clause"));
+    }
+    *slot = Some(parse_phrases(input, &keyword)?);
+    Ok(())
+}
+
+/// Reads the non-empty bracketed list of phrases that follows `keyword`.
+fn parse_phrases(input: ParseStream<'_>, keyword: &Ident) -> syn::Result<Vec<LitStr>> {
+    let content;
+    bracketed!(content in input);
+    let strings: Vec<_> = Punctuated::<LitStr, Token![,]>::parse_terminated(&content)?
+        .into_iter()
+        .collect();
+    if strings.is_empty() {
+        return Err(syn::Error::new(
+            keyword.span(),
+            format!("`{keyword}` needs at least one phrase"),
+        ));
+    }
+    Ok(strings)
 }
 
 impl Parse for Entry {
@@ -101,18 +145,7 @@ impl Parse for Entry {
                     format!("repeated `{keyword}` clause"),
                 ));
             }
-            let content;
-            bracketed!(content in input);
-            let strings: Vec<_> = Punctuated::<LitStr, Token![,]>::parse_terminated(&content)?
-                .into_iter()
-                .collect();
-            if strings.is_empty() {
-                return Err(syn::Error::new(
-                    keyword.span(),
-                    format!("`{keyword}` needs at least one phrase"),
-                ));
-            }
-            *slot = Some(strings);
+            *slot = Some(parse_phrases(input, &keyword)?);
             if input.peek(Token![,]) {
                 input.parse::<Token![,]>()?;
             } else {
@@ -268,6 +301,13 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
         Normalization::Vocabulary,
     );
     let locals = bindings.names().filter(|name| *name != input);
+    let cancel = match &vocabulary.cancel {
+        Some(phrases) => {
+            let phrases = cancel_phrases(phrases)?;
+            Some(quote!(.with_cancel(&[#(#phrases),*])))
+        }
+        None => None,
+    };
 
     Ok(quote! {
         #library::Vocabulary::<#enum_path>::new({
@@ -282,6 +322,7 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
                 })((#(#callbacks,)*))
             }
         })
+        #cancel
     })
 }
 
@@ -298,6 +339,30 @@ mod tests {
             (
                 r#"Op::On => previous ["on it", "ON IT!"];"#,
                 "duplicate pattern \"ON IT!\"",
+            ),
+            (
+                r#"cancel ["stop {target}"]; Op::On => explicit ["on {target}"];"#,
+                "a cancel phrase cannot hold a capture",
+            ),
+            (
+                r#"cancel [" ! "]; Op::On => explicit ["on {target}"];"#,
+                "empty phrase",
+            ),
+            (
+                r#"cancel ["stop", "STOP!"]; Op::On => explicit ["on {target}"];"#,
+                "duplicate cancel phrase \"STOP!\"",
+            ),
+            (
+                r#"cancel ["a"]; cancel ["b"]; Op::On => explicit ["on {target}"];"#,
+                "repeated `cancel` clause",
+            ),
+            (
+                r#"cancel []; Op::On => explicit ["on {target}"];"#,
+                "`cancel` needs at least one phrase",
+            ),
+            (
+                r#"cancel ["stop"];"#,
+                "a vocabulary needs at least one entry",
             ),
         ] {
             let error =

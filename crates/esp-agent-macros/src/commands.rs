@@ -3,8 +3,8 @@
 use std::collections::HashSet;
 
 use esp_agent_patterns::{
-    MAX_CAPTURES, Normalization, Pattern, PatternError, Piece, TARGET, TargetRule, parse_pieces,
-    validate,
+    MAX_CAPTURES, Normalization, Pattern, PatternError, Piece, TARGET, TargetRule, cancel_phrase,
+    parse_pieces, validate,
 };
 use proc_macro_crate::{FoundCrate, crate_name};
 use proc_macro2::{Span, TokenStream};
@@ -72,7 +72,7 @@ pub(crate) fn expand(input: proc_macro2::TokenStream) -> syn::Result<TokenStream
             "TurnCommands can only be derived for an enum",
         ));
     };
-    let previous = previous_word(&input)?;
+    let Attributes { previous, cancel } = commands_attributes(&input)?;
 
     let mut seen = HashSet::new();
     let mut actions = Vec::new();
@@ -125,10 +125,17 @@ pub(crate) fn expand(input: proc_macro2::TokenStream) -> syn::Result<TokenStream
         prefix.push('_');
     };
     let named_actions = named_actions(&library, &names, &actions, &parameters);
+    let cancel = (!cancel.is_empty()).then(|| {
+        quote! {
+            const CANCEL: &'static [&'static ::core::primitive::str] = &[#(#cancel),*];
+        }
+    });
 
     Ok(quote! {
         #[automatically_derived]
         impl #impl_generics #library::TurnCommands for #ident #type_generics #where_clause {
+            #cancel
+
             fn parse_command(
                 #input: &::core::primitive::str,
             ) -> ::core::option::Option<#library::Command<'_, Self>> {
@@ -376,9 +383,18 @@ pub(crate) fn alternative(
     }
 }
 
-/// Reads the optional `#[commands(previous = "word")]` attribute of the enum.
-fn previous_word(input: &DeriveInput) -> syn::Result<Option<LitStr>> {
+/// What the `#[commands(..)]` attributes of the enum declare.
+struct Attributes {
+    /// The word that refers to the previous target.
+    previous: Option<LitStr>,
+    /// The normalized cancel phrases, empty when there is no `cancel` clause.
+    cancel: Vec<String>,
+}
+
+/// Reads the optional `previous = "word"` and `cancel("phrase", ..)` of the enum.
+fn commands_attributes(input: &DeriveInput) -> syn::Result<Attributes> {
     let mut previous = None;
+    let mut cancel = None;
     for attribute in input
         .attrs
         .iter()
@@ -388,13 +404,61 @@ fn previous_word(input: &DeriveInput) -> syn::Result<Option<LitStr>> {
             if meta.path.is_ident("previous") {
                 previous = Some(meta.value()?.parse::<LitStr>()?);
                 Ok(())
+            } else if meta.path.is_ident("cancel") {
+                if cancel.is_some() {
+                    return Err(meta.error("repeated `cancel` clause"));
+                }
+                let content;
+                syn::parenthesized!(content in meta.input);
+                let phrases = content.call(Punctuated::<LitStr, Token![,]>::parse_terminated)?;
+                if phrases.is_empty() {
+                    return Err(meta.error("`cancel` needs at least one phrase"));
+                }
+                cancel = Some(cancel_phrases(&phrases)?);
+                Ok(())
             } else {
-                Err(meta.error("expected `previous = \"word\"`"))
+                Err(meta.error("expected `previous = \"word\"` or `cancel(\"phrase\", ..)`"))
             }
         })?;
     }
-    Ok(previous)
+    Ok(Attributes {
+        previous,
+        cancel: cancel.unwrap_or_default(),
+    })
 }
+
+/// Normalizes and checks the phrases of one `cancel` clause.
+///
+/// Two phrases are the same when they differ only in ASCII case after normalization.
+pub(crate) fn cancel_phrases<'a>(
+    phrases: impl IntoIterator<Item = &'a LitStr>,
+) -> syn::Result<Vec<String>> {
+    let mut normalized: Vec<String> = Vec::new();
+    for string in phrases {
+        let value = string.value();
+        let phrase = cancel_phrase(&value).map_err(|error| {
+            let reason = match error {
+                PatternError::CaptureInCancel => CAPTURE_IN_CANCEL.to_owned(),
+                _ => "empty phrase".to_owned(),
+            };
+            syn::Error::new(string.span(), reason)
+        })?;
+        if normalized
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(phrase))
+        {
+            return Err(syn::Error::new(
+                string.span(),
+                format!("duplicate cancel phrase \"{value}\""),
+            ));
+        }
+        normalized.push(phrase.to_owned());
+    }
+    Ok(normalized)
+}
+
+/// The message for a cancel phrase that holds a capture.
+const CAPTURE_IN_CANCEL: &str = "a cancel phrase cannot hold a capture";
 
 /// Reads the patterns of a variant, or `None` for a variant that has no `#[command]`.
 fn parse_action<'a>(
@@ -549,6 +613,7 @@ fn message(error: &PatternError<'_>, pattern: &str, variant: &Ident) -> String {
         PatternError::TooManyCaptures => {
             format!("a pattern holds at most {MAX_CAPTURES} captures")
         }
+        PatternError::CaptureInCancel => CAPTURE_IN_CANCEL.to_owned(),
     }
 }
 
@@ -631,6 +696,31 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(error.to_string(), "a pattern holds at most 8 captures");
+    }
+
+    #[test]
+    fn cancel_attribute_reports_each_invalid_phrase() {
+        for (attribute, expected) in [
+            ("cancel()", "`cancel` needs at least one phrase"),
+            (
+                r#"cancel("stop {target}")"#,
+                "a cancel phrase cannot hold a capture",
+            ),
+            (r#"cancel(" ! ")"#, "empty phrase"),
+            (
+                r#"cancel("stop", "STOP!")"#,
+                "duplicate cancel phrase \"STOP!\"",
+            ),
+            (r#"cancel("a"), cancel("b")"#, "repeated `cancel` clause"),
+            (
+                r#"other = "x""#,
+                "expected `previous = \"word\"` or `cancel(\"phrase\", ..)`",
+            ),
+        ] {
+            let source = format!("#[commands({attribute})] enum Op {{}}");
+            let error = super::expand(source.parse().unwrap()).unwrap_err();
+            assert_eq!(error.to_string(), expected, "{attribute}");
+        }
     }
 
     #[test]

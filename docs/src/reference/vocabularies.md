@@ -13,6 +13,8 @@ and one or two clauses. Separate entries with semicolons; the final semicolon
 is optional.
 
 ```text
+BODY := ITEM [; ITEM ..]
+ITEM := ENTRY | cancel ["phrase", ..]
 ENTRY := Enum::Variant [ { field: Type, .. } ] => CLAUSE [, CLAUSE]
 CLAUSE := explicit ["pattern", ..] | previous ["phrase", ..]
 ```
@@ -47,6 +49,9 @@ A vocabulary has no previous word like `#[commands(previous = "it")]`. The text
 that `{target}` captures is always an explicit name, so “accendi lo” selects a
 target called “lo”. Write follow-ups as `previous` phrases instead.
 
+A body holds at most one `cancel` clause, with the phrases that cancel a pending
+question. It still needs at least one entry. See [Cancel phrases](#cancel-phrases).
+
 ## Matching
 
 - The whole input must match after trimming leading whitespace and any run of
@@ -64,6 +69,14 @@ target called “lo”. Write follow-ups as `previous` phrases instead.
   `FromStr` implementations and custom parsers passed to `Vocabulary::new`
   can allocate.
 
+## Cancel phrases
+
+A cancel phrase is plain text, with no captures and no braces. It matches the
+whole input with the same trimming and ASCII case folding as other phrases, so
+“ NEVER MIND!? ” matches `"never mind"`. The agent asks for a cancel before it
+parses, so a cancel phrase wins over a command phrase with the same text. The
+[Turns](../turns.md#cancel-phrases) guide describes what a cancel does.
+
 ## Build-time checks
 
 The macro fails the build, pointing at the declaration, for each problem in this
@@ -72,35 +85,47 @@ such as rejecting unknown captures, missing field captures, and duplicate
 patterns. The `{target}` rule depends on the clause: `explicit` requires it,
 and `previous` forbids it.
 
-| Problem                                      | Message contains                          |
-| -------------------------------------------- | ----------------------------------------- |
-| An empty body                                | `at least one entry`                      |
-| A path with fewer than two segments          | `` `Enum::Variant` ``                     |
-| Entries that spell the enum path differently | `spell the enum path identically`         |
-| Generic arguments on a variant               | `put generic arguments on the enum`       |
-| The same variant declared twice              | `duplicate entry`                         |
-| The same field declared twice in an entry    | `duplicate field`                         |
-| An empty `explicit` or `previous` list       | `at least one phrase`                     |
-| A clause repeated in one entry               | `` repeated `explicit` `` (or `previous`) |
-| Any other clause keyword                     | `` expected `explicit` or `previous` ``   |
-| An `explicit` pattern without `{target}`     | `needs a {target} capture`                |
-| A `previous` phrase with `{target}`          | `cannot hold {target}`                    |
-| An empty normalized `previous` phrase        | `empty phrase`                            |
-| Two patterns equal ignoring ASCII case       | `duplicate pattern`                       |
+| Problem                                           | Message contains                          |
+| ------------------------------------------------- | ----------------------------------------- |
+| A body without entries                            | `at least one entry`                      |
+| A path with fewer than two segments               | `` `Enum::Variant` ``                     |
+| Entries that spell the enum path differently      | `spell the enum path identically`         |
+| Generic arguments on a variant                    | `put generic arguments on the enum`       |
+| The same variant declared twice                   | `duplicate entry`                         |
+| The same field declared twice in an entry         | `duplicate field`                         |
+| An empty `explicit`, `previous`, or `cancel` list | `at least one phrase`                     |
+| A clause repeated in one entry                    | `` repeated `explicit` `` (or `previous`) |
+| A second `cancel` clause                          | ``repeated `cancel` clause``              |
+| Any other clause keyword                          | `` expected `explicit` or `previous` ``   |
+| An `explicit` pattern without `{target}`          | `needs a {target} capture`                |
+| A `previous` phrase with `{target}`               | `cannot hold {target}`                    |
+| A cancel phrase with a capture or a brace         | `cannot hold a capture`                   |
+| An empty normalized `previous` or cancel phrase   | `empty phrase`                            |
+| Two patterns equal ignoring ASCII case            | `duplicate pattern`                       |
+| Two cancel phrases equal ignoring ASCII case      | `duplicate cancel phrase`                 |
 
 ## Runtime API
 
 - `Vocabulary::new(parse)` wraps a parser function, and `Vocabulary::parse(input)`
   runs it. A vocabulary is `Copy`.
+- `Vocabulary::with_cancel(phrases)` sets the cancel phrases of a vocabulary built
+  with `new`. It does not normalize or check them as `vocabulary!` does.
+- `cancels(input)`, on a `Vocabulary<T>` or an `ActiveVocabulary<T>`, tells
+  whether the input is a cancel phrase.
 - `Vocabulary::<Action>::derived()` wraps `Action::parse_command`, including any
-  `#[commands(previous = "it")]` setting on a derived action.
+  `#[commands(previous = "it")]` setting on a derived action, and
+  `Action::CANCEL`.
 - `CommandHandler::new(&CATALOG, vocabulary, callback)` starts with the vocabulary
   you pass in, whether derived, declared with `vocabulary!`, or handwritten.
 - `CommandHandler::set_vocabulary(vocabulary)` replaces the phrases the handler
   understands from the next turn on. The new vocabulary replaces the old one, so
-  phrases of the old language are no longer recognized.
-- Both methods take `impl Into<ActiveVocabulary<T>>`, so they accept a
-  `Vocabulary<T>` or a `RuntimeVocabulary<T>`.
+  phrases of the old language, cancel phrases included, are no longer recognized.
+- `CommandHandler::with_cancel(hook)` runs a `FnMut(Option<T>)` closure on each
+  cancel, with the action of the dropped question. The agent has already dropped
+  its question, so the closure cleans up only state the firmware owns.
+- `CommandHandler::new` and `CommandHandler::set_vocabulary` take
+  `impl Into<ActiveVocabulary<T>>`, so they accept a `Vocabulary<T>` or a
+  `RuntimeVocabulary<T>`.
 
 The agent keeps the remembered targets and any pending question across a switch,
 because the memory belongs to the `Agent` and not to the handler. A question
@@ -108,7 +133,7 @@ asked in English can be answered after the switch.
 
 A handwritten `TurnHandler` can offer the same: store a `Vocabulary<T>`, or an
 `ActiveVocabulary<T>` to hold either kind, and call its `parse` from
-`TurnHandler::parse`.
+`TurnHandler::parse` and its `cancels` from `TurnHandler::cancels`.
 
 ## Run-time vocabularies
 
@@ -133,8 +158,11 @@ the vocabularies written for the old name.
 - `insert_explicit(action, pattern)` adds a phrase that needs `{target}`.
 - `insert_previous(action, phrase)` adds a phrase that refers to the previous
   target and has no `{target}`.
+- `insert_cancel(phrase)` adds a [cancel phrase](#cancel-phrases).
 - `parse(input)` extracts the command that spells all of the input.
+- `cancels(input)` tells whether the input is a cancel phrase.
 - `len()`, `is_empty()`, `limits()`, and `bytes()` describe what it holds.
+  Command phrases and cancel phrases are counted together.
 
 An insertion that returns an error leaves the vocabulary unchanged. An empty
 vocabulary is valid and recognizes nothing. `Clone` allocates like any other
@@ -144,7 +172,8 @@ collection and aborts when memory runs out, unlike insertion.
 
 `VocabularyLimits` holds `max_phrases` and `max_bytes`, which default to 256
 phrases and 16 KiB (16,384 bytes). A phrase costs the byte length of the string
-passed to the insertion, before normalization. The limits are checked first, so
+passed to the insertion, before normalization. Command phrases and cancel
+phrases count against the same limits. The limits are checked first, so
 an oversized phrase is refused without allocating. A phrase is read no further
 than its ninth capture, where it is refused with `TooManyCaptures`.
 
@@ -171,12 +200,14 @@ Insertion returns a `VocabularyError`, which implements `Display` and
 | `MalformedCapture` | A `{` has no matching `}`, or a capture is `{}`               |
 | `UnmatchedBrace`   | A lone `}`; write `}}` for a literal brace                    |
 | `EmptyPhrase`      | Nothing is left after normalization                           |
+| `CaptureInCancel`  | A cancel phrase holds a capture or a brace                    |
 | `TooManyCaptures`  | More than eight captures, or an action with over eight fields |
 | `DuplicatePattern` | Equal to an earlier phrase ignoring ASCII case                |
 | `TooLarge`         | The insertion would exceed a limit                            |
 | `OutOfMemory`      | A memory reservation failed                                   |
 
-The duplicate check spans the whole vocabulary, across actions and clauses.
+The duplicate check spans every command phrase, across actions and clauses.
+Cancel phrases are compared only with each other.
 
 ### Matching equivalence
 

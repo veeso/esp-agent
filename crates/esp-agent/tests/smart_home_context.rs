@@ -24,6 +24,7 @@ struct House {
     fail: bool,
     floor_removed: bool,
     suggestions: RefCell<Vec<Option<Action>>>,
+    cancelled: Vec<Option<Action>>,
 }
 
 impl TurnHandler<Action> for House {
@@ -87,6 +88,14 @@ impl TurnHandler<Action> for House {
         } else {
             Ok(action)
         }
+    }
+
+    fn cancels(&self, input: &str) -> bool {
+        input.eq_ignore_ascii_case("never mind")
+    }
+
+    fn on_cancel(&mut self, pending: Option<Action>) {
+        self.cancelled.push(pending);
     }
 }
 
@@ -543,4 +552,44 @@ fn cancel_and_forget_do_nothing_without_memory() {
         TurnOutcome::NeedTarget
     );
     assert_eq!(house.calls, [(Action::TurnOn, vec![DESK])]);
+}
+
+#[test]
+fn cancel_phrase_drops_the_question_and_keeps_the_last_target() {
+    let knowledge = knowledge();
+    let mut agent = contextual_agent(&knowledge, 2);
+    let mut house = House::default();
+
+    agent.turn("Turn on the desk lamp", &mut house);
+    agent.turn("Dim lamp to 30 percent", &mut house);
+    let parses = house.suggestions.borrow().len();
+    assert_eq!(agent.turn("never mind", &mut house), TurnOutcome::Cancelled);
+    assert_eq!(house.suggestions.borrow().len(), parses);
+    assert_eq!(house.cancelled, [Some(Action::SetBrightness(30))]);
+    assert_eq!(
+        agent.turn("The desk one", &mut house),
+        TurnOutcome::Unrecognized
+    );
+    assert_eq!(
+        agent.turn("Dim it to 40 percent", &mut house),
+        TurnOutcome::Executed(Action::SetBrightness(40))
+    );
+    assert_eq!(
+        house.calls,
+        [
+            (Action::TurnOn, vec![DESK]),
+            (Action::SetBrightness(40), vec![DESK]),
+        ]
+    );
+}
+
+#[test]
+fn cancel_phrase_without_a_question_still_cancels() {
+    let knowledge = knowledge();
+    let mut agent = Agent::new(TINY, &knowledge).unwrap();
+    let mut house = House::default();
+
+    assert_eq!(agent.turn("never mind", &mut house), TurnOutcome::Cancelled);
+    assert_eq!(house.cancelled, [None]);
+    assert!(house.calls.is_empty());
 }

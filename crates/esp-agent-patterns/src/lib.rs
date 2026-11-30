@@ -91,6 +91,8 @@ pub enum PatternError<'a> {
     EmptyPhrase,
     /// The pattern has more than [`MAX_CAPTURES`] captures.
     TooManyCaptures,
+    /// A cancel phrase holds a capture or a brace.
+    CaptureInCancel,
 }
 
 impl From<TryReserveError> for PatternError<'_> {
@@ -110,6 +112,23 @@ pub fn normalize(pattern: &str, normalization: Normalization) -> &str {
         Normalization::Vocabulary => pattern
             .trim_start()
             .trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '.' | '!' | '?')),
+    }
+}
+
+/// Normalizes a cancel phrase, which is a literal without captures.
+///
+/// # Errors
+///
+/// Returns [`PatternError::CaptureInCancel`] when the phrase holds `{` or `}`, and
+/// [`PatternError::EmptyPhrase`] when nothing is left of it after normalization.
+#[doc(hidden)]
+pub fn cancel_phrase(phrase: &str) -> Result<&str, PatternError<'_>> {
+    if phrase.contains(['{', '}']) {
+        return Err(PatternError::CaptureInCancel);
+    }
+    match normalize(phrase, Normalization::Vocabulary) {
+        "" => Err(PatternError::EmptyPhrase),
+        phrase => Ok(phrase),
     }
 }
 
@@ -356,6 +375,20 @@ mod tests {
         ] {
             assert_eq!(rejected(text, fields, rule), expected, "{text}");
         }
+    }
+
+    #[test]
+    fn cancel_phrases_are_normalized_literals() {
+        assert_eq!(cancel_phrase("  Never mind!? "), Ok("Never mind"));
+        assert_eq!(cancel_phrase(" ?! "), Err(PatternError::EmptyPhrase));
+        assert_eq!(
+            cancel_phrase("stop {target}"),
+            Err(PatternError::CaptureInCancel)
+        );
+        assert_eq!(
+            cancel_phrase("{{stop}}"),
+            Err(PatternError::CaptureInCancel)
+        );
     }
 
     #[test]

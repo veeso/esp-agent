@@ -1,6 +1,6 @@
 //! Checks that building a run-time vocabulary reports exhausted memory and never aborts.
 //!
-//! This binary holds one test, because it replaces the global allocator.
+//! This binary holds only these tests, because it replaces the global allocator.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -100,4 +100,25 @@ fn insert_reports_out_of_memory_and_keeps_the_vocabulary() {
         "only {allowed} allocations were there to refuse"
     );
     assert_eq!(words.len(), 1);
+}
+
+#[test]
+fn insert_cancel_reports_out_of_memory_and_keeps_the_vocabulary() {
+    let mut words = RuntimeVocabulary::<Action>::new();
+    // Fail the first allocation of the insert, then the second, until none is left to fail.
+    let mut allowed = 0;
+    loop {
+        ALLOWED.set(Some(allowed));
+        let result = words.insert_cancel("lascia stare");
+        ALLOWED.set(None);
+        let Err(error) = result else {
+            break;
+        };
+        assert_eq!(error, VocabularyError::OutOfMemory, "allocation {allowed}");
+        assert_eq!((words.len(), words.bytes()), (0, 0), "allocation {allowed}");
+        allowed += 1;
+        assert!(allowed < 100, "the insert never succeeded");
+    }
+    assert!(allowed >= 1, "no allocation was there to refuse");
+    assert_eq!((words.len(), words.bytes()), (1, 12));
 }

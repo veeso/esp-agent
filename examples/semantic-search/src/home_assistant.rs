@@ -65,6 +65,7 @@ fn main() -> ! {
     println!("  Dim the lamp");
     println!("  The floor one");
     println!("  37 percent");
+    println!("  Never mind");
     println!("  (empty line) cancel the question");
     println!();
 

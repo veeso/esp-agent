@@ -51,6 +51,9 @@ pub enum TurnOutcome<Success, Error> {
     NeedTarget,
     /// The text is neither a command nor an answer to a pending question.
     Unrecognized,
+    /// The user cancelled. Any pending question is already dropped and the remembered
+    /// targets stay.
+    Cancelled,
 }
 
 /// The firmware side of a conversational [`Agent`](crate::Agent): its vocabulary, its
@@ -67,6 +70,26 @@ pub trait TurnHandler<T> {
     type Success;
     /// What a failed dispatch returns.
     type Error;
+
+    /// Returns whether all of `input` is a cancel phrase, such as "never mind".
+    ///
+    /// The agent asks before it parses, so a cancel phrase wins over a command with the
+    /// same text. The default accepts nothing.
+    fn cancels(&self, _input: &str) -> bool {
+        false
+    }
+
+    /// Cleans up the firmware's own state after the user cancelled.
+    ///
+    /// The agent calls this once for each input that [`cancels`](Self::cancels) accepts,
+    /// after it has already dropped its own pending question. `pending` is that question's
+    /// action, or `None` when nothing was pending. Only clean up state that the firmware
+    /// owns: neither this method nor the code handling [`TurnOutcome::Cancelled`] should
+    /// call [`Agent::cancel`](crate::Agent::cancel) or
+    /// [`Agent::forget`](crate::Agent::forget). The agent's question is already gone, and
+    /// `forget` would also drop the remembered targets that a cancel keeps. The default
+    /// does nothing.
+    fn on_cancel(&mut self, _pending: Option<T>) {}
 
     /// Extracts a command from `input`, or returns `None` if it is not one.
     ///
