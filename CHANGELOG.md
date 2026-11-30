@@ -2,6 +2,23 @@
 
 All notable changes to this project are documented in this file.
 
+## 0.3.0
+
+Released on 2026-11-30
+
+### Breaking changes
+
+- **turns:** let users cancel a pending question with a cancel phrase (#45)
+
+> TurnOutcome has a new Cancelled variant and VocabularyError a new CaptureInCancel variant, so exhaustive matches must handle them. RuntimeVocabulary::len and bytes also count cancel phrases.
+
+### Added
+
+- **agent:** let firmware cancel a question and forget the conversation (#44)
+- Breaking: **turns:** let users cancel a pending question with a cancel phrase (#45)
+
+> Handlers can recognize cancel phrases declared on the derive, in vocabulary!, or in a run-time vocabulary, so they switch with the command language. A cancel phrase drops the pending clarification, keeps the remembered targets, calls the handler's on_cancel hook with the dropped action, and returns TurnOutcome::Cancelled. CommandHandler::with_cancel takes a closure hook. The home assistant uses the hook to drop its brightness question.
+
 ## 0.2.0
 
 Released on 2026-11-26
