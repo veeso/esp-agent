@@ -27,7 +27,7 @@ host_toolchain := "1.97"
 host_cargo := "cargo +" + host_toolchain
 
 # Library packages that build and test on regular computers.
-host_packages := "--package esp-agent --package esp-agent-macros --package esp-agent-patterns"
+host_packages := "--package esp-agent --package esp-agent-macros --package esp-agent-pack --package esp-agent-patterns"
 
 # Folder the example firmware and the tests embed the model from.
 example_model_dir := "examples/" + example + "/model"
@@ -59,6 +59,14 @@ download_test_model:
     fi
     mv "$path.part" "$path"
   done
+
+# Model image that `pack_model` writes and `flash_model_s3` flashes.
+model_image := "target/potion-2M.bin"
+
+# Pack the potion-2M example model into one image for a flash partition.
+[group('build')]
+pack_model: download_test_model
+  {{ host_cargo }} run --locked --package esp-agent-pack --target host-tuple -- "{{ example_model_dir }}" "{{ model_image }}"
 
 # Build the library for this computer with the standard Rust toolchain.
 [group('build')]
@@ -113,6 +121,19 @@ run_c6 scenario="" args="": download_test_model (_run (c6_flags + " " + c6_runne
 # Flash semantic-search (default) or home-assistant to the ESP32-P4 and open the serial monitor. Cargo flags are optional.
 [group('build')]
 run_p4 scenario="" args="": download_test_model (_run (p4_flags + " " + p4_runner) scenario args)
+
+# Offset of the `model` partition in examples/semantic-search/partitions-model.csv; keep them equal.
+s3_model_offset := "0x310000"
+
+# Pack the potion-2M model and write it to the model partition of an ESP32-S3 with 16 MB of flash.
+[group('build')]
+flash_model_s3 args="": pack_model
+  espflash write-bin --chip esp32s3 {{ args }} {{ s3_model_offset }} "{{ model_image }}"
+
+# Flash the partition-model demo to an ESP32-S3 with 16 MB of flash and open the serial monitor.
+[group('build')]
+run_s3_partition args="":
+  cargo run --locked --release --package {{ example }} --bin partition-model --config 'target.xtensa-esp32s3-none-elf.runner="espflash flash --monitor --chip esp32s3 --flash-size 16mb --partition-table examples/semantic-search/partitions-model.csv"' {{ args }}
 
 # Run one firmware binary: a known scenario selects its binary, Cargo flags are passed through.
 [private]

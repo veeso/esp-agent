@@ -231,6 +231,10 @@ copied, and `config_mut` changes the settings (the truncation length and the
 normalization) while the firmware runs. A firmware can call `model!` several
 times to embed several models and build one `Embedder` for each.
 
+To keep the model in its own flash partition instead of the firmware image, pack
+it with `esp-agent-pack` and load it with `Model::from_bytes`. The
+[guide](https://esp-agent.veeso.dev/partitions.html) shows how.
+
 If your firmware uses `esp_agent::DEFAULT_MAX_LENGTH`, replace it with
 `esp_agent::EmbedderConfig::DEFAULT_MAX_LENGTH`.
 

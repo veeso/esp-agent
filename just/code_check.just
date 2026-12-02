@@ -13,27 +13,27 @@ fmt_check args="":
 # Run Clippy for the ESP32-S3.
 [group('code-check')]
 clippy_s3 args="": download_test_model
-  cargo clippy --locked --workspace --exclude esp-agent-bench {{ args }}
+  cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-pack {{ args }}
 
 # Run Clippy for the ESP32-S31.
 [group('code-check')]
 clippy_s31 args="": download_test_model
-  cargo clippy --locked --workspace --exclude esp-agent-bench {{ s31_flags }} {{ args }}
+  cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-pack {{ s31_flags }} {{ args }}
 
 # Run Clippy for the ESP32-C5.
 [group('code-check')]
 clippy_c5 args="": download_test_model
-  cargo clippy --locked --workspace --exclude esp-agent-bench {{ c5_flags }} {{ args }}
+  cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-pack {{ c5_flags }} {{ args }}
 
 # Run Clippy for the ESP32-C6.
 [group('code-check')]
 clippy_c6 args="": download_test_model
-  cargo clippy --locked --workspace --exclude esp-agent-bench {{ c6_flags }} {{ args }}
+  cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-pack {{ c6_flags }} {{ args }}
 
 # Run Clippy for the ESP32-P4.
 [group('code-check')]
 clippy_p4 args="": download_test_model
-  cargo clippy --locked --workspace --exclude esp-agent-bench {{ p4_flags }} {{ args }}
+  cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-pack {{ p4_flags }} {{ args }}
 
 # Run Clippy for every supported chip.
 [group('code-check')]
@@ -43,6 +43,11 @@ clippy args="": (clippy_s3 args) (clippy_s31 args) (clippy_c5 args) (clippy_c6 a
 [group('code-check')]
 clippy_bench args="": download_test_model
   {{ host_cargo }} clippy --locked --package esp-agent-bench --all-targets --target host-tuple {{ args }}
+
+# Run Clippy for the model packer on this computer with the standard Rust toolchain.
+[group('code-check')]
+clippy_pack args="":
+  {{ host_cargo }} clippy --locked --package esp-agent-pack --all-targets --target host-tuple {{ args }}
 
 # Build the library documentation for the ESP32-S3 and deny warnings.
 [group('code-check')]
@@ -113,6 +118,7 @@ check:
   just doc
   just build_host
   just clippy_bench "-- -D warnings"
+  just clippy_pack "-- -D warnings"
   just test
   just test_bench
   just deny

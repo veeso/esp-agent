@@ -2,11 +2,10 @@
 
 use std::path::Path;
 
+use esp_agent_pack::compile;
 use proc_macro2::{Literal, TokenStream};
 use quote::quote;
 use syn::LitStr;
-
-use crate::compile::compile;
 
 /// Expands the argument of `model!` into a constant `RawModel` expression.
 ///
@@ -64,11 +63,11 @@ fn try_expand(input: TokenStream, manifest_dir: &Path) -> syn::Result<TokenStrea
 
 #[cfg(test)]
 mod tests {
+    use esp_agent_pack::compile;
+    use esp_agent_pack::test_util::{valid, write_model};
     use quote::quote;
 
     use super::expand;
-    use crate::compile::compile;
-    use crate::test_util::{valid, write_model};
 
     fn valid_folder(name: &str) -> tempfile::TempDir {
         let (tokenizer, header, data) = valid();

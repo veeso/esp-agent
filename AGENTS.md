@@ -15,7 +15,9 @@ embedding models on the Espressif chips with 16 MB of flash: the ESP32-S3
 and why the others cannot hold the example model. The library ships no model: firmware embeds
 its own with the `model!` macro. It is a virtual Cargo workspace: the library
 lives in `crates/esp-agent` (`src/lib.rs`) and other ESP firmware projects
-depend on it, `crates/esp-agent-macros` provides the build-time model compiler,
+depend on it, `crates/esp-agent-macros` provides the build-time model macros,
+`crates/esp-agent-pack` is the `std` model compiler that the macros share with the
+`esp-agent-pack` command, which writes model images,
 `crates/esp-agent-patterns` holds the `no_std` command pattern rules that both
 share,
 `crates/esp-agent-bench` holds unpublished criterion benchmarks that run on
@@ -64,8 +66,11 @@ keep building for the host target as well as for every supported chip.
 - `crates/esp-agent/src/lib.rs` is the library root and defines the public
   `model!` macro.
 - `crates/esp-agent-macros/` implements its `compile_model!` helper,
-  which compiles a model folder at build time into a `RawModel` expression.
+  which turns a model folder at build time into a `RawModel` expression.
   The public `model!` macro passes it to the library constructor to build a `Model`.
+- `crates/esp-agent-pack/` is a `std` crate. `src/compile.rs` compiles a model folder
+  for the macros, `src/image.rs` packs it into one model image, and `src/main.rs` is the
+  `esp-agent-pack` command. Its compiler items are internal and `#[doc(hidden)]`.
 - `crates/esp-agent/src/model.rs` is the `Model` value,
   `crates/esp-agent/src/tokenizer.rs` is the tokenizer,
   `crates/esp-agent/src/embedder.rs` is the embedder and its configuration,
@@ -87,10 +92,12 @@ keep building for the host target as well as for every supported chip.
   `search`), and `src/report.rs` renders the criterion results as Markdown for the
   `src/bin/bench_report.rs` binary.
 - `crates/esp-agent/tests/fixtures/` holds the tiny model folders the integration tests embed.
-- `examples/semantic-search/` contains two firmware binaries. The entry points
-  are `src/main.rs` for `semantic-search` and `src/home_assistant.rs` for
-  `home-assistant`. Both use `src/board.rs` for board initialization and
-  `src/console.rs` for the sans-IO serial console. `model/` holds the
+- `examples/semantic-search/` contains three firmware binaries. The entry points
+  are `src/main.rs` for `semantic-search`, `src/home_assistant.rs` for
+  `home-assistant`, and `src/partition_model.rs` for the S3-only `partition-model`,
+  which loads its model from a flash partition through `src/flash_map.rs`, with the
+  partition table in `partitions-model.csv`. All use `src/board.rs` for board
+  initialization and `src/console.rs` for the sans-IO serial console. `model/` holds the
   potion-2M model downloaded by
   `just download_test_model` (it is not tracked), `build.rs` configures the
   linker, and `ld/<chip>/` holds the linker scripts of each RISC-V chip, copied
@@ -133,6 +140,9 @@ keep building for the host target as well as for every supported chip.
   and `just run_p4` pass their runner with `--config`, because they share a
   target with another chip. The S31 runner uses
   `--flash-size 16mb`.
+- The `partition-model` binary is S3-only. It reads the `model` partition of
+  `examples/semantic-search/partitions-model.csv`, so `just flash_model_s3` must run once
+  before `just run_s3_partition`.
 - If flashing fails, check bootloader mode, serial-port permissions, the
   selected port when multiple boards are connected, and that the `--chip` in
   `.cargo/config.toml` matches the target.
@@ -169,7 +179,10 @@ just build_c6
 just build_p4
 just build_host
 just download_test_model
+just pack_model
+just flash_model_s3
 just run_s3
+just run_s3_partition
 just run_s31
 just run_c5
 just run_c6
@@ -190,6 +203,7 @@ just bench <group>
 just bench_smoke
 just bench_report
 just clippy_bench "-- -D warnings"
+just clippy_pack "-- -D warnings"
 just deny
 just scan_secrets
 just check
@@ -199,9 +213,9 @@ just setup_githooks
 `just check` is the required local quality gate. It checks formatting, then runs
 Clippy and rustdoc with warnings denied for each chip. It builds the library for
 the host with `just build_host`, lints the benchmarks with `just clippy_bench`,
-runs the host library tests once with `just test`, tests the benchmark report
+lints the model packer with `just clippy_pack`, runs the host library tests once with `just test`, tests the benchmark report
 with `just test_bench`, and checks the workspace dependency policy once with
-`just deny`. The benchmark crate needs `std`, so the chip Clippy recipes exclude it.
+`just deny`. The benchmark and packer crates need `std`, so the chip Clippy recipes exclude them.
 
 When invoking compilation commands from the CLI, never request parallelism
 greater than eight. This is an invocation constraint; do not encode the local
@@ -271,7 +285,8 @@ passed or silently replace the repository command with a weaker check.
 - Inspect the diff before staging or committing changes.
 - Generate release notes with `just changelog_preview <version>` and
   `just changelog <version>`.
-- Publish `esp-agent-patterns`, then `esp-agent-macros`, then `esp-agent`, since
+- Publish `esp-agent-patterns`, then `esp-agent-pack`, then `esp-agent-macros`, then
+  `esp-agent`, since
   each depends on the ones before it.
 
 ## Useful references

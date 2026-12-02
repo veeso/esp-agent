@@ -6,6 +6,7 @@
 
 - [Supported Boards](boards.md)
 - [Available Models](models.md)
+- [Model in a Flash Partition](partitions.md)
 - [Search](search.md)
 - [Turns](turns.md)
 - [Switching Languages](languages.md)

@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file.
 
+## 0.4.0
+
+Released on 2026-12-02
+
+### Added
+
+- **model:** load the model from a separate flash partition
+
+> Firmware larger than the 16 MB app partition can now keep the model in its own flash partition. The new esp-agent-pack command packs a model folder into one image, and Model::from_bytes loads that image at run time from any byte slice, aligned or not, and reports damaged or mismatched images as a ModelError. The model compiler moved from esp-agent-macros into esp-agent-pack so the command and model! share it. The example firmware gains a partition-model demo for the ESP32-S3 with 16 MB of flash, and the book gains a guide page.
+
 ## 0.3.0
 
 Released on 2026-11-30

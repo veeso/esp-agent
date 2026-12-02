@@ -34,11 +34,14 @@ esp32p4 = [
   "esp-println/esp32p4",
 ]
 esp32s3 = [
+  "dep:esp-storage",
   "esp-alloc/esp32s3",
   "esp-backtrace/esp32s3",
   "esp-bootloader-esp-idf/esp32s3",
   "esp-hal/esp32s3",
+  "esp-hal/unstable",
   "esp-println/esp32s3",
+  "esp-storage/esp32s3",
 ]
 esp32s31 = [
   "esp-alloc/esp32s31",
@@ -56,11 +59,17 @@ esp-backtrace = { workspace = true, features = ["panic-handler", "println"] }
 esp-bootloader-esp-idf = { workspace = true, features = ["log-04"] }
 esp-hal = { workspace = true, features = ["log-04"] }
 esp-println = { workspace = true, features = ["log-04"] }
+esp-storage = { workspace = true, optional = true }
 log = { workspace = true }
 
 [[bin]]
 name = "home-assistant"
 path = "src/home_assistant.rs"
+
+[[bin]]
+name = "partition-model"
+path = "src/partition_model.rs"
+required-features = ["esp32s3"]
 
 [[bin]]
 name = "semantic-search"

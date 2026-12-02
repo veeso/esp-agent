@@ -1,0 +1,110 @@
+# Model in a Flash Partition
+
+`model!` embeds the model in the firmware image. This page shows how to keep
+the model in its own flash partition instead and load it when the firmware
+starts.
+
+## When you need it
+
+- The firmware image would pass the 16 MB limit of the application partition.
+- You want to update the model without reflashing the firmware.
+
+## Pack the model
+
+The `esp-agent-pack` command turns a model folder into one file that holds the
+vocabulary and the embedding table.
+
+```sh
+cargo install esp-agent-pack
+esp-agent-pack path/to/model model.bin
+```
+
+The folder holds `tokenizer.json` and `model.safetensors`, as for `model!`. In
+this repository, `just pack_model` packs the potion-2M example model into
+`target/potion-2M.bin`.
+
+## Add a partition
+
+Give the model a data partition next to the application. This is the table of
+the demo for an ESP32-S3 with 16 MB of flash:
+
+```csv
+{{#include ../../examples/semantic-search/partitions-model.csv}}
+```
+
+The `model` row starts at a multiple of 64 KiB, so the firmware can map the
+partition into the address space and read it in place.
+
+## Flash it
+
+Write the packed model at the offset of the partition, then flash the firmware
+with the same partition table.
+
+```sh
+espflash write-bin --chip esp32s3 0x310000 model.bin
+espflash flash --chip esp32s3 --flash-size 16mb --partition-table partitions-model.csv firmware
+```
+
+## Load it in firmware
+
+Read the partition table to find the partition by its label:
+
+```rust
+{{#include ../../examples/semantic-search/src/partition_model.rs:partition_find}}
+```
+
+Then give its bytes to `Model::from_bytes`:
+
+```rust
+{{#include ../../examples/semantic-search/src/partition_model.rs:partition_load}}
+```
+
+`from_bytes` needs a `&'static [u8]` and reads it in place, with no alignment
+requirement. The example maps the partition into the data bus of the ESP32-S3
+with `map_flash` from `src/flash_map.rs`, so reading the model copies nothing
+to RAM. Another way is to read the partition into a buffer in PSRAM and leak it
+for the rest of the program. The buffer can sit at any address.
+
+The result is a normal `Model`. Use it with `Embedder`, `Knowledge`, and `Agent`
+as you would a model from `model!`.
+
+## Errors
+
+`Model::from_bytes` checks the header and the vocabulary and returns a
+`ModelError` instead of crashing.
+
+| Error                          | Usual cause                                      |
+| ------------------------------ | ------------------------------------------------ |
+| `Truncated`                    | The partition is smaller than the packed image   |
+| `NotAModelImage`               | The partition was never flashed, so it is erased |
+| `UnsupportedVersion { found }` | The image came from another `esp-agent-pack`     |
+| `InvalidShape`                 | The header is damaged                            |
+| `InvalidVocabulary`            | The vocabulary is damaged                        |
+
+The demo prints how to flash the model when it gets one of these errors.
+
+## Things to know
+
+- A model loaded with `from_bytes` and a `model!` model of the same folder are
+  different models for `Agent::new`. A `Knowledge` store embedded with one is
+  refused by an agent built with the other, with `AgentError::ModelMismatch`.
+- Damage inside the embedding table is not detected, only damage to the header
+  and the vocabulary.
+- Bytes after the end of the image, such as erased flash, are ignored.
+
+## Try it
+
+On an ESP32-S3 with 16 MB of flash, pack and flash the model, then run the
+demo:
+
+```sh
+just lock # Generate Cargo.lock once after cloning.
+just flash_model_s3
+just run_s3_partition
+```
+
+Once the model is on the board, you can rerun `just run_s3_partition` without
+the local model files.
+
+Running `just run_s3_partition` before `just flash_model_s3` prints how to flash
+the model.

@@ -71,6 +71,8 @@ let outcome = agent.turn("Turn on the lamp", &mut home);
 - Size the application partition for the model and the rest of the firmware.
   In practice, Potion 2M needs a board with 16 MiB of flash. See
   [Choose a model](models.md#choose-a-model) for model sizes.
+  To keep the model out of that partition, see
+  [Model in a Flash Partition](partitions.md).
 
 The library leaves HAL selection, chip setup, and linker configuration to your
 firmware.

@@ -55,7 +55,8 @@ its shape.
 
 ## Switching models
 
-Check that the rebuilt firmware fits the application partition before flashing.
+Check that the rebuilt firmware fits the application partition before flashing,
+or keep the model in its own partition as [this guide](partitions.md) shows.
 Potion 4M alone occupies 14.85 MiB, so check the partition size even on a board
 with 16 MiB of flash. Rebuild the embeddings in your store when you switch
 models. `Agent::new` returns `AgentError::ModelMismatch` when the store was
