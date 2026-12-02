@@ -10,7 +10,7 @@ use serde::de::{Deserialize, Deserializer, Error, MapAccess, Visitor};
 use serde_json::Value;
 
 /// The WordPiece default for `max_input_chars_per_word` in Hugging Face tokenizers.
-pub(crate) const DEFAULT_MAX_CHARS_PER_WORD: usize = 100;
+pub const DEFAULT_MAX_CHARS_PER_WORD: usize = 100;
 
 /// File name of the tokenizer definition inside a model folder.
 const TOKENIZER_FILE: &str = "tokenizer.json";
@@ -28,33 +28,37 @@ const LENGTH_PREFIX_BYTES: usize = 8;
 const F32_BYTES: usize = 4;
 
 /// Everything the `model!` expansion needs to know about a model folder.
+#[doc(hidden)]
 #[derive(Debug)]
-pub(crate) struct CompiledModel {
+pub struct CompiledModel {
+    /// The file snapshot containing the validated tensor range.
+    pub(crate) model_file: Vec<u8>,
     /// Path of `<dir>/model.safetensors`.
-    pub(crate) model_path: PathBuf,
+    pub model_path: PathBuf,
     /// Path of `<dir>/tokenizer.json`.
-    pub(crate) tokenizer_path: PathBuf,
+    pub tokenizer_path: PathBuf,
     /// Sorted, offset-indexed vocabulary: `u32 count`, `count x u32` entry offsets
     /// ordered by token bytes, then entries of `u32 id`, `u8 len`, token bytes.
     /// All little-endian.
-    pub(crate) vocab_blob: Vec<u8>,
+    pub vocab_blob: Vec<u8>,
     /// Rows of the embedding table.
-    pub(crate) vocab_size: usize,
+    pub vocab_size: usize,
     /// Columns of the embedding table.
-    pub(crate) dim: usize,
+    pub dim: usize,
     /// Byte offset of the table inside `model.safetensors`.
-    pub(crate) tensor_start: usize,
+    pub tensor_start: usize,
     /// Byte offset one past the end of the table inside `model.safetensors`.
-    pub(crate) tensor_end: usize,
+    pub tensor_end: usize,
     /// Id of the unknown token.
-    pub(crate) unk_id: u32,
+    pub unk_id: u32,
     /// Words longer than this many chars become the unknown token.
-    pub(crate) max_chars_per_word: usize,
+    pub max_chars_per_word: usize,
 }
 
 /// Why a model folder cannot be compiled.
+#[doc(hidden)]
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum CompileError {
+pub enum CompileError {
     /// A file could not be read.
     Read { path: PathBuf, reason: String },
     /// A model file contains invalid JSON.
@@ -209,12 +213,19 @@ impl fmt::Display for CompileError {
 ///
 /// `dir` must hold `tokenizer.json` (a WordPiece tokenizer) and `model.safetensors`
 /// (one `f32` matrix with a row per vocabulary id).
-pub(crate) fn compile(dir: &Path) -> Result<CompiledModel, CompileError> {
+///
+/// # Errors
+///
+/// Returns a [`CompileError`] when a file is missing or malformed, or when the tokenizer
+/// and the table cannot form a model.
+#[doc(hidden)]
+pub fn compile(dir: &Path) -> Result<CompiledModel, CompileError> {
     let tokenizer_path = dir.join(TOKENIZER_FILE);
     let model_path = dir.join(MODEL_FILE);
 
     let (vocab, unk_id, max_chars_per_word) = read_tokenizer(&tokenizer_path)?;
-    let table = read_table(&model_path)?;
+    let model_file = read(&model_path)?;
+    let table = parse_table(&model_path, &model_file)?;
 
     let mut seen = vec![false; table.rows];
     for (token, id) in &vocab {
@@ -241,6 +252,7 @@ pub(crate) fn compile(dir: &Path) -> Result<CompiledModel, CompileError> {
     }
 
     Ok(CompiledModel {
+        model_file,
         model_path,
         tokenizer_path,
         vocab_blob: vocab_blob(&vocab)?,
@@ -464,8 +476,7 @@ where
     }
 }
 
-fn read_table(path: &Path) -> Result<Table, CompileError> {
-    let file = read(path)?;
+fn parse_table(path: &Path, file: &[u8]) -> Result<Table, CompileError> {
     let length_bytes = file
         .first_chunk::<LENGTH_PREFIX_BYTES>()
         .ok_or(CompileError::InvalidHeader)?;

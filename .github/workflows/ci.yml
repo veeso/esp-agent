@@ -143,6 +143,8 @@ jobs:
         run: just build_host
       - name: Lint benchmarks
         run: just clippy_bench "-- -D warnings"
+      - name: Lint model packer
+        run: just clippy_pack "-- -D warnings"
       - name: Run tests with coverage
         run: just coverage
       - name: Upload to Coveralls

@@ -19,10 +19,12 @@
 //! initialize a `static`. Call it once per model: the same firmware can embed several.
 //!
 //! The table is included as-is and stays in flash, where it is read in place. The
-//! vocabulary is compiled into a sorted binary blob that is also read in place. The
-//! firmware application partition must therefore be large enough to hold every model:
-//! potion-2M takes about 7.2 MiB. A [`Scratch`] retains heap capacity for use across
-//! embedding and search calls.
+//! vocabulary is compiled into a sorted binary blob that is also read in place.
+//! [`model!`] embeds the model in the app image, so the application partition must be
+//! large enough to hold every model: potion-2M takes about 7.2 MiB. [`Model::from_bytes`]
+//! loads a packed image from elsewhere, such as a flash partition of its own, as the
+//! [guide](https://esp-agent.veeso.dev/partitions.html) explains. A [`Scratch`] retains
+//! heap capacity for use across embedding and search calls.
 //!
 //! # Embedding text
 //!
@@ -233,7 +235,7 @@ pub use index::{Hit, Index};
 #[doc(inline)]
 pub use knowledge::Knowledge;
 #[doc(inline)]
-pub use model::Model;
+pub use model::{Model, ModelError};
 #[doc(inline)]
 pub use retriever::TextHit;
 #[doc(inline)]

@@ -1,5 +1,7 @@
 //! Checks the potion-2M model of the example firmware end to end.
 
+use std::path::Path;
+
 use esp_agent::{
     Agent, AgentError, Embedder, EmbedderConfig, Knowledge, Model, Scratch, WordPieceTokenizer,
     cosine_similarity, model,
@@ -90,5 +92,22 @@ fn potion_matches_the_firmware_ranking() {
             })
             .collect();
         assert_eq!(lines, expected_lines, "query was {question}");
+    }
+}
+
+#[test]
+fn packed_potion_answers_like_the_embedded_one() {
+    let image = esp_agent_pack::pack(Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/semantic-search/model"
+    )))
+    .unwrap();
+    let loaded = Model::from_bytes(image.leak()).unwrap();
+    for text in CORPUS {
+        assert_eq!(
+            Embedder::new(loaded).embed(text),
+            Embedder::new(POTION).embed(text),
+            "{text}"
+        );
     }
 }

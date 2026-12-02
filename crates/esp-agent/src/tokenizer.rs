@@ -37,6 +37,68 @@ impl Vocab {
         Self { blob }
     }
 
+    /// Returns `true` when `blob` follows the layout described on [`Vocab`] for a table of
+    /// `vocab_size` rows, so that lookups in it cannot read out of bounds.
+    ///
+    /// Every entry must lie after the offset array, hold a UTF-8 token that fits in the blob and
+    /// a unique id inside the table, and tokens must be unique and in increasing byte order, which
+    /// the binary search relies on.
+    pub fn validate(blob: &[u8], vocab_size: usize) -> bool {
+        let Some(count) = blob
+            .first_chunk::<4>()
+            .map(|count| u32::from_le_bytes(*count))
+        else {
+            return false;
+        };
+        let count = count as usize;
+        let Some(entries_start) = count
+            .checked_mul(4)
+            .and_then(|offsets| offsets.checked_add(4))
+        else {
+            return false;
+        };
+        if count != vocab_size || entries_start > blob.len() {
+            return false;
+        }
+        let mut previous: Option<&[u8]> = None;
+        for index in 0..count {
+            let off = read_u32(blob, 4 + 4 * index) as usize;
+            let Some(token_start) = off.checked_add(5).filter(|&start| start <= blob.len()) else {
+                return false;
+            };
+            if off < entries_start || read_u32(blob, off) as usize >= vocab_size {
+                return false;
+            }
+            let Some(token) = blob.get(token_start..token_start + blob[off + 4] as usize) else {
+                return false;
+            };
+            if core::str::from_utf8(token).is_err()
+                || previous.is_some_and(|before| before >= token)
+            {
+                return false;
+            }
+            previous = Some(token);
+        }
+
+        // Check a window of row IDs per pass to bound the stack usage for large models.
+        const WINDOW: usize = 4096;
+        for base in (0..count).step_by(WINDOW) {
+            let mut seen = [0u8; WINDOW / 8];
+            for index in 0..count {
+                let off = read_u32(blob, 4 + 4 * index) as usize;
+                let id = (read_u32(blob, off) as usize).wrapping_sub(base);
+                if id < WINDOW {
+                    let mask = 1 << (id % 8);
+                    if seen[id / 8] & mask != 0 {
+                        return false;
+                    }
+                    seen[id / 8] |= mask;
+                }
+            }
+        }
+        true
+    }
+
     /// Returns the blob this vocabulary reads in place.
     pub const fn blob(&self) -> &'static [u8] {
         self.blob

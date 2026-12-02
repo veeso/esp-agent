@@ -3,6 +3,7 @@
 use esp_hal::Blocking;
 use esp_hal::clock::CpuClock;
 use esp_hal::delay::Delay;
+use esp_hal::peripherals::FLASH;
 use esp_hal::uart::{Config as UartConfig, Uart};
 use esp_hal::usb::usb_serial_jtag::UsbSerialJtag;
 use esp_println::{Printer, print, println};
@@ -29,11 +30,24 @@ pub struct SerialInput<'d> {
 ///
 /// Call it once, first thing in the entry point of a binary: it takes the peripherals and
 /// registers the global heap.
+#[allow(
+    dead_code,
+    reason = "every binary but partition-model calls it, so an expectation would go unfulfilled there"
+)]
 pub fn init_serial() -> SerialInput<'static> {
+    init_board().0
+}
+
+/// Does what [`init_serial`] does and also hands out the flash peripheral, for binaries that
+/// read the partition table.
+///
+/// Call it once, first thing in the entry point of a binary, instead of [`init_serial`].
+pub fn init_board() -> (SerialInput<'static>, FLASH<'static>) {
     esp_println::logger::init_logger_from_env();
 
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
     let peripherals = esp_hal::init(config);
+    let flash = peripherals.FLASH;
 
     #[cfg(feature = "esp32s3")]
     {
@@ -71,11 +85,12 @@ pub fn init_serial() -> SerialInput<'static> {
     let uart = Uart::new(peripherals.UART0, UartConfig::default())
         .expect("the default UART configuration is valid")
         .with_rx(uart_rx);
-    SerialInput {
+    let input = SerialInput {
         usb: UsbSerialJtag::new(peripherals.USB_DEVICE),
         uart,
         delay: Delay::new(),
-    }
+    };
+    (input, flash)
 }
 
 /// Blocks until a full line has been typed, echoing the keystrokes back to the terminal.
