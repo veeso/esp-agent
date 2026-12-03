@@ -3,6 +3,8 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
+use crate::embedder::Embedder;
+
 /// A stable identifier of one device that firmware can act on.
 ///
 /// The firmware assigns identifiers from its own catalog. They are the only form in which
@@ -60,8 +62,8 @@ pub enum TurnOutcome<Success, Error> {
 /// catalog of targets, and the calls that act on them.
 ///
 /// The library owns the order of events in a turn and the memory between turns. The
-/// handler owns every decision about meaning. A similarity hit from the knowledge store
-/// is only a suggestion, so `parse` must check the original input, including every
+/// handler owns every decision about meaning. `parse` receives the agent's embedder and
+/// the minimum similarity of the turn, and must check the original input, including every
 /// argument, before it returns a command. The handler gives each target one distinct
 /// [`TargetId`] and `dispatch` must reject an identifier that the current catalog no
 /// longer holds.
@@ -93,9 +95,32 @@ pub trait TurnHandler<T> {
 
     /// Extracts a command from `input`, or returns `None` if it is not one.
     ///
-    /// `suggested` is the payload of the stored text closest to the input when its
-    /// similarity is above zero. It is a hint, never an authorization.
-    fn parse<'a>(&self, input: &'a str, suggested: Option<&T>) -> Option<Command<'a, T>>;
+    /// `embedder` is the agent's embedder, so scoring uses the tokenizer and the settings
+    /// of the knowledge. `min_similarity` is the lowest score that the agent accepts, as
+    /// [`Agent::turn`](crate::Agent::turn) documents. The agent calls `parse` only with a
+    /// finite value in `0.0..=1.0`.
+    ///
+    /// A parser that understands exact text only acknowledges a match with the score
+    /// `1.0`, which every valid minimum accepts, and returns `None` for anything else. A
+    /// handwritten handler can delegate declared commands to
+    /// [`Vocabulary::parse_turn`](crate::Vocabulary::parse_turn). The command must be
+    /// complete: a score never supplies a missing argument.
+    fn parse<'a>(
+        &self,
+        input: &'a str,
+        embedder: &Embedder,
+        min_similarity: f32,
+    ) -> Option<Command<'a, T>>;
+
+    /// Visits every word that the user can say: in commands, cancel phrases, and device names.
+    ///
+    /// When the agent understands a line only after correcting its typing mistakes, it
+    /// corrects them toward these words. It then calls [`parse`](Self::parse) several times
+    /// in one turn, so `parse` must not change any state. A handwritten handler can delegate
+    /// to [`Vocabulary::visit_words`](crate::Vocabulary::visit_words) and
+    /// [`TargetLookup::visit_words`](crate::TargetLookup::visit_words). The default visits
+    /// none, which turns the correction off.
+    fn visit_words(&self, _visit: &mut dyn FnMut(&str)) {}
 
     /// Looks up the individual devices that `selector` names.
     ///

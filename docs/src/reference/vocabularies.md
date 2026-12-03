@@ -110,6 +110,12 @@ and `previous` forbids it.
   runs it. A vocabulary is `Copy`.
 - `Vocabulary::with_cancel(phrases)` sets the cancel phrases of a vocabulary built
   with `new`. It does not normalize or check them as `vocabulary!` does.
+- `Vocabulary::parse_turn(input, embedder, min_similarity, &targets)` is the
+  parser of a turn. It returns the exact command with the score `1.0`, and
+  otherwise ranks the phrases of a vocabulary made by `vocabulary!` or
+  `derived()`. A vocabulary made with `new` has no phrases to rank, so it
+  recognizes exact commands only. `ActiveVocabulary` and `RuntimeVocabulary`
+  have the same method.
 - `cancels(input)`, on a `Vocabulary<T>` or an `ActiveVocabulary<T>`, tells
   whether the input is a cancel phrase.
 - `Vocabulary::<Action>::derived()` wraps `Action::parse_command`, including any
@@ -117,9 +123,9 @@ and `previous` forbids it.
   `Action::CANCEL`.
 - `CommandHandler::new(&CATALOG, vocabulary, callback)` starts with the vocabulary
   you pass in, whether derived, declared with `vocabulary!`, or handwritten.
-- `CommandHandler::set_vocabulary(vocabulary)` replaces the phrases the handler
-  understands from the next turn on. The new vocabulary replaces the old one, so
-  phrases of the old language, cancel phrases included, are no longer recognized.
+- `CommandHandler::set_vocabulary(vocabulary)` replaces all command and exact
+  cancel phrases from the next turn on. Wording from the old vocabulary can
+  still qualify as a paraphrase of an active command at the chosen threshold.
 - `CommandHandler::with_cancel(hook)` runs a `FnMut(Option<T>)` closure on each
   cancel, with the action of the dropped question. The agent has already dropped
   its question, so the closure cleans up only state the firmware owns.
@@ -132,8 +138,10 @@ because the memory belongs to the `Agent` and not to the handler. A question
 asked in English can be answered after the switch.
 
 A handwritten `TurnHandler` can offer the same: store a `Vocabulary<T>`, or an
-`ActiveVocabulary<T>` to hold either kind, and call its `parse` from
-`TurnHandler::parse` and its `cancels` from `TurnHandler::cancels`.
+`ActiveVocabulary<T>` to hold either kind, and call its
+`parse_turn` from `TurnHandler::parse`, passing the embedder and the minimum
+that `parse` received, and its `cancels` from `TurnHandler::cancels`. Calling
+`parse` instead recognizes exact commands only.
 
 ## Run-time vocabularies
 
@@ -160,6 +168,8 @@ the vocabularies written for the old name.
   target and has no `{target}`.
 - `insert_cancel(phrase)` adds a [cancel phrase](#cancel-phrases).
 - `parse(input)` extracts the command that spells all of the input.
+- `parse_turn(input, embedder, min_similarity, &targets)` also ranks the phrases
+  by meaning, as for a compiled vocabulary. Ranking allocates temporary buffers.
 - `cancels(input)` tells whether the input is a cancel phrase.
 - `len()`, `is_empty()`, `limits()`, and `bytes()` describe what it holds.
   Command phrases and cancel phrases are counted together.
@@ -213,8 +223,8 @@ Cancel phrases are compared only with each other.
 
 A run-time vocabulary matches input like a `vocabulary!` vocabulary with the
 same phrases: the same normalization, ASCII case folding, ambiguity refusal, and
-`explicit` and `previous` selectors. Matching borrows the input and allocates
-nothing apart from the field types' `FromStr`. Derived actions check typed
+`explicit` and `previous` selectors. Exact matching borrows the input. Field
+conversion and handwritten action builders can allocate. Derived actions check typed
 captures in pattern order and move the converted values into the first matching
 action. Handwritten `NamedActions` implementations can override `accepts_field`
 to reject an intermediate capture early. Its default accepts every capture and

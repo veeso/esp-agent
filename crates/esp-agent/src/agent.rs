@@ -1,9 +1,11 @@
 //! The agent firmware queries with prompts.
 
 use alloc::boxed::Box;
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
+use crate::commands::trim_vocabulary;
 use crate::context::{
     Command, Context, Pending, TargetId, TargetMatch, TargetSelector, TurnHandler, TurnOutcome,
 };
@@ -12,6 +14,8 @@ use crate::knowledge::Knowledge;
 use crate::model::Model;
 use crate::retriever::TextHit;
 use crate::scratch::Scratch;
+use crate::semantic::valid_threshold;
+use crate::spelling::Words;
 
 /// The reason an [`Agent`] could not be built.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -157,9 +161,20 @@ impl<'k, T> Agent<'k, T> {
     /// [`TurnHandler::on_cancel`], and returns [`TurnOutcome::Cancelled`] without parsing
     /// the input or dispatching anything.
     ///
-    /// Otherwise the handler's [`parse`](TurnHandler::parse) gets the original input and, as a hint,
-    /// the payload of the closest stored text with a positive similarity. A parsed command
-    /// supersedes any pending clarification. Its targets then resolve as follows:
+    /// A line that the agent does not understand exactly is first corrected toward the
+    /// [words](TurnHandler::visit_words) of the handler, with the fewest changed letters that
+    /// make it a command, an answer, or a cancel phrase. Two equally close readings correct
+    /// nothing, and neither does a `min_similarity` of `1.0`.
+    ///
+    /// Otherwise the handler's [`parse`](TurnHandler::parse) gets the original input, the
+    /// agent's embedder, and `min_similarity`, the lowest score at which the handler
+    /// accepts a command. A score is a cosine similarity, and a command that the input spells
+    /// exactly scores `1.0`. The minimum is inclusive and must be finite and within `0.0..=1.0`.
+    /// Any other value recognizes no command, so the input is handled as the answer to a
+    /// pending question, if there is one. A parsed command supersedes any pending
+    /// clarification, but while a clarification is pending the handler is asked for
+    /// exact commands only, with a minimum of `1.0`, so that a line which merely resembles
+    /// a command is handled as the reply. Its targets then resolve as follows:
     ///
     /// * A resolved, non-empty group is dispatched once, whatever its size.
     /// * An ambiguous match becomes the pending clarification when its choices fit the
@@ -181,19 +196,88 @@ impl<'k, T> Agent<'k, T> {
     /// A successful dispatch replaces the remembered targets, or clears them when the full
     /// target list exceeds the context limit. A failed one keeps the previous memory. With
     /// the memory disabled, explicit commands work and nothing is ever remembered.
-    pub fn turn<H>(&mut self, input: &str, handler: &mut H) -> TurnOutcome<H::Success, H::Error>
+    ///
+    /// The stored texts of the knowledge are not consulted: commands come only from the
+    /// handler's vocabulary. [`prompt`](Self::prompt) searches the knowledge.
+    pub fn turn<H>(
+        &mut self,
+        input: &str,
+        min_similarity: f32,
+        handler: &mut H,
+    ) -> TurnOutcome<H::Success, H::Error>
     where
         H: TurnHandler<T>,
     {
+        let corrected = self.correct(input, min_similarity, handler);
+        let input = corrected.as_deref().unwrap_or(input);
         if handler.cancels(input) {
             let pending = self.take_pending();
             handler.on_cancel(pending);
             return TurnOutcome::Cancelled;
         }
-        let suggested = self.suggestion(input);
-        match handler.parse(input, suggested) {
+        // A question is waiting for an answer, so only a line that spells a command whole
+        // can replace it. A resemblance such as "no, the floor lamp" is an answer to repeat.
+        let minimum = if self.context.pending.is_some() {
+            1.0
+        } else {
+            min_similarity
+        };
+        let command = if valid_threshold(min_similarity) {
+            handler.parse(input, self.knowledge.embedder(), minimum)
+        } else {
+            None
+        };
+        match command {
             Some(command) => self.run_command(command, handler),
             None => self.answer(input, handler),
+        }
+    }
+
+    /// Returns `input` without its typing mistakes, or `None` if there is nothing to correct.
+    fn correct<H>(&self, input: &str, min_similarity: f32, handler: &H) -> Option<String>
+    where
+        H: TurnHandler<T>,
+    {
+        if !valid_threshold(min_similarity)
+            || min_similarity >= 1.0
+            || self.understands(input, handler)
+        {
+            return None;
+        }
+        let mut words = Words::default();
+        handler.visit_words(&mut |word| words.add(word));
+        let line = trim_vocabulary(input);
+        words
+            .correct(line, min_similarity, |line| self.understands(line, handler))
+            .or_else(|| {
+                // A paraphrase is ranked by meaning, but it can still misspell its device.
+                let names = |name: &str| handler.resolve_targets(name) != TargetMatch::Missing;
+                words.correct_part(line, min_similarity, names)
+            })
+    }
+
+    /// Tells whether `line` is a cancel phrase, an exact command for a known target, or the
+    /// answer to the pending question.
+    fn understands<H>(&self, line: &str, handler: &H) -> bool
+    where
+        H: TurnHandler<T>,
+    {
+        if handler.cancels(line) {
+            return true;
+        }
+        match handler.parse(line, self.knowledge.embedder(), 1.0) {
+            Some(command) => match command.target {
+                TargetSelector::Previous => true,
+                TargetSelector::Explicit(name) => {
+                    handler.resolve_targets(name) != TargetMatch::Missing
+                }
+            },
+            None => self.context.pending.as_ref().is_some_and(|pending| {
+                let mut matching = pending.choices.iter().filter(|&&target| {
+                    handler.target_available(target) && handler.matches_target(target, line)
+                });
+                matching.next().is_some() && matching.next().is_none()
+            }),
         }
     }
 
@@ -217,14 +301,6 @@ impl<'k, T> Agent<'k, T> {
     /// Drops the pending clarification and returns its action.
     fn take_pending(&mut self) -> Option<T> {
         self.context.pending.take().map(|pending| pending.action)
-    }
-
-    /// Returns the payload closest to `input` when it is similar to it at all.
-    fn suggestion(&self, input: &str) -> Option<&'k T> {
-        self.prompt(input, 1)
-            .into_iter()
-            .find(|hit| hit.score > 0.0)
-            .map(|hit| hit.payload)
     }
 
     /// Acts on a command that parsed, replacing any pending clarification.

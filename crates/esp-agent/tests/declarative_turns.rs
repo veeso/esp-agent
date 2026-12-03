@@ -5,6 +5,12 @@ use esp_agent::{
     target, targets,
 };
 
+static TINY: esp_agent::Model = esp_agent::model!("tests/fixtures/tiny-2d");
+
+fn embedder() -> esp_agent::Embedder {
+    esp_agent::Embedder::new(TINY)
+}
+
 static LIGHTS: TargetCatalog = targets! {
     device Desk = 1, "desk lamp" { replies ["near", "desk one"]; }
     device Floor = 2, "floor lamp" { replies ["near"]; }
@@ -90,12 +96,12 @@ fn commands_extract_validated_values_from_whole_input() {
 }
 
 #[test]
-fn adapter_preserves_callback_errors_and_checks_input_despite_hints() {
+fn adapter_preserves_callback_errors_and_rejects_unrelated_input() {
     let mut adapter = Op::handler(&LIGHTS, |_, ids: &[u32]| {
         assert_eq!(ids, &[2]);
         Err::<(), _>("offline")
     });
-    assert!(adapter.parse("unrelated", Some(&Op::Select)).is_none());
+    assert!(adapter.parse("unrelated", &embedder(), 1.0).is_none());
     assert_eq!(
         adapter.resolve_targets("floor lamp"),
         TargetMatch::Resolved(vec![2])
@@ -150,10 +156,10 @@ fn derived_commands_do_not_shadow_a_firmware_vocabulary() {
         action: Light::Off,
         target: TargetSelector::Previous,
     });
-    assert_eq!(fixed.parse("turn it off", None), off);
-    assert_eq!(fixed.parse("spegnila", None), None);
-    assert_eq!(switchable.parse("turn it off", None), None);
-    assert_eq!(switchable.parse("spegnila", None), off);
+    assert_eq!(fixed.parse("turn it off", &embedder(), 1.0), off);
+    assert_eq!(fixed.parse("spegnila", &embedder(), 1.0), None);
+    assert_eq!(switchable.parse("turn it off", &embedder(), 1.0), None);
+    assert_eq!(switchable.parse("spegnila", &embedder(), 1.0), off);
 }
 
 #[test]
@@ -177,7 +183,12 @@ fn manual_turn_commands_can_override_the_handler() {
         type Success = S;
         type Error = E;
 
-        fn parse<'a>(&self, input: &'a str, _: Option<&Select>) -> Option<Command<'a, Select>> {
+        fn parse<'a>(
+            &self,
+            input: &'a str,
+            _: &esp_agent::Embedder,
+            _: f32,
+        ) -> Option<Command<'a, Select>> {
             Some(Command {
                 action: Select,
                 target: TargetSelector::Explicit(input.strip_prefix("pick ")?),
@@ -225,9 +236,14 @@ fn manual_turn_commands_can_override_the_handler() {
         ("pick desk lamp", None, target, None),
     ] {
         assert_eq!(Select::parse_command(input).map(|cmd| cmd.target), direct);
-        assert_eq!(adapter.parse(input, None).map(|cmd| cmd.target), legacy);
         assert_eq!(
-            switchable.parse(input, None).map(|cmd| cmd.target),
+            adapter.parse(input, &embedder(), 1.0).map(|cmd| cmd.target),
+            legacy
+        );
+        assert_eq!(
+            switchable
+                .parse(input, &embedder(), 1.0)
+                .map(|cmd| cmd.target),
             switched
         );
     }
@@ -365,7 +381,7 @@ fn adapter_runs_a_complete_agent_turn() {
         Ok::<_, ()>("both dimmed")
     });
     assert_eq!(
-        agent.turn("dim room to 37%", &mut adapter),
+        agent.turn("dim room to 37%", 1.0, &mut adapter),
         TurnOutcome::Executed("both dimmed")
     );
 }
@@ -383,7 +399,7 @@ fn standard_handler_and_catalog_agree_on_spaced_trailing_punctuation() {
         Ok::<(), ()>(())
     });
     assert_eq!(
-        agent.turn("select Desk Lamp ! ? .", &mut adapter),
+        agent.turn("select Desk Lamp ! ? .", 1.0, &mut adapter),
         TurnOutcome::Executed(())
     );
     assert_eq!(
@@ -700,11 +716,11 @@ fn runtime_catalog_dispatches_names_and_groups_through_the_handler() {
         Ok::<_, ()>(())
     });
     assert_eq!(
-        agent.turn("dim the ENTRéE LAMP to 5%", &mut handler),
+        agent.turn("dim the ENTRéE LAMP to 5%", 1.0, &mut handler),
         TurnOutcome::Executed(())
     );
     assert_eq!(
-        agent.turn("dim room lights to 37%", &mut handler),
+        agent.turn("dim room lights to 37%", 1.0, &mut handler),
         TurnOutcome::Executed(())
     );
     drop(handler);
@@ -731,7 +747,7 @@ fn runtime_choice_clarifies_and_a_reply_alias_answers_after_a_refresh() {
         panic!("a choice must not dispatch before the user answers")
     });
     assert_eq!(
-        agent.turn("dim lamp to 20%", &mut handler),
+        agent.turn("dim lamp to 20%", 1.0, &mut handler),
         TurnOutcome::Clarify(vec![1, 2])
     );
     drop(handler);
@@ -745,7 +761,7 @@ fn runtime_choice_clarifies_and_a_reply_alias_answers_after_a_refresh() {
         Ok::<_, ()>("dimmed")
     });
     assert_eq!(
-        agent.turn("bureau près", &mut handler),
+        agent.turn("bureau près", 1.0, &mut handler),
         TurnOutcome::Executed("dimmed")
     );
     drop(handler);
@@ -849,17 +865,17 @@ fn pending_choice_keeps_members_after_a_missing_middle_member() {
     let mut lights = three_lamps();
     let dispatch = |_, ids: &[u32]| Ok::<_, ()>(ids.to_vec());
     assert_eq!(
-        agent.turn("dim lamp to 20%", &mut Op::handler(&lights, dispatch)),
+        agent.turn("dim lamp to 20%", 1.0, &mut Op::handler(&lights, dispatch)),
         TurnOutcome::Clarify(vec![1, 2, 3])
     );
     lights.remove(2).unwrap();
     let mut handler = Op::handler(&lights, dispatch);
     assert_eq!(
-        agent.turn("floor lamp", &mut handler),
+        agent.turn("floor lamp", 1.0, &mut handler),
         TurnOutcome::Clarify(vec![1, 3])
     );
     assert_eq!(
-        agent.turn("wall one", &mut handler),
+        agent.turn("wall one", 1.0, &mut handler),
         TurnOutcome::Executed(vec![3])
     );
 }
@@ -897,7 +913,7 @@ fn remembered_group_only_offers_members_that_are_still_available() {
             Ok::<_, ()>(())
         });
         assert_eq!(
-            agent.turn("select room", &mut handler),
+            agent.turn("select room", 1.0, &mut handler),
             TurnOutcome::Executed(())
         );
         drop(handler);
@@ -909,7 +925,11 @@ fn remembered_group_only_offers_members_that_are_still_available() {
             panic!("dispatched to {ids:?} before the user answered; removed {removed:?}")
         };
         assert_eq!(
-            agent.turn("dim that to 20%", &mut Op::handler(&lights, no_dispatch)),
+            agent.turn(
+                "dim that to 20%",
+                1.0,
+                &mut Op::handler(&lights, no_dispatch)
+            ),
             previous,
             "removed {removed:?}"
         );
@@ -918,7 +938,7 @@ fn remembered_group_only_offers_members_that_are_still_available() {
             Ok::<_, ()>(ids.to_vec())
         });
         assert_eq!(
-            agent.turn("wall one", &mut handler),
+            agent.turn("wall one", 1.0, &mut handler),
             reply,
             "removed {removed:?}"
         );
@@ -937,7 +957,7 @@ fn removed_remembered_device_reaches_the_callback_for_rejection() {
     let mut lights = runtime_lights(discovered());
     let mut handler = Op::handler(&lights, |_, _| Ok::<_, &str>(()));
     assert_eq!(
-        agent.turn("select floor lamp", &mut handler),
+        agent.turn("select floor lamp", 1.0, &mut handler),
         TurnOutcome::Executed(())
     );
     drop(handler);
@@ -950,7 +970,7 @@ fn removed_remembered_device_reaches_the_callback_for_rejection() {
         Err::<(), _>("offline")
     });
     assert_eq!(
-        agent.turn("select that", &mut handler),
+        agent.turn("select that", 1.0, &mut handler),
         TurnOutcome::Failed("offline")
     );
 }
@@ -969,14 +989,18 @@ fn rediscovered_device_does_not_rejoin_a_narrowed_pending_question() {
         panic!("a choice must not dispatch before the user answers")
     };
     assert_eq!(
-        agent.turn("dim lamp to 20%", &mut Op::handler(&lights, no_dispatch)),
+        agent.turn(
+            "dim lamp to 20%",
+            1.0,
+            &mut Op::handler(&lights, no_dispatch)
+        ),
         TurnOutcome::Clarify(vec![1, 2])
     );
     // The floor lamp disappears from the network before the user answers.
     let floor = lights.remove(2).unwrap();
     let lookup: &dyn TargetLookup = &lights;
     assert_eq!(
-        agent.turn("floor lamp", &mut Op::handler(&lookup, no_dispatch)),
+        agent.turn("floor lamp", 1.0, &mut Op::handler(&lookup, no_dispatch)),
         TurnOutcome::Clarify(vec![1])
     );
     // Rediscovery restores the shared alias, but the last question only offered the desk lamp.
@@ -986,7 +1010,10 @@ fn rediscovered_device_does_not_rejoin_a_narrowed_pending_question() {
         calls.push((action, ids.to_vec()));
         Ok::<_, ()>(())
     });
-    assert_eq!(agent.turn("near", &mut handler), TurnOutcome::Executed(()));
+    assert_eq!(
+        agent.turn("near", 1.0, &mut handler),
+        TurnOutcome::Executed(())
+    );
     drop(handler);
     assert_eq!(calls, [(Op::Dim { level: Level(20) }, vec![1])]);
 }
@@ -1019,7 +1046,7 @@ fn sentence_punctuation_does_not_dispatch_to_a_device_named_like_the_previous_wo
         ("select the it", 2),
     ] {
         assert_eq!(
-            agent.turn(input, &mut handler),
+            agent.turn(input, 1.0, &mut handler),
             TurnOutcome::Executed(vec![expected]),
             "{input}"
         );
@@ -1056,10 +1083,40 @@ fn configured_previous_punctuation_is_preserved_before_trailing_marks() {
         ("pick ité now", 3),
     ] {
         assert_eq!(
-            agent.turn(input, &mut handler),
+            agent.turn(input, 1.0, &mut handler),
             TurnOutcome::Executed(vec![expected]),
             "{input}"
         );
+    }
+}
+
+#[test]
+fn ranked_turns_respect_punctuation_in_the_previous_target_word() {
+    use esp_agent::{Agent, Embedder, Knowledge, Model, TurnOutcome, model};
+
+    #[derive(TurnCommands)]
+    #[commands(previous = "it!")]
+    enum Action {
+        #[command("hello {target} now")]
+        Select,
+    }
+
+    static MODEL: Model = model!("tests/fixtures/tiny-2d");
+    let knowledge = Knowledge::new(Embedder::new(MODEL));
+    let mut agent = Agent::builder(MODEL, &knowledge)
+        .context(1)
+        .build()
+        .unwrap();
+    let mut catalog = DynamicTargetCatalog::new();
+    catalog.insert(target!(1, "desk")).unwrap();
+    catalog.insert(target!(2, "floor")).unwrap();
+    let mut handler = Action::handler(&catalog, |_, ids| Ok::<_, ()>(ids.to_vec()));
+    for (input, expected) in [
+        ("hello desk now", TurnOutcome::Executed(vec![1])),
+        ("fox it! now", TurnOutcome::Executed(vec![1])),
+        ("fox it! and floor now", TurnOutcome::Unrecognized),
+    ] {
+        assert_eq!(agent.turn(input, 0.5, &mut handler), expected, "{input}");
     }
 }
 
@@ -1076,17 +1133,20 @@ fn removing_all_dynamic_choices_clears_the_pending_question() {
     let dispatch = |_, _: &[u32]| -> Result<(), ()> { panic!("no choice was made") };
     let mut handler = Op::handler(&lights, dispatch);
     assert_eq!(
-        agent.turn("dim lamp to 20%", &mut handler),
+        agent.turn("dim lamp to 20%", 1.0, &mut handler),
         TurnOutcome::Clarify(vec![1, 2])
     );
     drop(handler);
     lights.clear();
     let mut handler = Op::handler(&lights, dispatch);
     assert_eq!(
-        agent.turn("desk one", &mut handler),
+        agent.turn("desk one", 1.0, &mut handler),
         TurnOutcome::NeedTarget
     );
-    assert_eq!(agent.turn("near", &mut handler), TurnOutcome::Unrecognized);
+    assert_eq!(
+        agent.turn("near", 1.0, &mut handler),
+        TurnOutcome::Unrecognized
+    );
 }
 
 #[test]
@@ -1101,11 +1161,11 @@ fn switching_static_catalogs_does_not_prune_pending_choices() {
         .unwrap();
     let dispatch = |_, _: &[u32]| -> Result<(), ()> { panic!("no choice was made") };
     assert_eq!(
-        agent.turn("dim lamp to 20%", &mut Op::handler(&LIGHTS, dispatch)),
+        agent.turn("dim lamp to 20%", 1.0, &mut Op::handler(&LIGHTS, dispatch)),
         TurnOutcome::Clarify(vec![1, 2])
     );
     assert_eq!(
-        agent.turn("floor lamp", &mut Op::handler(&DESK_ONLY, dispatch)),
+        agent.turn("floor lamp", 1.0, &mut Op::handler(&DESK_ONLY, dispatch)),
         TurnOutcome::Clarify(vec![1, 2])
     );
 }
@@ -1257,15 +1317,21 @@ fn adapter_parses_with_the_vocabulary_it_was_given() {
         assert_eq!(ids, &[1]);
         Err::<(), _>("offline")
     });
-    assert_eq!(adapter.parse("select desk", None), select("desk"));
+    assert_eq!(
+        adapter.parse("select desk", &embedder(), 1.0),
+        select("desk")
+    );
     adapter.set_vocabulary(Vocabulary::new(scegli));
-    assert_eq!(adapter.parse("select desk", Some(&Op::Select)), None);
-    let command = adapter.parse("scegli desk", None);
+    assert_eq!(adapter.parse("select desk", &embedder(), 1.0), None);
+    let command = adapter.parse("scegli desk", &embedder(), 1.0);
     assert_eq!(command, select("desk"));
     assert_eq!(
         adapter.dispatch(command.unwrap().action, &[1]),
         Err("offline")
     );
     adapter.set_vocabulary(Vocabulary::derived());
-    assert_eq!(adapter.parse("select desk", None), select("desk"));
+    assert_eq!(
+        adapter.parse("select desk", &embedder(), 1.0),
+        select("desk")
+    );
 }

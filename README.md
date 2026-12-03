@@ -96,15 +96,19 @@ let mut agent = Agent::builder(POTION, &knowledge)
     .context(2)
     .build()
     .expect("the store is embedded with POTION");
-let outcome = agent.turn("Turn on the lamp", &mut home);
+let outcome = agent.turn("Turn on the lamp", 0.20, &mut home);
 ```
 
 `context(2)` keeps at most two targets in each list: the choices of a pending
 question and the targets of the last successful command. Without `context`, or
 with zero, the agent keeps no memory and explicit commands still work. The
 handler parses the original text, resolves targets in its own catalog, and
-dispatches the action. A search hit is only a suggestion and never runs a
-command. `turn` returns `Executed`, `Failed`, `Clarify`, `NeedTarget`,
+dispatches the action. The second argument is the lowest similarity at which a
+line is accepted as a command. A unique exact match qualifies for any finite minimum
+in `0.0..=1.0`. A paraphrase such as "switch on the lamp" or a misspelling such
+as "trun on the lamp" qualifies when its meaning is close enough to a declared
+phrase. Typing mistakes, as in "turn on the lamb", are corrected toward your commands and devices.
+`turn` returns `Executed`, `Failed`, `Clarify`, `NeedTarget`,
 `Unrecognized`, or `Cancelled`, which answers a
 [cancel phrase](https://esp-agent.veeso.dev/turns.html#cancel-phrases) such as
 "never mind".
@@ -138,15 +142,15 @@ enum Action {
 }
 
 let mut handler = Action::handler(&LAMPS, |action, ids| home.dispatch(action, ids));
-let outcome = agent.turn("Dim the lamp to 37%", &mut handler);
+let outcome = agent.turn("Dim the lamp to 37%", 0.20, &mut handler);
 ```
 
 "Lamp" is a `choose` phrase, so the agent asks which lamp and `desk one` is a
 reply alias that only answers that question. "Living room lights" is a `group`,
 so one dispatch acts on both lamps. The patterns match the whole line and
 convert each value with its `FromStr`, so "Dim it to 150%" is not a command.
-Both macros check their declarations at build time, and matching borrows the
-input without allocating.
+Both macros check their declarations at build time. The exact matcher borrows
+the input. Field conversions and semantic ranking can allocate.
 
 To change the command language while a conversation runs, declare a vocabulary
 with `vocabulary!`. Build your handler with `CommandHandler::new` and
@@ -187,18 +191,25 @@ firmware owns the question about the value, because only it knows the value is
 missing:
 
 ```rust
-fn parse<'a>(&self, input: &'a str, _suggested: Option<&Action>) -> Option<Command<'a, Action>> {
-    Action::parse_command(input)
-        .or_else(|| begin_dim(input))
-        .or_else(|| {
-            let lamp = self.awaiting_brightness?;
-            Some(Command {
-                action: Action::SetBrightness {
-                    level: parse_level(input)?,
-                },
-                target: TargetSelector::Explicit(LAMPS.name(lamp)?),
-            })
-        })
+fn parse<'a>(
+    &self,
+    input: &'a str,
+    embedder: &Embedder,
+    min_similarity: f32,
+) -> Option<Command<'a, Action>> {
+    if let Some(lamp) = self.awaiting_brightness.get()
+        && let Some(level) = parse_level(input)
+    {
+        return Some(Command {
+            action: Action::SetBrightness { level },
+            target: TargetSelector::Explicit(LAMPS.name(lamp)?),
+        });
+    }
+    let command = begin_dim(input).or_else(|| {
+        Vocabulary::<Action>::derived().parse_turn(input, embedder, min_similarity, &LAMPS)
+    })?;
+    self.awaiting_brightness.set(None);
+    Some(command)
 }
 ```
 
@@ -318,7 +329,7 @@ Rebuild any stored embeddings when you switch models.
 - `crates/esp-agent/src/embedder.rs` looks up the token rows, mean-pools them, and optionally L2-normalizes (`normalize`, default `true`). Its settings live in `EmbedderConfig`.
 - `crates/esp-agent/src/index.rs` is `Index`, a brute-force in-memory vector index: one contiguous buffer of floats plus a payload per entry, searched by cosine similarity.
 - `crates/esp-agent/src/knowledge.rs` is `Knowledge`, the store that pairs an `Embedder` with an `Index` and keeps the original texts.
-- `crates/esp-agent/src/agent.rs` is `Agent`, which borrows a `Knowledge` store, answers prompts with the closest stored texts, and runs conversation turns. `crates/esp-agent/src/context.rs` holds its bounded conversation memory and the `TurnHandler` types. `crates/esp-agent/src/catalog.rs` is `TargetCatalog`, the read-only device catalog that `targets!` builds, and the `TargetLookup` trait that it shares with `DynamicTargetCatalog`, the owned catalog that firmware fills at runtime and that lives in `crates/esp-agent/src/catalog/dynamic.rs`. `crates/esp-agent/src/commands.rs` is the `TurnCommands` trait, the switchable `CommandHandler` and its `Vocabulary`, and the matching helpers. `crates/esp-agent/src/runtime_vocabulary.rs` is `RuntimeVocabulary`, the vocabulary that firmware builds from strings at runtime. `crates/esp-agent-patterns` holds the pattern rules that the library and the macros share. `crates/esp-agent-macros/src/catalog.rs` and `commands.rs` compile the static catalog and command declarations, `target.rs` compiles the arguments of `target!`, and `vocabulary.rs` compiles `vocabulary!`. `crates/esp-agent/src/retriever.rs` is the internal search it forwards to.
+- `crates/esp-agent/src/agent.rs` is `Agent`, which borrows a `Knowledge` store, answers prompts with the closest stored texts, and runs conversation turns. `crates/esp-agent/src/context.rs` holds its bounded conversation memory and the `TurnHandler` types. `crates/esp-agent/src/catalog.rs` is `TargetCatalog`, the read-only device catalog that `targets!` builds, and the `TargetLookup` trait that it shares with `DynamicTargetCatalog`, the owned catalog that firmware fills at runtime and that lives in `crates/esp-agent/src/catalog/dynamic.rs`. `crates/esp-agent/src/commands.rs` is the `TurnCommands` trait, the switchable `CommandHandler` and its `Vocabulary`, and the matching helpers. `crates/esp-agent/src/runtime_vocabulary.rs` is `RuntimeVocabulary`, the vocabulary that firmware builds from strings at runtime. `crates/esp-agent/src/semantic.rs` ranks the active phrases against a line by meaning and reads the target and values of the winner from the original text. `crates/esp-agent/src/spelling.rs` corrects typing mistakes toward the words of the commands and devices. `crates/esp-agent-patterns` holds the pattern rules that the library and the macros share. `crates/esp-agent-macros/src/catalog.rs` and `commands.rs` compile the static catalog and command declarations, `target.rs` compiles the arguments of `target!`, and `vocabulary.rs` compiles `vocabulary!`. `crates/esp-agent/src/retriever.rs` is the internal search it forwards to.
 - `examples/semantic-search` is an example firmware. It embeds the potion-2M
   model from `examples/semantic-search/model/` (downloaded, not tracked by
   git), indexes sample sentences in a

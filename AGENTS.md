@@ -81,7 +81,10 @@ keep building for the host target as well as for every supported chip.
   `crates/esp-agent/src/commands.rs` is the command parser trait, the compiled
   vocabularies, and the command handler,
   `crates/esp-agent/src/runtime_vocabulary.rs` is `RuntimeVocabulary`, built from
-  strings at run time, and
+  strings at run time,
+  `crates/esp-agent/src/semantic.rs` ranks the active phrases against a turn by
+  meaning and binds the winner's target and values from the original input,
+  `crates/esp-agent/src/spelling.rs` corrects typing mistakes, and
   `crates/esp-agent/src/scratch.rs` is `Scratch`, the reusable buffers of the
   allocation-free paths.
 - `crates/esp-agent-patterns/` parses and validates command patterns for the
@@ -250,6 +253,9 @@ passed or silently replace the repository command with a weaker check.
   `docs/src/SUMMARY.md`, when a feature has no page yet.
 - Run `just book` after editing `docs/` to confirm the website still builds.
 - Write task-oriented documentation with runnable examples.
+- Never write migration guides in `docs/`, or compare the current behavior with
+  earlier versions. Describe only how the library works now. Breaking changes
+  belong in the `BREAKING CHANGE:` footer of the commit.
 - Keep examples minimal and easy to follow. Show the API call a reader needs to
   copy in a few lines, such as a map of vocabularies and `set_vocabulary`. Leave
   out wire formats like JSON payloads, parsing helpers, and match arms for cases

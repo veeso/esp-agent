@@ -12,23 +12,125 @@ say “it” in a follow-up. The command and its context are handled on the chip
 ## Who decides what
 
 The agent handles the order of events in a turn and keeps conversation memory.
-Your handler decides what the input means and how to act on it. When the
-closest stored example has positive similarity, the agent passes its payload
-as `suggested`. A search hit provides a hint only. `parse` validates the
-original input, including every argument, before returning a command.
+Your handler decides what the input means and how to act on it. The agent
+passes `parse` the original input, its embedder, and the minimum similarity of
+the turn. `parse` validates the original input, including every argument,
+before returning a command. The stored texts of the knowledge are not
+consulted: `Agent::prompt` searches them, and a turn only ranks the phrases of
+the handler's vocabulary.
+
+## Matching by meaning
+
+`Agent::turn(input, min_similarity, &mut handler)` takes the lowest similarity
+at which a line is accepted as a command. The minimum is a cosine similarity
+and it is inclusive. It must be finite and within `0.0..=1.0`. Any other value
+recognizes no command, so the line is handled as the answer to a pending
+question, or is `Unrecognized`.
+
+- A line that one phrase spells whole scores `1.0` and is that command. A
+  minimum of `1.0` requires a unique exact match. A line that two phrases spell
+  is declined.
+- Any other line is compared with the words of every declared phrase. The words
+  of a target that your catalog knows are set aside first. The phrase that shares the most words with the line
+  wins, and meaning decides between phrases that share as many. A winner at or above the minimum reads
+  its target and values from the original line. A device name can include punctuation.
+  For example, “James'” selects the device with the apostrophe even when “James” is also in the catalog.
+  A name in matching quotes or brackets selects the device inside them, unless the
+  catalog contains the name as written. A line such as `Luna or “Sole”` names two
+  devices and is declined.
+- A winner whose target or values are missing, invalid, or ambiguous does not
+  dispatch. A weaker phrase is never tried instead. “Set the floor lamp to
+  150%” is not a command for a `Percent` that stops at 100, and a line with two
+  percentages is declined. The wording outside the target and values must also meet
+  the similarity threshold for a winning phrase. Between a value and the next capture or the end of
+  the phrase, write all literal words in their declared order, including connecting words.
+  For example, `dim {level} percent on {target}` accepts “dim 75 percent on Luna”.
+  Add `dim {level} percent for {target}` as an alias to accept “dim 75 percent for Luna” too.
+  A different unit, such as “75 volts”, or an extra
+  value, as in “75% or 1e2%”, declines the command. This includes conflicting values on
+  opposite sides of a device name and malformed percentages such as “invalid%! or 75%”.
+  Numbers written in the
+  phrase itself, such as the 2 in “preset 2 {target}”, must be present. A pattern such as
+  `{low}-{high}` reads both values from “10-20”, and `{target}:{level}%`
+  reads a device and level from “Luna:75%”. A field prefix starts a word unless
+  it joins two captures. For example, `${amount}` accepts “$75” for an unsigned
+  amount and declines “-$75”. Command words attached to a
+  capture still count when ranking, as in “please hello:Luna” for `hello:{target}`.
+- Phrases of one action, such as “turn on {target}” and “turn {target} on”,
+  agree. Once an action wins, any of its phrases can read the values, so
+  “dim {target} to {level}%” can read a line that “dim {target} to {level} percent”
+  cannot. If any alias admits conflicting values, the turn is declined.
+  Phrases of different actions that share the best score decline the
+  line, and so does a cancel phrase that scores best, such as “cancel it”.
+- While a clarification is pending, only a line that spells a command whole can
+  replace it. Anything else is a reply, so “no, the floor lamp” repeats the
+  question instead of running a command.
+- Spelling checks apply to command wording. A captured name such as “Bill”
+  keeps its spelling even when the vocabulary contains “bell” and “ball”.
+  A word in a command or cancel phrase keeps its spelling. A word typed with
+  one wrong, missing, extra or swapped letter is corrected if it matches
+  exactly one word from those phrases after that edit. Both the whole input token
+  and the vocabulary word must consist of at least four ASCII letters. For
+  example, “hellp” can match “hello”, while the comma in “hellp,” prevents correction.
+- Before ranking, a line that the agent does not understand is corrected with the
+  fewest changed letters that make it a command, a cancel phrase, or the answer to
+  a pending question. “Tuna no the lamp” is “turn on the lamp”, “turn ti off” is
+  “turn it off”, and “flour lamp” answers “Which lamp?”. Words are corrected only
+  toward the words of your vocabulary and device names. Words with a digit and
+  words that the vocabulary knows stay as written.
+- Nothing is corrected when two readings need as many changes, as in “turn of the
+  lamp”, when the line has more than one mistake for every three letters, or when
+  the minimum is `1.0`.
+
+```rust
+{{#include ../../crates/esp-agent/tests/home_assistant.rs:paraphrases}}
+```
+
+The right minimum depends on your model, your language, and how many commands
+compete. A higher minimum rejects more prompts that are not commands, such as
+“what is the weather”, and also more paraphrases. Try the lines your users say,
+and the lines that must not run anything, with your embedding model. The example
+firmware uses `0.20` with potion-2M. Phrases that mean nearly the same, such as
+“turn on” and “turn off”, score close to each other, so declare both commands
+and let the winner decide instead of raising the minimum.
+
+What meaning matching cannot do:
+
+- “Don't turn on the desk lamp” and “is the desk lamp off?” can score close to
+  “turn on the desk lamp”. A similarity threshold cannot reliably detect negation
+  or questions. For actions that must never run by mistake, pass `1.0` for that
+  turn to require exact matching, or ask the user to confirm.
+- A minimum of `0.0` admits any nonnegative score. The line still needs a
+  winning command with a valid target and values.
+- A word that the model does not know carries no meaning, but a word that it
+  knows carries some, even when the user meant something else.
+- Values are read in the order the phrase writes them, and a name or a text
+  value is read only when the line has one reading of it. Ranking considers lines
+  of up to 32 words and values of up to six words. To bound work on the device,
+  it considers up to 64 possible target starts and 64 ends, including declared
+  separators inside words. It declines the turn when the search reaches 1,024
+  candidate value ranges across the winning action’s phrases.
+- When a turn qualifies for ranking, the parser allocates buffers and embeds
+  each eligible phrase. Keep the number of phrases in line with the heap and the time
+  that your device can spare.
 
 ## The handler
 
 - `cancels` tells whether the input is a [cancel phrase](#cancel-phrases). The
   agent asks before `parse`, and the default accepts nothing.
 - `on_cancel` is an optional place to clean up firmware state after a cancel.
-- `parse` extracts a `Command` with an action and a `TargetSelector`.
+- `parse` extracts a `Command` with an action and a `TargetSelector`, given the
+  embedder and the minimum similarity of the turn.
   `Explicit` carries a device name, alias, or group. `Previous` refers to
   the target of the last successful command, as in “dim it”.
 - `resolve_targets` looks up an explicit selector in your device catalog.
   Each device has a stable `TargetId`. `TargetMatch::Resolved` names the
   devices that act together, `Ambiguous` offers alternatives for the user to
   choose from, and `Missing` indicates that the selector matched no device.
+- `visit_words` lists the words that typing mistakes are corrected toward. Delegate
+  to the `visit_words` methods of your vocabulary and catalog. The default lists
+  none, which turns the correction off. The agent can call `parse` several times in
+  one turn, so `parse` must not change any state.
 - `target_available` is an optional check before offering members of a
   remembered group or matching a clarification reply. The default keeps every
   choice. If your catalog changes, return `false` for missing devices. When no
@@ -153,15 +255,16 @@ at run time and switches language during a conversation.
 
 ## Example with the home assistant
 
-The `home-assistant` firmware controls two simulated lamps. Its knowledge
-store holds examples for turning a lamp on and setting its brightness. For
-“Dim the lamp”, the firmware constructs `BeginDim` directly.
+The `home-assistant` firmware controls two simulated lamps. It declares the
+commands for turning a lamp on and off and setting its brightness, and it
+understands paraphrases of them. For “Dim the lamp”, the firmware constructs
+`BeginDim` directly.
 
 ```rust
 {{#include ../../examples/semantic-search/src/home.rs:examples}}
 ```
 
-The firmware embeds the examples and gives the agent room for two targets.
+The firmware stores no texts and gives the agent room for two targets.
 
 ```rust
 {{#include ../../examples/semantic-search/src/home_assistant.rs:agent_setup}}
@@ -237,13 +340,16 @@ The desk lamp is at 37 percent.
 
 The firmware keeps this state next to its devices, one value for each
 conversation, and the question is independent of the agent's memory limit. A
-new command abandons it, even a command that needs a clarification, names an
-unknown lamp, or is malformed such as “Dim the floor lamp to 150%”, so a later “37 percent” cannot revive the old question.
-If the serial line is too long, the firmware asks for a shorter command. A
-command verb in the retained prefix still cancels the brightness question.
-Classifying a new command and clearing the question happens in the firmware's
-`respond` before it calls `Agent::turn`, because `parse` borrows the handler
-immutably.
+new command abandons it, even a paraphrase such as “Put the floor lamp on”, a
+command that needs a clarification, or one that names an unknown lamp. A
+malformed command such as “Dim the floor lamp to 150%” abandons it too, so a
+later “37 percent” cannot revive the old question. The firmware clears the
+question after the turn, because `parse` must not change any state. A unique exact command skips embedding. When a
+line qualifies for semantic matching, the parser embeds the query and candidate
+phrases and can embed the query again after binding the fields. If the serial line is too
+long, the firmware asks for a shorter command. If the retained line starts with
+“dim”, “turn”, “switch”, “trun”, “shut”, or “set”, it drops the brightness
+question. Other truncated input leaves the question open.
 
 ```text
 > Dim the lamp to 37%

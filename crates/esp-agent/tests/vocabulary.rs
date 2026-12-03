@@ -440,6 +440,1009 @@ fn done(action: Action, ids: &[TargetId]) -> TurnOutcome<Done, ()> {
     TurnOutcome::Executed((action, ids.to_vec()))
 }
 
+#[test]
+fn turns_match_the_active_phrases_with_the_firmware_model() {
+    static POTION: Model = model!("../../examples/semantic-search/model");
+    let knowledge = Knowledge::new(Embedder::new(POTION));
+    let mut agent = Agent::new(POTION, &knowledge).unwrap();
+    let mut handler = Action::handler(&LAMPS, run);
+
+    for (input, expected) in [
+        ("switch on Luna", done(Action::TurnOn, &[1])),
+        ("switch off Sole", done(Action::TurnOff, &[2])),
+        ("trun on Sole", done(Action::TurnOn, &[2])),
+        ("set Sole to 75%", TurnOutcome::Unrecognized),
+        ("set Sole to 150%", TurnOutcome::Unrecognized),
+        ("set Sole to 7% or 75%", TurnOutcome::Unrecognized),
+    ] {
+        assert_eq!(agent.turn(input, 0.20, &mut handler), expected, "{input}");
+    }
+    // With the number removed, "set to %" scores about 0.167 against "dim to %".
+    assert_eq!(
+        agent.turn("set Sole to 75%", 0.16, &mut handler),
+        done(Action::SetBrightness { level: Level(75) }, &[2])
+    );
+}
+
+#[test]
+fn ranked_turns_keep_the_entire_selector() {
+    let catalog = targets! {
+        device Short = 1, "lamp" {}
+        device Long = 2, "one two three four five six seven eight lamp" {}
+    };
+    let knowledge = Knowledge::new(Embedder::new(TINY));
+    let mut agent = Agent::new(TINY, &knowledge).unwrap();
+    let words = vocabulary! { Action::TurnOn => explicit ["hello {target}"]; };
+    let mut handler = CommandHandler::new(&catalog, words, run);
+    for verb in ["hello", "fox"] {
+        let line = format!("{verb} one two three four five six seven eight lamp");
+        assert_eq!(
+            agent.turn(&line, 0.5, &mut handler),
+            done(Action::TurnOn, &[2])
+        );
+    }
+}
+
+#[test]
+fn ranked_turns_preserve_punctuation_in_device_names() {
+    let catalog = targets! {
+        device James = 1, "James" {}
+        device Possessive = 2, "James'" {}
+        device Quoted = 3, "'James'" {}
+        device Parenthesized = 4, "(James)" {}
+    };
+    let knowledge = Knowledge::new(Embedder::new(TINY));
+    let mut agent = Agent::new(TINY, &knowledge).unwrap();
+    let words = vocabulary! { Action::TurnOn => explicit ["hello {target}"]; };
+    let mut handler = CommandHandler::new(&catalog, words, run);
+    for (line, id) in [
+        ("hello James'", 2),
+        ("fox James'", 2),
+        ("fox James', please", 2),
+        ("fox James, please", 1),
+        ("fox 'James', please", 3),
+        ("fox (James), please", 4),
+        ("fox “(James)”, please", 4),
+    ] {
+        assert_eq!(
+            agent.turn(line, 0.5, &mut handler),
+            done(Action::TurnOn, &[id]),
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn ranked_turns_reject_an_extra_percentage() {
+    let knowledge = Knowledge::new(Embedder::new(TINY));
+    let mut agent = Agent::new(TINY, &knowledge).unwrap();
+    let words = vocabulary! {
+        Action::SetBrightness { level: Level } => explicit [
+            "hello {target} to {level} percent", "hello {target} to {level}%"
+        ];
+    };
+    let mut handler = CommandHandler::new(&LAMPS, words, run);
+    for line in ["fox Luna to 75 percent", "fox Luna to 75%"] {
+        assert_eq!(
+            agent.turn(line, 0.5, &mut handler),
+            done(Action::SetBrightness { level: Level(75) }, &[1]),
+            "{line}"
+        );
+    }
+    for line in [
+        "fox Luna to seventy percent or 75 percent",
+        "fox Luna to 75 percent or seventy percent",
+        "fox Luna to seventy percent or 75%",
+        "fox Luna to 75% or seventy percent",
+        "fox Luna to seventy% or 75 percent",
+        "fox Luna to 75 percent or seventy%",
+        "fox Luna to 75% or .5%",
+        "fox Luna to .5% or 75%",
+        "fox Luna to 75% or 1e2%",
+        "fox Luna to 1e2% or 75%",
+        "fox Luna to 75% or invalid%",
+        "fox Luna to invalid% or 75%",
+        "fox Luna to invalid%! or 75%",
+        "fox Luna to invalid%. or 75%",
+        "fox Luna to 75% or “invalid%”",
+        "fox Luna to {invalid%} or 75%",
+        "fox Luna to 75% or invalid ‘percent’",
+        "fox Luna to {invalid percent} or 75%",
+        "fox Luna to 75% or (50%)",
+        "fox Luna to (50%) or 75%",
+    ] {
+        assert_eq!(
+            agent.turn(line, 0.5, &mut handler),
+            TurnOutcome::Unrecognized,
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn ranked_turns_distinguish_unit_suffixes_from_ordinary_words() {
+    let words = vocabulary! {
+        Action::SetBrightness { level: Level } => explicit ["hello {target} {level}s", "hello {target} {level} seconds"];
+    };
+    let embedder = Embedder::new(TINY);
+    for (line, expected) in [
+        (
+            "perhaps fox Luna 7s",
+            explicit(Action::SetBrightness { level: Level(7) }, "Luna"),
+        ),
+        ("fox Luna 7 seconds or 1e2 seconds", None),
+        ("fox Luna 7s or 1e2s", None),
+    ] {
+        assert_eq!(
+            words.parse_turn(line, &embedder, 0.5, &LAMPS),
+            expected,
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn ranked_turns_require_the_written_brightness_unit() {
+    static POTION: Model = model!("../../examples/semantic-search/model");
+    let knowledge = Knowledge::new(Embedder::new(POTION));
+    let mut agent = Agent::new(POTION, &knowledge).unwrap();
+    let words = vocabulary! {
+        Action::SetBrightness { level: Level } => explicit [
+            "dim {target} to {level} percent", "dim {target} to {level}%"
+        ];
+    };
+    let mut handler = CommandHandler::new(&LAMPS, words, run);
+    for (unit, expected) in [
+        ("%", done(Action::SetBrightness { level: Level(75) }, &[1])),
+        (
+            " percent",
+            done(Action::SetBrightness { level: Level(75) }, &[1]),
+        ),
+        (" volts", TurnOutcome::Unrecognized),
+        (" minutes", TurnOutcome::Unrecognized),
+        ("%volts", TurnOutcome::Unrecognized),
+    ] {
+        let line = format!("set Luna to 75{unit}");
+        assert_eq!(agent.turn(&line, 0.20, &mut handler), expected, "{line}");
+    }
+    let before_target = vocabulary! {
+        Action::SetBrightness { level: Level } => explicit ["dim {level} percent on {target}"];
+    };
+    handler.set_vocabulary(before_target);
+    for (unit, expected) in [
+        (
+            "percent",
+            done(Action::SetBrightness { level: Level(75) }, &[1]),
+        ),
+        ("volts", TurnOutcome::Unrecognized),
+    ] {
+        let line = format!("set 75 {unit} on Luna");
+        assert_eq!(agent.turn(&line, 0.20, &mut handler), expected, "{line}");
+    }
+}
+
+#[test]
+fn ranked_turns_count_previous_references_outside_device_names() {
+    static POTION: Model = model!("../../examples/semantic-search/model");
+    let catalog = targets! {
+        device Luna = 1, "Luna" {}
+        device Sole = 2, "Sole" {}
+        device Kitchen = 3, "it lamp" {}
+    };
+    let knowledge = Knowledge::new(Embedder::new(POTION));
+    let mut agent = Agent::builder(POTION, &knowledge)
+        .context(2)
+        .build()
+        .unwrap();
+    let mut handler = Action::handler(&catalog, run);
+    assert_eq!(
+        agent.turn("turn on Luna", 1.0, &mut handler),
+        done(Action::TurnOn, &[1])
+    );
+    for line in ["switch on it and Sole", "switch on Sole and it"] {
+        assert_eq!(
+            agent.turn(line, 0.20, &mut handler),
+            TurnOutcome::Unrecognized
+        );
+    }
+    assert_eq!(
+        agent.turn("switch on it lamp", 0.20, &mut handler),
+        done(Action::TurnOn, &[3])
+    );
+}
+
+#[test]
+fn ranked_turns_prefer_known_words_in_any_declaration_order() {
+    let knowledge = Knowledge::new(Embedder::new(TINY));
+    let mut agent = Agent::new(TINY, &knowledge).unwrap();
+    for phrases in [
+        ["hallo {target}", "hells {target}", "hello {target}"],
+        ["hello {target}", "hells {target}", "hallo {target}"],
+    ] {
+        let mut words = esp_agent::RuntimeVocabulary::<Action>::new();
+        for phrase in phrases {
+            words.insert_explicit("TurnOn", phrase).unwrap();
+        }
+        let mut handler = CommandHandler::new(&LAMPS, words, run);
+        assert_eq!(
+            agent.turn("please hello Luna", 0.5, &mut handler),
+            done(Action::TurnOn, &[1])
+        );
+    }
+}
+
+#[test]
+fn ranked_turns_bound_field_validation_for_unbindable_input() {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+    static PARSES: AtomicUsize = AtomicUsize::new(0);
+    #[derive(Debug, PartialEq, Eq)]
+    struct Number;
+    impl core::str::FromStr for Number {
+        type Err = core::num::ParseIntError;
+        fn from_str(text: &str) -> Result<Self, Self::Err> {
+            PARSES.fetch_add(1, Ordering::Relaxed);
+            text.parse::<u8>().map(|_| Self)
+        }
+    }
+    #[derive(Debug, PartialEq, Eq)]
+    enum Setting {
+        Set {
+            a: Number,
+            b: Number,
+            c: Number,
+            d: Number,
+            e: Number,
+            f: Number,
+            enabled: bool,
+        },
+    }
+    let words = vocabulary! {
+        Setting::Set { a: Number, b: Number, c: Number, d: Number, e: Number, f: Number, enabled: bool }
+            => explicit ["hello {target} {a} {b} {c} {d} {e} {f} {enabled}"];
+    };
+    let line = format!("fox Luna{}", " 1".repeat(20));
+    assert_eq!(
+        words.parse_turn(&line, &Embedder::new(TINY), 0.5, &LAMPS),
+        None
+    );
+    let calls = PARSES.load(Ordering::Relaxed);
+    assert!(calls <= 1024, "{calls} field validations");
+}
+
+#[test]
+fn semantic_score_accepts_equality_and_tracks_the_installed_vocabulary() {
+    let embedder = Embedder::new(TINY);
+    let cutoff = esp_agent::cosine_similarity(&embedder.embed("fox"), &embedder.embed("hello"));
+    let knowledge = Knowledge::new(embedder);
+    let mut agent = Agent::new(TINY, &knowledge).unwrap();
+    let words = vocabulary! { Action::TurnOn => explicit ["hello {target}"]; };
+    let mut handler = CommandHandler::new(&LAMPS, words, run);
+
+    assert_eq!(
+        agent.turn("fox Luna", cutoff, &mut handler),
+        done(Action::TurnOn, &[1])
+    );
+    assert_eq!(
+        agent.turn("fox Luna", cutoff.next_up(), &mut handler),
+        TurnOutcome::Unrecognized
+    );
+    assert_eq!(
+        agent.turn("zzzzz Luna", 0.0, &mut handler),
+        TurnOutcome::Unrecognized
+    );
+    assert_eq!(
+        agent.turn("Luna", 0.0, &mut handler),
+        TurnOutcome::Unrecognized
+    );
+
+    let mut replacement = esp_agent::RuntimeVocabulary::<Action>::new();
+    replacement
+        .insert_explicit("TurnOff", "world {target}")
+        .unwrap();
+    handler.set_vocabulary(replacement);
+    assert_eq!(
+        agent.turn("fox Luna", cutoff, &mut handler),
+        done(Action::TurnOff, &[1])
+    );
+    assert_eq!(
+        agent.turn("hello Luna", 0.5, &mut handler),
+        TurnOutcome::Unrecognized
+    );
+}
+
+#[test]
+fn semantic_score_distinguishes_aliases_from_competing_actions() {
+    let knowledge = Knowledge::new(Embedder::new(TINY));
+    let mut agent = Agent::new(TINY, &knowledge).unwrap();
+    let aliases = vocabulary! {
+        Action::TurnOn => explicit ["hello {target}", "hello hello {target}"];
+    };
+    let mut handler = CommandHandler::new(&LAMPS, aliases, run);
+    assert_eq!(
+        agent.turn("fox Luna", 0.5, &mut handler),
+        done(Action::TurnOn, &[1])
+    );
+
+    handler.set_vocabulary(vocabulary! {
+        Action::TurnOn => explicit ["hello {target}"];
+        Action::TurnOff => explicit ["world {target}"];
+    });
+    assert_eq!(
+        agent.turn("fox Luna", 0.5, &mut handler),
+        TurnOutcome::Unrecognized
+    );
+}
+
+#[test]
+fn invalid_winning_phrase_never_falls_back_to_another_action() {
+    let knowledge = Knowledge::new(Embedder::new(TINY));
+    let mut agent = Agent::new(TINY, &knowledge).unwrap();
+    let words = vocabulary! {
+        Action::SetBrightness { level: Level } => explicit ["hello {target} at {level}%"];
+        Action::TurnOn => explicit ["fox {target}"];
+    };
+    let mut handler = CommandHandler::new(&LAMPS, words, run);
+    for input in [
+        "hello Luna please",
+        "hello Luna at 150%",
+        "hello Luna at -1%",
+    ] {
+        assert_eq!(
+            agent.turn(input, 0.5, &mut handler),
+            TurnOutcome::Unrecognized,
+            "{input}"
+        );
+    }
+    assert_eq!(
+        agent.turn("hello Luna at 40%", 0.5, &mut handler),
+        done(Action::SetBrightness { level: Level(40) }, &[1])
+    );
+}
+
+#[test]
+fn semantic_turns_read_one_complete_target_from_the_line() {
+    let knowledge = Knowledge::new(Embedder::new(TINY));
+    let mut agent = Agent::builder(TINY, &knowledge).context(2).build().unwrap();
+    let words = vocabulary! { Action::TurnOn => explicit ["hello {target}"]; };
+    let mut handler = CommandHandler::new(&LAMPS, words, run);
+    for (input, expected) in [
+        ("fox the living room", done(Action::TurnOn, &[1, 2])),
+        ("fox please THE LUNA.", done(Action::TurnOn, &[1])),
+        ("fox Luna and Sole", TurnOutcome::Unrecognized),
+        ("fox 'Luna' or Sole", TurnOutcome::Unrecognized),
+        (r#"fox Luna or "Sole""#, TurnOutcome::Unrecognized),
+        ("fox Luna or “Sole”", TurnOutcome::Unrecognized),
+        ("fox “Sole”, or Luna", TurnOutcome::Unrecognized),
+        ("fox “Sole”. Or Luna", TurnOutcome::Unrecognized),
+        ("fox (Luna) or Sole", TurnOutcome::Unrecognized),
+        ("fox Sole or (Luna)", TurnOutcome::Unrecognized),
+        ("fox “Sole”", done(Action::TurnOn, &[2])),
+        ("fox [Luna], please", done(Action::TurnOn, &[1])),
+        ("fox 'Luna'", done(Action::TurnOn, &[1])),
+        ("fox Mars", TurnOutcome::Unrecognized),
+        ("fox lamp", TurnOutcome::Clarify(vec![1, 2])),
+    ] {
+        assert_eq!(agent.turn(input, 0.5, &mut handler), expected, "{input}");
+    }
+}
+
+#[test]
+fn semantic_previous_phrase_cannot_discard_a_named_device() {
+    let knowledge = Knowledge::new(Embedder::new(TINY));
+    let mut agent = Agent::builder(TINY, &knowledge).context(2).build().unwrap();
+    let words = vocabulary! {
+        Action::TurnOn => explicit ["world {target}"];
+        Action::TurnOff => previous ["hello"];
+    };
+    let mut handler = CommandHandler::new(&LAMPS, words, run);
+    assert_eq!(
+        agent.turn("fox", 0.5, &mut handler),
+        TurnOutcome::Unrecognized
+    );
+    assert_eq!(
+        agent.turn("world Luna", 0.5, &mut handler),
+        done(Action::TurnOn, &[1])
+    );
+    assert_eq!(
+        agent.turn("hullo hello", 0.5, &mut handler),
+        done(Action::TurnOff, &[1])
+    );
+    assert_eq!(
+        agent.turn("hello Sole", 0.5, &mut handler),
+        TurnOutcome::Unrecognized
+    );
+}
+
+#[test]
+fn semantic_turns_decline_a_line_that_two_phrases_spell() {
+    let knowledge = Knowledge::new(Embedder::new(TINY));
+    let mut agent = Agent::new(TINY, &knowledge).unwrap();
+    let words = vocabulary! {
+        Action::TurnOn => explicit ["hello {target}"];
+        Action::TurnOff => explicit ["{target} world"];
+    };
+    let mut handler = CommandHandler::new(&LAMPS, words, run);
+    assert_eq!(
+        agent.turn("hello Luna world", 0.0, &mut handler),
+        TurnOutcome::Unrecognized
+    );
+}
+
+#[test]
+fn semantic_turns_correct_only_one_unambiguous_edit_of_a_command_word() {
+    let knowledge = Knowledge::new(Embedder::new(TINY));
+    let mut agent = Agent::new(TINY, &knowledge).unwrap();
+    let words = vocabulary! {
+        Action::TurnOn => explicit ["hello {target}"];
+        Action::TurnOff => explicit ["hallo {target}"];
+    };
+    let mut handler = CommandHandler::new(&LAMPS, words, run);
+    for (input, expected) in [
+        ("helo Luna", done(Action::TurnOn, &[1])),
+        ("hlelo Luna", done(Action::TurnOn, &[1])),
+        ("hellos Luna", done(Action::TurnOn, &[1])),
+        // Both command words are one edit away.
+        ("hxllo Luna", TurnOutcome::Unrecognized),
+        ("hllo Luna", TurnOutcome::Unrecognized),
+        // A word too short to correct, and one that is two edits away.
+        ("hel Luna", TurnOutcome::Unrecognized),
+        ("hlo Luna", TurnOutcome::Unrecognized),
+        ("hexxo Luna", TurnOutcome::Unrecognized),
+    ] {
+        assert_eq!(agent.turn(input, 0.99, &mut handler), expected, "{input}");
+    }
+}
+
+#[test]
+fn cancel_words_compete_with_command_words_during_spelling_correction() {
+    static POTION: Model = model!("../../examples/semantic-search/model");
+    let embedder = Embedder::new(POTION);
+    let words = vocabulary! {
+        cancel ["stop"];
+        Action::TurnOn => explicit ["step {target}"];
+    };
+    for line in ["stop Luna", "stip Luna"] {
+        assert_eq!(
+            words.parse_turn(line, &embedder, 0.5, &LAMPS),
+            None,
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn an_ambiguous_value_rejects_the_turn_in_either_alias_order() {
+    #[derive(Debug, PartialEq, Eq)]
+    enum Switch {
+        Set { value: bool },
+    }
+    for words in [
+        vocabulary! {
+            Switch::Set { value: bool } => explicit ["hello {target} {value}", "hello {target} {value} now"];
+        },
+        vocabulary! {
+            Switch::Set { value: bool } => explicit ["hello {target} {value} now", "hello {target} {value}"];
+        },
+    ] {
+        assert_eq!(
+            words.parse_turn("fox Luna true false now", &Embedder::new(TINY), 0.5, &LAMPS),
+            None
+        );
+    }
+}
+
+#[test]
+fn ranked_turns_reject_conflicting_boolean_values_before_a_literal() {
+    #[derive(Debug, PartialEq, Eq)]
+    enum Switch {
+        Set { enabled: bool },
+    }
+    let words = vocabulary! {
+        Switch::Set { enabled: bool } => explicit [
+            "hello {target} {enabled} now", "hello {target} val:{enabled} now",
+        ];
+    };
+    let embedder = Embedder::new(TINY);
+    for line in [
+        "fox Luna true or false now",
+        "fox Luna false or true now",
+        "fox Luna val:true or false now",
+        "fox Luna false now or val:true",
+        "fox Luna true, or false now",
+        "fox Luna false, or true now",
+        r#"fox Luna "true" or false now"#,
+        r#"fox Luna "false" or true now"#,
+        "fox Luna 'false', or true now",
+        "fox Luna (true) or false now",
+        "fox Luna [false] or true now",
+        "fox false then Luna true now",
+        "fox true then Luna false now",
+    ] {
+        assert_eq!(
+            words.parse_turn(line, &embedder, 0.5, &LAMPS),
+            None,
+            "{line}"
+        );
+    }
+    assert_eq!(
+        words.parse_turn("fox Luna false now", &embedder, 0.5, &LAMPS),
+        Some(Command {
+            action: Switch::Set { enabled: false },
+            target: TargetSelector::Explicit("Luna"),
+        })
+    );
+}
+
+#[test]
+fn ranked_turns_consume_each_declared_boolean_literal_once() {
+    #[derive(Debug, PartialEq, Eq)]
+    enum Switch {
+        Set { enabled: bool },
+    }
+    let words = vocabulary! {
+        Switch::Set { enabled: bool } => explicit ["hello {target} from true to {enabled} now"];
+    };
+    let embedder = Embedder::new(TINY);
+    for line in [
+        "fox Luna from true to true or false now",
+        "fox Luna from true to false or true now",
+    ] {
+        assert_eq!(
+            words.parse_turn(line, &embedder, 0.5, &LAMPS),
+            None,
+            "{line}"
+        );
+    }
+    assert_eq!(
+        words.parse_turn("fox Luna from true to false now", &embedder, 0.5, &LAMPS),
+        Some(Command {
+            action: Switch::Set { enabled: false },
+            target: TargetSelector::Explicit("Luna"),
+        })
+    );
+}
+
+#[test]
+fn ranked_turns_preserve_numeric_command_literals() {
+    let words = vocabulary! { Action::TurnOn => explicit ["hello 2 {target}"]; };
+    let embedder = Embedder::new(TINY);
+    for (line, expected) in [
+        ("please hello 2 Luna", explicit(Action::TurnOn, "Luna")),
+        ("please hello 2 Luna 3", None),
+        ("please hello 2 2 Luna", None),
+        ("please hello Luna", None),
+    ] {
+        assert_eq!(
+            words.parse_turn(line, &embedder, 0.5, &LAMPS),
+            expected,
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn ranked_turns_preserve_names_similar_to_command_words() {
+    #[derive(Debug, PartialEq, Eq)]
+    enum Change {
+        Rename { name: String },
+        Ring,
+    }
+    let words = vocabulary! {
+        Change::Rename { name: String } => explicit ["hello {target} #{name} end"];
+        Change::Ring => explicit ["bell {target}", "ball {target}"];
+    };
+    let embedder = Embedder::new(TINY);
+    assert_eq!(
+        words.parse_turn("fox Luna #Bill end", &embedder, 0.5, &LAMPS),
+        Some(Command {
+            action: Change::Rename {
+                name: "Bill".into()
+            },
+            target: TargetSelector::Explicit("Luna"),
+        })
+    );
+    assert_eq!(
+        words.parse_turn("fox bill Luna #Jill end", &embedder, 0.5, &LAMPS),
+        None
+    );
+}
+
+#[test]
+fn ranked_turns_require_a_boundary_before_a_field_prefix() {
+    let words = vocabulary! {
+        Action::SetBrightness { level: Level } => explicit ["hello {target} ${level}"];
+    };
+    let embedder = Embedder::new(TINY);
+    for (line, expected) in [
+        (
+            "fox Luna $75",
+            explicit(Action::SetBrightness { level: Level(75) }, "Luna"),
+        ),
+        ("fox Luna -$75", None),
+        ("fox Luna $-75", None),
+    ] {
+        assert_eq!(
+            words.parse_turn(line, &embedder, 0.5, &LAMPS),
+            expected,
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn ranked_turns_keep_command_words_attached_to_captures() {
+    let before_target = vocabulary! { Action::TurnOn => explicit ["hello:{target}"]; };
+    let after_target = vocabulary! { Action::TurnOn => explicit ["{target}:hello"]; };
+    let embedder = Embedder::new(TINY);
+    for (words, line) in [
+        (before_target, "please hello:Luna"),
+        (after_target, "Luna:hello please"),
+    ] {
+        assert_eq!(
+            words.parse_turn(line, &embedder, 0.5, &LAMPS),
+            explicit(Action::TurnOn, "Luna"),
+            "{line}"
+        );
+    }
+
+    let words = vocabulary! {
+        Action::SetBrightness { level: Level } => explicit ["hello:{level} {target}"];
+    };
+    assert_eq!(
+        words.parse_turn("please hello:75 Luna", &embedder, 0.5, &LAMPS),
+        explicit(Action::SetBrightness { level: Level(75) }, "Luna")
+    );
+}
+
+#[test]
+fn ranked_turns_accept_at_most_sixty_four_target_starts_or_ends() {
+    let prefix = vocabulary! { Action::TurnOn => explicit ["hello :{target}"]; };
+    let suffix = vocabulary! { Action::TurnOn => explicit ["hello {target}:"]; };
+    let embedder = Embedder::new(TINY);
+    for words in [prefix, suffix] {
+        for (separators, expected) in [(60, explicit(Action::TurnOn, "Luna")), (61, None)] {
+            let line = format!("fox please Luna x{}y", ":".repeat(separators));
+            assert_eq!(
+                words.parse_turn(&line, &embedder, 0.5, &LAMPS),
+                expected,
+                "{line}"
+            );
+        }
+    }
+}
+
+#[test]
+fn ranked_turns_accept_at_most_thirty_two_input_words() {
+    let words = vocabulary! { Action::TurnOn => explicit ["hello {target}"]; };
+    let embedder = Embedder::new(TINY);
+    for (padding, expected) in [(30, explicit(Action::TurnOn, "Luna")), (31, None)] {
+        let line = format!("fox {}Luna", "please ".repeat(padding));
+        assert_eq!(words.parse_turn(&line, &embedder, 0.5, &LAMPS), expected);
+    }
+}
+
+#[test]
+fn ranked_turns_accept_at_most_six_words_in_a_value() {
+    #[derive(Debug, PartialEq, Eq)]
+    enum Change {
+        Rename { name: String },
+    }
+    let words = vocabulary! {
+        Change::Rename { name: String } => explicit ["hello {target} #{name} end"];
+    };
+    let embedder = Embedder::new(TINY);
+    let name = "one two three four five six";
+    assert_eq!(
+        words.parse_turn(&format!("fox Luna #{name} end"), &embedder, 0.5, &LAMPS),
+        Some(Command {
+            action: Change::Rename { name: name.into() },
+            target: TargetSelector::Explicit("Luna"),
+        })
+    );
+    assert_eq!(
+        words.parse_turn(
+            &format!("fox Luna #{name} seven end"),
+            &embedder,
+            0.5,
+            &LAMPS
+        ),
+        None
+    );
+}
+
+#[test]
+fn ranked_turns_require_command_evidence_outside_the_name() {
+    #[derive(Debug, PartialEq, Eq)]
+    enum Change {
+        Rename { name: String },
+    }
+    let words = vocabulary! {
+        Change::Rename { name: String } => explicit ["hello {name} {target}"];
+    };
+    let embedder = Embedder::new(TINY);
+    let named = vocabulary! {
+        Change::Rename { name: String } => explicit ["hello {target} #{name}"];
+    };
+    assert_eq!(
+        named.parse_turn("world Luna #hello", &embedder, 0.65, &LAMPS),
+        None
+    );
+    for line in ["hello Luna", "fox Luna"] {
+        assert_eq!(
+            words.parse_turn(line, &embedder, 0.5, &LAMPS),
+            None,
+            "{line}"
+        );
+    }
+    assert_eq!(
+        words.parse_turn("hello Alice Luna", &embedder, 0.5, &LAMPS),
+        Some(Command {
+            action: Change::Rename {
+                name: "Alice".into()
+            },
+            target: TargetSelector::Explicit("Luna"),
+        })
+    );
+}
+
+#[test]
+fn ranked_turns_preserve_units_between_fields() {
+    #[derive(Debug, PartialEq, Eq)]
+    enum Meter {
+        Set { watts: u8, amps: u8 },
+    }
+    let words = vocabulary! {
+        Meter::Set { watts: u8, amps: u8 } => explicit ["hello {target} {watts} watts {amps} amps"];
+    };
+    let embedder = Embedder::new(TINY);
+    assert_eq!(
+        words.parse_turn("fox Luna 10 20 amps", &embedder, 0.5, &LAMPS),
+        None
+    );
+    assert_eq!(
+        words.parse_turn("fox Luna 10 watts 20 amps", &embedder, 0.5, &LAMPS),
+        Some(Command {
+            action: Meter::Set {
+                watts: 10,
+                amps: 20
+            },
+            target: TargetSelector::Explicit("Luna"),
+        })
+    );
+}
+
+#[test]
+fn ranked_turns_bind_a_target_joined_to_a_value() {
+    let catalog = targets! {
+        device Luna = 1, "Luna" {}
+        device Desk = 2, "Luna:Desk" {}
+    };
+    let words = vocabulary! {
+        Action::SetBrightness { level: Level } => explicit [
+            "hello {target}:{level}%", "hello {level}%:{target}",
+        ];
+    };
+    let embedder = Embedder::new(TINY);
+    for (line, name) in [
+        ("hello Luna:75%", "Luna"),
+        ("please hello Luna:75%", "Luna"),
+        ("fox Luna:75%", "Luna"),
+        ("fox Luna:Desk:75%", "Luna:Desk"),
+        ("fox 75%:Luna:Desk", "Luna:Desk"),
+    ] {
+        assert_eq!(
+            words.parse_turn(line, &embedder, 0.5, &catalog),
+            explicit(Action::SetBrightness { level: Level(75) }, name),
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn ranked_turns_require_the_winner_to_declare_the_target_separator() {
+    let words = vocabulary! {
+        Action::TurnOn => explicit ["hello {target}"];
+        Action::SetBrightness { level: Level } => explicit ["world {target}:{level}%"];
+    };
+    assert_eq!(
+        words.parse_turn("please hello Luna:Desk", &Embedder::new(TINY), 0.5, &LAMPS),
+        None
+    );
+}
+
+#[test]
+fn ranked_turns_bind_fields_joined_by_a_separator() {
+    #[derive(Debug, PartialEq, Eq)]
+    enum Window {
+        Between { low: u8, high: u8 },
+    }
+    let words = vocabulary! {
+        Window::Between { low: u8, high: u8 } => explicit [
+            "hello {target} {low}-{high}", "hello {target} {low}.{high}",
+        ];
+    };
+    let embedder = Embedder::new(TINY);
+    for line in ["hello Luna 10-20", "fox Luna 10-20", "fox Luna 10.20"] {
+        assert_eq!(
+            words.parse_turn(line, &embedder, 0.5, &LAMPS),
+            Some(Command {
+                action: Window::Between { low: 10, high: 20 },
+                target: TargetSelector::Explicit("Luna"),
+            }),
+            "{line}"
+        );
+    }
+    for line in [
+        "fox Luna 10- or -20",
+        "fox Luna 10-20 or 30-40",
+        "fox 30-40 Luna 10-20",
+        "fox 30-40 Luna 10.20",
+    ] {
+        assert_eq!(
+            words.parse_turn(line, &embedder, 0.5, &LAMPS),
+            None,
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn semantic_turns_bind_several_typed_values_in_phrase_order() {
+    #[derive(Debug, PartialEq, Eq)]
+    enum Window {
+        Between { low: u8, high: u8 },
+    }
+
+    let knowledge = Knowledge::new(Embedder::new(TINY));
+    let mut agent = Agent::new(TINY, &knowledge).unwrap();
+    let words = vocabulary! {
+        Window::Between { low: u8, high: u8 } => explicit ["hello {target} from {low} to {high}", "hello {target} {low} {high}"];
+    };
+    let mut handler = CommandHandler::new(&LAMPS, words, |action: Window, ids: &[TargetId]| {
+        Ok::<_, ()>((action, ids.to_vec()))
+    });
+    let between = |low, high| TurnOutcome::Executed((Window::Between { low, high }, vec![1]));
+    for (input, expected) in [
+        ("fox Luna 10 20", between(10, 20)),
+        ("fox Luna 10 to 300", TurnOutcome::Unrecognized),
+        ("fox Luna 10 20 30", TurnOutcome::Unrecognized),
+        ("fox Luna 1.5 20", TurnOutcome::Unrecognized),
+        ("fox 10 Luna 20", TurnOutcome::Unrecognized),
+        ("fox Luna 10", TurnOutcome::Unrecognized),
+    ] {
+        assert_eq!(agent.turn(input, 0.5, &mut handler), expected, "{input}");
+    }
+}
+
+#[test]
+fn ranked_turns_never_read_a_typo_as_the_opposite_command() {
+    static POTION: Model = model!("../../examples/semantic-search/model");
+    let knowledge = Knowledge::new(Embedder::new(POTION));
+    let mut agent = Agent::builder(POTION, &knowledge)
+        .context(2)
+        .build()
+        .unwrap();
+    let mut handler = Action::handler(&LAMPS, run);
+    for input in ["turn of Luna", "turn Luna of", "no, Sole"] {
+        assert_eq!(
+            agent.turn(input, 0.20, &mut handler),
+            TurnOutcome::Unrecognized,
+            "{input}"
+        );
+    }
+    assert_eq!(
+        agent.turn("turn on Luna", 0.20, &mut handler),
+        done(Action::TurnOn, &[1])
+    );
+    // The cancel words compete with the commands, and a cancel never dispatches.
+    assert_eq!(
+        agent.turn("cancel it", 0.20, &mut handler),
+        TurnOutcome::Unrecognized
+    );
+    assert_eq!(
+        agent.turn("turn off it", 0.20, &mut handler),
+        done(Action::TurnOff, &[1])
+    );
+}
+
+#[test]
+fn a_minimum_of_one_accepts_exact_commands_only() {
+    static POTION: Model = model!("../../examples/semantic-search/model");
+    let knowledge = Knowledge::new(Embedder::new(POTION));
+    let mut agent = Agent::new(POTION, &knowledge).unwrap();
+    let mut handler = Action::handler(&LAMPS, run);
+    for input in ["trun on Luna", "on turn Luna", "Luna turn on now"] {
+        assert_eq!(
+            agent.turn(input, 1.0, &mut handler),
+            TurnOutcome::Unrecognized,
+            "{input}"
+        );
+    }
+    assert_eq!(
+        agent.turn("turn on Luna", 1.0, &mut handler),
+        done(Action::TurnOn, &[1])
+    );
+}
+
+#[test]
+fn a_pending_question_is_answered_before_a_ranked_command() {
+    static POTION: Model = model!("../../examples/semantic-search/model");
+    let knowledge = Knowledge::new(Embedder::new(POTION));
+    let mut agent = Agent::builder(POTION, &knowledge)
+        .context(2)
+        .build()
+        .unwrap();
+    let mut handler = Action::handler(&LAMPS, run);
+    assert_eq!(
+        agent.turn("turn on the lamp", 0.20, &mut handler),
+        TurnOutcome::Clarify(vec![1, 2])
+    );
+    // Not an answer, and not an exact command: the question stays open.
+    assert_eq!(
+        agent.turn("no, the floor lamp", 0.20, &mut handler),
+        TurnOutcome::Clarify(vec![1, 2])
+    );
+    assert_eq!(
+        agent.turn("switch off Luna", 0.20, &mut handler),
+        TurnOutcome::Clarify(vec![1, 2])
+    );
+    assert_eq!(
+        agent.turn("turn off Luna", 0.20, &mut handler),
+        done(Action::TurnOff, &[1])
+    );
+}
+
+#[test]
+fn semantic_turns_ignore_a_comma_after_the_target() {
+    let knowledge = Knowledge::new(Embedder::new(TINY));
+    let mut agent = Agent::new(TINY, &knowledge).unwrap();
+    let words = vocabulary! { Action::TurnOn => explicit ["hello {target}"]; };
+    let mut handler = CommandHandler::new(&LAMPS, words, run);
+    assert_eq!(
+        agent.turn("fox Luna, hello", 0.5, &mut handler),
+        done(Action::TurnOn, &[1])
+    );
+    assert_eq!(
+        agent.turn("fox the living room; now", 0.5, &mut handler),
+        done(Action::TurnOn, &[1, 2])
+    );
+}
+
+#[test]
+fn exact_turns_respect_the_threshold_domain() {
+    let knowledge = Knowledge::new(Embedder::new(TINY));
+    let mut agent = Agent::new(TINY, &knowledge).unwrap();
+    let mut handler = Action::handler(&LAMPS, run);
+    assert_eq!(
+        agent.turn("turn on Luna", 1.0, &mut handler),
+        done(Action::TurnOn, &[1])
+    );
+    for invalid in [-0.01, 1.01, f32::NAN, f32::INFINITY] {
+        assert_eq!(
+            agent.turn("turn on Luna", invalid, &mut handler),
+            TurnOutcome::Unrecognized
+        );
+    }
+}
+
+#[test]
+fn invalid_thresholds_still_allow_answering_and_cancelling_a_pending_question() {
+    let knowledge = Knowledge::new(Embedder::new(TINY));
+    let mut agent = Agent::builder(TINY, &knowledge).context(2).build().unwrap();
+    let mut handler = Action::handler(&LAMPS, run);
+    for (reply, expected) in [
+        ("Luna", done(Action::TurnOn, &[1])),
+        ("cancel", TurnOutcome::Cancelled),
+    ] {
+        assert_eq!(
+            agent.turn("turn on the lamp", 1.0, &mut handler),
+            TurnOutcome::Clarify(vec![1, 2])
+        );
+        assert_eq!(agent.turn(reply, f32::NAN, &mut handler), expected);
+        assert!(!agent.cancel());
+    }
+}
+
 // ANCHOR: switch
 #[test]
 fn italian_follow_ups_act_on_the_lamp_an_english_command_selected() {
@@ -447,21 +1450,21 @@ fn italian_follow_ups_act_on_the_lamp_an_english_command_selected() {
     let mut agent = Agent::builder(TINY, &knowledge).context(2).build().unwrap();
     let mut handler = CommandHandler::new(&LAMPS, Vocabulary::derived(), run);
     assert_eq!(
-        agent.turn("Turn on Luna", &mut handler),
+        agent.turn("Turn on Luna", 0.20, &mut handler),
         done(Action::TurnOn, &[1])
     );
 
     handler.set_vocabulary(ITALIAN);
     assert_eq!(
-        agent.turn("Spegnila! ?", &mut handler),
+        agent.turn("Spegnila! ?", 0.20, &mut handler),
         done(Action::TurnOff, &[1])
     );
     assert_eq!(
-        agent.turn("Accendila", &mut handler),
+        agent.turn("Accendila", 0.20, &mut handler),
         done(Action::TurnOn, &[1])
     );
     assert_eq!(
-        agent.turn("Turn off Luna", &mut handler),
+        agent.turn("Turn off Luna", 0.20, &mut handler),
         TurnOutcome::Unrecognized
     );
 }
@@ -473,7 +1476,7 @@ fn italian_follow_up_without_memory_needs_a_target() {
     let mut agent = Agent::builder(TINY, &knowledge).context(2).build().unwrap();
     let mut handler = CommandHandler::new(&LAMPS, ITALIAN, run);
     assert_eq!(
-        agent.turn("Spegnila", &mut handler),
+        agent.turn("Spegnila", 1.0, &mut handler),
         TurnOutcome::NeedTarget
     );
 }
@@ -484,16 +1487,16 @@ fn italian_follow_up_after_a_group_asks_which_lamp() {
     let mut agent = Agent::builder(TINY, &knowledge).context(2).build().unwrap();
     let mut handler = CommandHandler::new(&LAMPS, Vocabulary::derived(), run);
     assert_eq!(
-        agent.turn("Turn on the living room", &mut handler),
+        agent.turn("Turn on the living room", 1.0, &mut handler),
         done(Action::TurnOn, &[1, 2])
     );
     handler.set_vocabulary(ITALIAN);
     assert_eq!(
-        agent.turn("Spegnila", &mut handler),
+        agent.turn("Spegnila", 1.0, &mut handler),
         TurnOutcome::Clarify(vec![1, 2])
     );
     assert_eq!(
-        agent.turn("Luna", &mut handler),
+        agent.turn("Luna", 1.0, &mut handler),
         done(Action::TurnOff, &[1])
     );
 }
@@ -509,6 +1512,7 @@ fn italian_follow_up_only_offers_available_group_members() {
     assert_eq!(
         agent.turn(
             "Turn on the living room",
+            1.0,
             &mut CommandHandler::new(&lamps, Vocabulary::derived(), run),
         ),
         done(Action::TurnOn, &[1, 2])
@@ -519,11 +1523,11 @@ fn italian_follow_up_only_offers_available_group_members() {
     let mut handler = CommandHandler::new(catalog, Vocabulary::derived(), run);
     handler.set_vocabulary(ITALIAN);
     assert_eq!(
-        agent.turn("Spegnila", &mut handler),
+        agent.turn("Spegnila", 1.0, &mut handler),
         TurnOutcome::Clarify(vec![1])
     );
     assert_eq!(
-        agent.turn("Luna", &mut handler),
+        agent.turn("Luna", 1.0, &mut handler),
         done(Action::TurnOff, &[1])
     );
 }
@@ -541,16 +1545,16 @@ fn italian_follow_up_keeps_the_last_successful_target_after_failure() {
             }
         });
     assert_eq!(
-        agent.turn("Turn on Luna", &mut handler),
+        agent.turn("Turn on Luna", 1.0, &mut handler),
         TurnOutcome::Executed((Action::TurnOn, vec![1]))
     );
     handler.set_vocabulary(ITALIAN);
     assert_eq!(
-        agent.turn("Accendi Sole", &mut handler),
+        agent.turn("Accendi Sole", 1.0, &mut handler),
         TurnOutcome::Failed("offline")
     );
     assert_eq!(
-        agent.turn("Spegnila", &mut handler),
+        agent.turn("Spegnila", 1.0, &mut handler),
         TurnOutcome::Executed((Action::TurnOff, vec![1]))
     );
 }
@@ -565,12 +1569,12 @@ fn italian_follow_up_cannot_reuse_a_group_that_does_not_fit_in_memory() {
             .unwrap();
         let mut handler = CommandHandler::new(&LAMPS, Vocabulary::derived(), run);
         assert_eq!(
-            agent.turn("Turn on the living room", &mut handler),
+            agent.turn("Turn on the living room", 1.0, &mut handler),
             done(Action::TurnOn, &[1, 2])
         );
         handler.set_vocabulary(ITALIAN);
         assert_eq!(
-            agent.turn("Spegnila", &mut handler),
+            agent.turn("Spegnila", 1.0, &mut handler),
             TurnOutcome::NeedTarget,
             "context limit {limit}"
         );
@@ -583,11 +1587,14 @@ fn pending_question_survives_a_language_switch() {
     let mut agent = Agent::builder(TINY, &knowledge).context(2).build().unwrap();
     let mut handler = CommandHandler::new(&LAMPS, Vocabulary::derived(), run);
     assert_eq!(
-        agent.turn("Turn on the lamp", &mut handler),
+        agent.turn("Turn on the lamp", 1.0, &mut handler),
         TurnOutcome::Clarify(vec![1, 2])
     );
     handler.set_vocabulary(ITALIAN);
-    assert_eq!(agent.turn("Sole", &mut handler), done(Action::TurnOn, &[2]));
+    assert_eq!(
+        agent.turn("Sole", 1.0, &mut handler),
+        done(Action::TurnOn, &[2])
+    );
 }
 
 #[test]
@@ -596,16 +1603,16 @@ fn switching_back_restores_the_derived_commands() {
     let mut agent = Agent::builder(TINY, &knowledge).context(2).build().unwrap();
     let mut handler = CommandHandler::new(&LAMPS, ITALIAN, run);
     assert_eq!(
-        agent.turn("Accendi Luna", &mut handler),
+        agent.turn("Accendi Luna", 1.0, &mut handler),
         done(Action::TurnOn, &[1])
     );
     handler.set_vocabulary(Vocabulary::derived());
     assert_eq!(
-        agent.turn("Spegnila", &mut handler),
+        agent.turn("Spegnila", 1.0, &mut handler),
         TurnOutcome::Unrecognized
     );
     assert_eq!(
-        agent.turn("Turn it off", &mut handler),
+        agent.turn("Turn it off", 1.0, &mut handler),
         done(Action::TurnOff, &[1])
     );
 }
@@ -629,13 +1636,13 @@ fn a_language_switch_also_switches_the_cancel_phrases() {
     let mut handler = CommandHandler::new(&LAMPS, Vocabulary::derived(), run);
 
     assert_eq!(
-        agent.turn("Turn on the lamp", &mut handler),
+        agent.turn("Turn on the lamp", 1.0, &mut handler),
         TurnOutcome::Clarify(vec![1, 2])
     );
     handler.set_vocabulary(ITALIAN);
     assert!(!handler.cancels("never mind"));
     assert_eq!(
-        agent.turn("Lascia stare!", &mut handler),
+        agent.turn("Lascia stare!", 1.0, &mut handler),
         TurnOutcome::Cancelled
     );
     handler.set_vocabulary(Vocabulary::derived());
@@ -652,14 +1659,36 @@ fn cancel_hook_receives_the_dropped_action() {
         .with_cancel(|pending| cancelled.push(pending));
 
     assert_eq!(
-        agent.turn("Turn on the lamp", &mut handler),
+        agent.turn("Turn on the lamp", 1.0, &mut handler),
         TurnOutcome::Clarify(vec![1, 2])
     );
     assert_eq!(
-        agent.turn("never mind", &mut handler),
+        agent.turn("never mind", 1.0, &mut handler),
         TurnOutcome::Cancelled
     );
-    assert_eq!(agent.turn("cancel", &mut handler), TurnOutcome::Cancelled);
+    assert_eq!(
+        agent.turn("cancel", 1.0, &mut handler),
+        TurnOutcome::Cancelled
+    );
     drop(handler);
     assert_eq!(cancelled, [Some(Action::TurnOn), None]);
+}
+
+mod without_prelude {
+    #![no_implicit_prelude]
+
+    use ::esp_agent::{TurnCommands, vocabulary};
+
+    #[derive(TurnCommands)]
+    enum Action {
+        #[command("hello {target}")]
+        Hello,
+    }
+
+    #[test]
+    fn both_macros_parse_without_the_prelude() {
+        let words = vocabulary! { Action::Hello => explicit ["hello {target}"]; };
+        ::core::assert!(Action::parse_command("hello Luna").is_some());
+        ::core::assert!(words.parse("hello Luna").is_some());
+    }
 }

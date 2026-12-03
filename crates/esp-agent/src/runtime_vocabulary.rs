@@ -9,8 +9,13 @@ use esp_agent_patterns::{
     parse_pieces, same_pattern, validate,
 };
 
+use crate::catalog::TargetLookup;
 use crate::commands::{CaptureMatch, is_cancel, selector, split, trim_vocabulary};
 use crate::context::{Command, TargetSelector};
+use crate::embedder::Embedder;
+use crate::semantic::{
+    ExactParse, Literals, PhraseRef, Phrases, TARGET_SLOT, parse_turn, visit_words,
+};
 
 /// An action enum whose variants a run-time vocabulary can spell by name.
 ///
@@ -181,23 +186,16 @@ impl fmt::Display for VocabularyError {
 
 impl core::error::Error for VocabularyError {}
 
-/// What one capture of a stored phrase holds.
-#[derive(Debug, Clone, Copy)]
-enum Slot {
-    /// The text that names the devices.
-    Target,
-    /// The field at this index of [`ActionSpec::fields`].
-    Field(usize),
-}
-
 /// One validated phrase.
 #[derive(Debug, Clone)]
 struct Phrase {
     /// The index of the action in the action table.
     action: usize,
     pattern: Pattern,
-    /// What each capture of the pattern holds. Entries past the last capture are unused.
-    slots: [Slot; MAX_CAPTURES],
+    /// What each capture of the pattern holds: the index of a field of [`ActionSpec::fields`],
+    /// or [`TARGET_SLOT`] for the text that names the devices. Entries past the last capture
+    /// are unused.
+    slots: [usize; MAX_CAPTURES],
 }
 
 /// The phrases of one language, built from strings while the firmware runs.
@@ -217,6 +215,8 @@ struct Phrase {
 pub struct RuntimeVocabulary<T> {
     actions: &'static [ActionSpec],
     match_phrase: fn(usize, RuntimeMatch<'_, '_, T>) -> bool,
+    build: fn(usize, &[&str]) -> Option<T>,
+    accepts: fn(usize, usize, &str) -> bool,
     phrases: Vec<Phrase>,
     /// The normalized cancel phrases.
     cancel: Vec<String>,
@@ -237,6 +237,8 @@ impl<T: NamedActions> RuntimeVocabulary<T> {
         Self {
             actions: T::ACTIONS,
             match_phrase: T::match_phrase,
+            build: T::build,
+            accepts: T::accepts_field,
             phrases: Vec::new(),
             cancel: Vec::new(),
             limits,
@@ -317,6 +319,14 @@ impl<T> RuntimeVocabulary<T> {
         is_cancel(self.cancel.iter().map(String::as_str), input)
     }
 
+    /// Visits every word of the command and cancel phrases.
+    ///
+    /// A handwritten [`TurnHandler::visit_words`](crate::TurnHandler::visit_words) can
+    /// delegate to it.
+    pub fn visit_words(&self, visit: &mut dyn FnMut(&str)) {
+        visit_words(self, visit);
+    }
+
     /// Extracts the command that spells all of `input`, or returns `None`.
     ///
     /// Matching follows [`vocabulary!`](crate::vocabulary): literals ignore ASCII case,
@@ -326,6 +336,10 @@ impl<T> RuntimeVocabulary<T> {
     /// [`FromStr`](core::str::FromStr).
     #[must_use]
     pub fn parse<'a>(&self, input: &'a str) -> Option<Command<'a, T>> {
+        self.parse_exact(input).into_option()
+    }
+
+    fn parse_exact<'a>(&self, input: &'a str) -> ExactParse<'a, T> {
         let input = trim_vocabulary(input);
         let mut found = None;
         for phrase in &self.phrases {
@@ -337,10 +351,35 @@ impl<T> RuntimeVocabulary<T> {
                     found: &mut found,
                 },
             ) {
-                return None;
+                return ExactParse::Ambiguous;
             }
         }
-        found
+        found.into()
+    }
+
+    /// Extracts the command of one turn, or returns `None`.
+    ///
+    /// A line that a phrase spells whole, and that no other phrase spells, is that phrase's
+    /// command with the score `1.0`. If multiple phrases match exactly, the turn returns
+    /// `None` immediately. A line with no exact match is ranked by meaning against the
+    /// phrases of the vocabulary, as [`Vocabulary::parse_turn`](crate::Vocabulary::parse_turn)
+    /// describes. It allocates, and `min_similarity` must be finite and within `0.0..=1.0`.
+    #[must_use]
+    pub fn parse_turn<'a>(
+        &self,
+        input: &'a str,
+        embedder: &Embedder,
+        min_similarity: f32,
+        targets: &(impl TargetLookup + ?Sized),
+    ) -> Option<Command<'a, T>> {
+        parse_turn(
+            self.parse_exact(input),
+            self,
+            input,
+            embedder,
+            min_similarity,
+            targets,
+        )
     }
 
     /// Returns the number of phrases, counting command and cancel phrases.
@@ -423,11 +462,11 @@ impl<T> RuntimeVocabulary<T> {
         {
             return Err(VocabularyError::DuplicatePattern);
         }
-        let mut slots = [Slot::Target; MAX_CAPTURES];
+        let mut slots = [TARGET_SLOT; MAX_CAPTURES];
         for (slot, capture) in slots.iter_mut().zip(&pattern.captures) {
             if capture != TARGET {
                 let field = spec.fields.iter().position(|field| field == capture);
-                *slot = Slot::Field(field.expect("a validated capture names a field"));
+                *slot = field.expect("a validated capture names a field");
             }
         }
         self.phrases
@@ -508,11 +547,11 @@ impl<'a, T> RuntimeMatch<'_, 'a, T> {
         split(input, &literals[..=captures], |index, part| {
             let last = index + 1 == captures;
             match phrase.slots[index] {
-                Slot::Target => target = selector(part, None),
-                Slot::Field(field) if !parse(&mut fields, field, part, last) => {
+                TARGET_SLOT => target = selector(part, None),
+                field if !parse(&mut fields, field, part, last) => {
                     return CaptureMatch::Reject;
                 }
-                Slot::Field(_) => {}
+                _ => {}
             }
             if last {
                 complete(&mut fields, target)
@@ -520,6 +559,41 @@ impl<'a, T> RuntimeMatch<'_, 'a, T> {
                 CaptureMatch::Accept
             }
         })
+    }
+}
+
+impl<T> Phrases<T> for RuntimeVocabulary<T> {
+    fn count(&self) -> usize {
+        self.phrases.len()
+    }
+
+    fn phrase(&self, index: usize) -> PhraseRef<'_> {
+        let phrase = &self.phrases[index];
+        PhraseRef {
+            action: phrase.action,
+            literals: Literals::Owned(&phrase.pattern.literals),
+            slots: &phrase.slots[..phrase.pattern.captures.len()],
+        }
+    }
+
+    fn previous(&self) -> Option<&str> {
+        None
+    }
+
+    fn build(&self, action: usize, fields: &[&str]) -> Option<T> {
+        (self.build)(action, fields)
+    }
+
+    fn accepts(&self, action: usize, field: usize, text: &str) -> bool {
+        (self.accepts)(action, field, text)
+    }
+
+    fn cancel_count(&self) -> usize {
+        self.cancel.len()
+    }
+
+    fn cancel_phrase(&self, index: usize) -> &str {
+        &self.cancel[index]
     }
 }
 
@@ -534,6 +608,8 @@ impl<T> Clone for RuntimeVocabulary<T> {
         Self {
             actions: self.actions,
             match_phrase: self.match_phrase,
+            build: self.build,
+            accepts: self.accepts,
             phrases: self.phrases.clone(),
             cancel: self.cancel.clone(),
             limits: self.limits,

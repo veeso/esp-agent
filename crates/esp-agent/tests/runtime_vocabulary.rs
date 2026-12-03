@@ -671,28 +671,48 @@ fn install_language<F>(
 }
 
 #[test]
+fn installed_runtime_phrase_binds_a_paraphrased_brightness() {
+    let knowledge = Knowledge::new(Embedder::new(TINY));
+    let mut agent = Agent::new(TINY, &knowledge).unwrap();
+    let mut handler = CommandHandler::new(&LAMPS, Vocabulary::<Action>::derived(), run);
+    let mut words = RuntimeVocabulary::new();
+    words
+        .insert_explicit("SetBrightness", "hello {target} {level}%")
+        .unwrap();
+    handler.set_vocabulary(words);
+    assert_eq!(
+        agent.turn("fox Sole 75%", 0.5, &mut handler),
+        done(Action::SetBrightness { level: Level(75) }, &[2])
+    );
+    assert_eq!(
+        agent.turn("fox Sole 150%", 0.5, &mut handler),
+        TurnOutcome::Unrecognized
+    );
+}
+
+#[test]
 fn handler_switches_to_a_runtime_vocabulary_and_keeps_the_target() {
     let knowledge = Knowledge::new(Embedder::new(TINY));
     let mut agent = Agent::builder(TINY, &knowledge).context(2).build().unwrap();
     let mut handler = CommandHandler::new(&LAMPS, Vocabulary::<Action>::derived(), run);
     assert_eq!(
-        agent.turn("Turn on Luna", &mut handler),
+        agent.turn("Turn on Luna", 1.0, &mut handler),
         done(Action::TurnOn, &[1])
     );
 
     install_language(&mut handler, PAYLOAD).unwrap();
     assert_eq!(
-        agent.turn("Spegnila", &mut handler),
+        agent.turn("Spegnila", 1.0, &mut handler),
         done(Action::TurnOff, &[1])
     );
     assert_eq!(
-        agent.turn("Turn off Luna", &mut handler),
+        agent.turn("Turn off Luna", 1.0, &mut handler),
         TurnOutcome::Unrecognized
     );
 
     handler.set_vocabulary(Vocabulary::derived());
     assert_eq!(
-        agent.turn("Turn on it", &mut handler),
+        agent.turn("Turn on it", 1.0, &mut handler),
         done(Action::TurnOn, &[1])
     );
 }
@@ -703,11 +723,14 @@ fn a_pending_question_survives_installing_a_runtime_vocabulary() {
     let mut agent = Agent::builder(TINY, &knowledge).context(2).build().unwrap();
     let mut handler = CommandHandler::new(&LAMPS, Vocabulary::derived(), run);
     assert_eq!(
-        agent.turn("Turn on the lamp", &mut handler),
+        agent.turn("Turn on the lamp", 1.0, &mut handler),
         TurnOutcome::Clarify(vec![1, 2])
     );
     handler.set_vocabulary(vocabulary_from(PAYLOAD).unwrap());
-    assert_eq!(agent.turn("Luna", &mut handler), done(Action::TurnOn, &[1]));
+    assert_eq!(
+        agent.turn("Luna", 1.0, &mut handler),
+        done(Action::TurnOn, &[1])
+    );
 }
 
 #[test]
@@ -718,7 +741,7 @@ fn a_rejected_payload_keeps_the_current_language() {
 
     install_language(&mut handler, PAYLOAD).unwrap();
     assert_eq!(
-        agent.turn("Accendi Luna", &mut handler),
+        agent.turn("Accendi Luna", 1.0, &mut handler),
         done(Action::TurnOn, &[1])
     );
 
@@ -732,11 +755,11 @@ fn a_rejected_payload_keeps_the_current_language() {
         Some(&VocabularyError::MissingTarget)
     );
     assert_eq!(
-        agent.turn("Spegnila", &mut handler),
+        agent.turn("Spegnila", 1.0, &mut handler),
         done(Action::TurnOff, &[1])
     );
     assert_eq!(
-        agent.turn("light Sole", &mut handler),
+        agent.turn("light Sole", 1.0, &mut handler),
         TurnOutcome::Unrecognized
     );
 
@@ -779,7 +802,7 @@ fn a_handler_can_start_with_a_runtime_vocabulary() {
     let mut handler = CommandHandler::new(&LAMPS, vocabulary_from(PAYLOAD).unwrap(), run);
     assert!(format!("{handler:?}").contains("RuntimeVocabulary"));
     assert_eq!(
-        agent.turn("Accendi Sole", &mut handler),
+        agent.turn("Accendi Sole", 1.0, &mut handler),
         done(Action::TurnOn, &[2])
     );
 }
@@ -808,7 +831,7 @@ fn compiled_vocabularies_need_no_named_actions() {
     let knowledge = Knowledge::new(Embedder::new(TINY));
     let mut agent = Agent::builder(TINY, &knowledge).context(2).build().unwrap();
     assert_eq!(
-        agent.turn("Spegnila", &mut handler),
+        agent.turn("Spegnila", 1.0, &mut handler),
         TurnOutcome::NeedTarget
     );
 }
@@ -860,14 +883,17 @@ fn cancel_wins_when_the_active_vocabulary_declares_the_same_command() {
         let mut agent = Agent::builder(TINY, &knowledge).context(2).build().unwrap();
         let mut initial = Action::handler(&LAMPS, run);
         assert_eq!(
-            agent.turn("turn on Luna", &mut initial),
+            agent.turn("turn on Luna", 1.0, &mut initial),
             done(Action::TurnOn, &[1])
         );
         let mut handler =
             CommandHandler::new(&LAMPS, words, |_, _: &[TargetId]| -> Result<(), ()> {
                 panic!("dispatched a cancelled command")
             });
-        assert_eq!(agent.turn("stop", &mut handler), TurnOutcome::Cancelled);
+        assert_eq!(
+            agent.turn("stop", 1.0, &mut handler),
+            TurnOutcome::Cancelled
+        );
     }
 }
 
@@ -913,9 +939,15 @@ fn a_runtime_cancel_phrase_drops_the_pending_question() {
     let mut handler = CommandHandler::new(&LAMPS, words, run);
 
     assert_eq!(
-        agent.turn("accendi lamp", &mut handler),
+        agent.turn("accendi lamp", 1.0, &mut handler),
         TurnOutcome::Clarify(vec![1, 2])
     );
-    assert_eq!(agent.turn("Annulla.", &mut handler), TurnOutcome::Cancelled);
-    assert_eq!(agent.turn("Luna", &mut handler), TurnOutcome::Unrecognized);
+    assert_eq!(
+        agent.turn("Annulla.", 1.0, &mut handler),
+        TurnOutcome::Cancelled
+    );
+    assert_eq!(
+        agent.turn("Luna", 1.0, &mut handler),
+        TurnOutcome::Unrecognized
+    );
 }

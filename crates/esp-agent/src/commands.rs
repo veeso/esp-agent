@@ -6,7 +6,11 @@ use core::marker::PhantomData;
 
 use crate::catalog::{TargetCatalog, TargetLookup, trim_target_suffix};
 use crate::context::{Command, TargetId, TargetMatch, TargetSelector, TurnHandler};
+use crate::embedder::Embedder;
 use crate::runtime_vocabulary::RuntimeVocabulary;
+use crate::semantic::{
+    Declared, ExactParse, PhraseRef, PhraseSpec, Phrases, parse_turn, visit_words,
+};
 
 /// An action enum whose commands are declared next to its variants.
 ///
@@ -34,9 +38,9 @@ use crate::runtime_vocabulary::RuntimeVocabulary;
 /// The derive also implements [`NamedActions`](crate::NamedActions), so that a
 /// [`RuntimeVocabulary`] can spell the same variants by name.
 ///
-/// Matching borrows the input and allocates nothing. The field types' own parsers pay for
-/// their costs. Pattern problems are compile errors, and they are also checked on the
-/// build host.
+/// Exact parsing borrows the input and only allocates if a field parser does. Ranking
+/// a non-exact turn allocates buffers for embeddings and capture binding. The derive
+/// checks patterns on the build host and reports errors at compile time.
 ///
 /// ```rust,ignore
 /// #[derive(TurnCommands)]
@@ -59,22 +63,48 @@ pub trait TurnCommands: Sized {
 
     /// Extracts the command that spells all of `input`, or returns `None`.
     ///
-    /// This is the same parser that [`handler`](Self::handler) uses, so a handwritten
-    /// [`TurnHandler::parse`] can call it first and then try input of its own.
+    /// A handwritten [`TurnHandler::parse`] can call this method to recognize exact commands.
     fn parse_command(input: &str) -> Option<Command<'_, Self>>;
 
-    /// Builds a [`TurnHandler`] that parses with [`parse_command`](Self::parse_command),
-    /// looks targets up in `catalog`, and forwards every dispatch to `dispatch`.
+    /// The word that refers to the previous target, as `#[commands(previous = "..")]` sets it.
+    #[doc(hidden)]
+    const PREVIOUS: Option<&'static str> = None;
+
+    /// The phrases of the action, which a turn ranks when the input is no exact command.
+    #[doc(hidden)]
+    const PHRASES: &'static [PhraseSpec] = &[];
+
+    /// Like [`parse_command`](Self::parse_command), and tells apart input that no phrase
+    /// spells from input that more than one does.
+    #[doc(hidden)]
+    fn parse_exact(input: &str) -> ExactParse<'_, Self> {
+        Self::parse_command(input).into()
+    }
+
+    /// Builds the action identified by [`PhraseSpec::action`] from the text of its fields.
+    #[doc(hidden)]
+    fn build_action(_action: usize, _fields: &[&str]) -> Option<Self> {
+        None
+    }
+
+    /// Tells whether `text` converts to the field of an action.
+    #[doc(hidden)]
+    fn accepts_action(_action: usize, _field: usize, _text: &str) -> bool {
+        false
+    }
+
+    /// Builds a [`TurnHandler`] that recognizes exact commands and ranks declared phrases
+    /// for non-exact input when the similarity threshold permits. It looks up targets in
+    /// `catalog` and forwards each command to `dispatch`.
     ///
     /// The catalog is any [`TargetLookup`], such as a [`TargetCatalog`](crate::TargetCatalog)
     /// that `targets!` declares or a [`DynamicTargetCatalog`](crate::DynamicTargetCatalog)
     /// that firmware fills at run time.
     ///
-    /// The stored text that the agent suggests is ignored, and the original input is always
-    /// checked. The callback runs the action on the firmware's devices and its result is
+    /// The callback runs the action on the firmware's devices and its result is
     /// the turn's success or failure. For a dynamic catalog, the callback must reject IDs for
     /// devices that are no longer present: a previous-target command can reuse a remembered ID
-    /// without a new lookup. Write a handler by hand when you need the suggestion.
+    /// without a new lookup.
     fn handler<F, S, E>(
         catalog: &(impl TargetLookup + ?Sized),
         dispatch: F,
@@ -91,6 +121,59 @@ pub trait TurnCommands: Sized {
 }
 
 type Parser<T> = for<'a> fn(&'a str) -> Option<Command<'a, T>>;
+type Classifier<T> = for<'a> fn(&'a str) -> ExactParse<'a, T>;
+
+/// How a vocabulary reads input that one of its phrases spells whole.
+enum Exact<T> {
+    /// A parser that returns nothing for input it declines, whatever the reason.
+    Plain(Parser<T>),
+    /// A parser that tells ambiguous input from input it does not know.
+    Classified(Classifier<T>),
+}
+
+impl<T> Clone for Exact<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for Exact<T> {}
+
+/// The declared phrases of a vocabulary and its cancel phrases, as a turn ranks them.
+struct Ranked<T> {
+    declared: Declared<T>,
+    cancel: &'static [&'static str],
+}
+
+impl<T> Phrases<T> for Ranked<T> {
+    fn count(&self) -> usize {
+        self.declared.count()
+    }
+
+    fn phrase(&self, index: usize) -> PhraseRef<'_> {
+        self.declared.phrase(index)
+    }
+
+    fn previous(&self) -> Option<&str> {
+        Phrases::<T>::previous(&self.declared)
+    }
+
+    fn build(&self, action: usize, fields: &[&str]) -> Option<T> {
+        self.declared.build(action, fields)
+    }
+
+    fn accepts(&self, action: usize, field: usize, text: &str) -> bool {
+        Phrases::<T>::accepts(&self.declared, action, field, text)
+    }
+
+    fn cancel_count(&self) -> usize {
+        self.cancel.len()
+    }
+
+    fn cancel_phrase(&self, index: usize) -> &str {
+        self.cancel[index]
+    }
+}
 
 /// The phrases of one language that spell the commands of an action enum.
 ///
@@ -102,15 +185,42 @@ type Parser<T> = for<'a> fn(&'a str) -> Option<Command<'a, T>>;
 /// [`FromStr`](core::str::FromStr) implementations and custom parsers passed to
 /// [`Vocabulary::new`] can allocate.
 pub struct Vocabulary<T> {
-    parse: Parser<T>,
+    parse: Exact<T>,
     cancel: &'static [&'static str],
+    /// The phrases and constructors of a declared vocabulary. A handwritten parser has none.
+    declared: Option<Declared<T>>,
 }
 
 impl<T> Vocabulary<T> {
     /// Wraps a parser that extracts the command spelled by all of its input.
     #[must_use]
     pub const fn new(parse: fn(&str) -> Option<Command<'_, T>>) -> Self {
-        Self { parse, cancel: &[] }
+        Self {
+            parse: Exact::Plain(parse),
+            cancel: &[],
+            declared: None,
+        }
+    }
+
+    /// Wraps a generated parser that tells ambiguous input from unknown input.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn classified(parse: fn(&str) -> ExactParse<'_, T>) -> Self {
+        Self {
+            parse: Exact::Classified(parse),
+            cancel: &[],
+            declared: None,
+        }
+    }
+
+    /// Adds the phrases and constructors that a turn ranks.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn declared(self, declared: Declared<T>) -> Self {
+        Self {
+            declared: Some(declared),
+            ..self
+        }
     }
 
     /// Replaces the phrases that cancel, which are none by default.
@@ -122,15 +232,76 @@ impl<T> Vocabulary<T> {
     #[must_use]
     pub const fn with_cancel(self, phrases: &'static [&'static str]) -> Self {
         Self {
-            parse: self.parse,
             cancel: phrases,
+            ..self
         }
     }
 
     /// Extracts the command that spells all of `input`, or returns `None`.
     #[must_use]
     pub fn parse<'a>(&self, input: &'a str) -> Option<Command<'a, T>> {
-        (self.parse)(input)
+        self.parse_exact(input).into_option()
+    }
+
+    fn parse_exact<'a>(&self, input: &'a str) -> ExactParse<'a, T> {
+        match self.parse {
+            Exact::Plain(parse) => parse(input).into(),
+            Exact::Classified(parse) => parse(input),
+        }
+    }
+
+    /// Extracts the command of one turn, or returns `None`.
+    ///
+    /// A handwritten [`TurnHandler::parse`] can delegate to it. A line that a phrase spells
+    /// whole, and that no other phrase spells, is that phrase's command with the score
+    /// `1.0`, exactly as [`parse`](Self::parse) reads it.
+    ///
+    /// If multiple phrases match exactly, the turn returns `None` immediately.
+    /// A line with no exact match is ranked by meaning when the vocabulary was built by
+    /// [`vocabulary!`](crate::vocabulary) or [`derived`](Self::derived). The words that
+    /// `targets` knows are set aside, and the rest is compared with the literal words of
+    /// every phrase. The phrase that shares the most words with the line wins, then the one
+    /// with the highest cosine similarity of their embeddings. Its score must be at least
+    /// `min_similarity`, and it reads its target and values from `input`. Each alias scores independently. Once a phrase wins, aliases for the same
+    /// action and target mode can also bind its arguments. Phrases of different actions that
+    /// share the best score decline the line, and so does a winner whose arguments are
+    /// missing, invalid, or ambiguous: no weaker phrase is tried.
+    ///
+    /// `min_similarity` must be finite and within `0.0..=1.0`, and any other value returns
+    /// `None`. A minimum of `1.0` accepts exact commands only. A vocabulary made by
+    /// [`new`](Self::new) holds no phrases to rank, so it recognizes exact commands only.
+    /// The generated exact matcher borrows the input. Field conversions and parsers passed
+    /// to [`new`](Self::new) can allocate. Semantic ranking allocates temporary buffers.
+    #[must_use]
+    pub fn parse_turn<'a>(
+        &self,
+        input: &'a str,
+        embedder: &Embedder,
+        min_similarity: f32,
+        targets: &(impl TargetLookup + ?Sized),
+    ) -> Option<Command<'a, T>> {
+        parse_turn(
+            self.parse_exact(input),
+            &Ranked {
+                declared: self.declared.unwrap_or(Declared::none()),
+                cancel: self.cancel,
+            },
+            input,
+            embedder,
+            min_similarity,
+            targets,
+        )
+    }
+
+    /// Visits every word of the command and cancel phrases.
+    ///
+    /// A handwritten [`TurnHandler::visit_words`] can delegate to it.
+    pub fn visit_words(&self, visit: &mut dyn FnMut(&str)) {
+        let phrases = Ranked {
+            declared: self.declared.unwrap_or(Declared::none()),
+            cancel: self.cancel,
+        };
+        visit_words(&phrases, visit);
     }
 
     /// Returns whether all of `input` is one of the cancel phrases.
@@ -148,7 +319,14 @@ impl<T: TurnCommands> Vocabulary<T> {
     /// [`CommandHandler::set_vocabulary`] to restore it after switching languages.
     #[must_use]
     pub const fn derived() -> Self {
-        Self::new(T::parse_command).with_cancel(T::CANCEL)
+        Self::classified(T::parse_exact)
+            .with_cancel(T::CANCEL)
+            .declared(Declared {
+                previous: T::PREVIOUS,
+                phrases: T::PHRASES,
+                build: |(action, fields)| T::build_action(action, fields),
+                accepts: |(action, field, text)| T::accepts_action(action, field, text),
+            })
     }
 }
 
@@ -184,6 +362,31 @@ impl<T> ActiveVocabulary<T> {
         match &self.0 {
             Source::Compiled(words) => words.parse(input),
             Source::Runtime(words) => words.parse(input),
+        }
+    }
+
+    /// Extracts the command of one turn, or returns `None`.
+    ///
+    /// See [`Vocabulary::parse_turn`].
+    #[must_use]
+    pub fn parse_turn<'a>(
+        &self,
+        input: &'a str,
+        embedder: &Embedder,
+        min_similarity: f32,
+        targets: &(impl TargetLookup + ?Sized),
+    ) -> Option<Command<'a, T>> {
+        match &self.0 {
+            Source::Compiled(words) => words.parse_turn(input, embedder, min_similarity, targets),
+            Source::Runtime(words) => words.parse_turn(input, embedder, min_similarity, targets),
+        }
+    }
+
+    /// Visits every word of the command and cancel phrases.
+    pub fn visit_words(&self, visit: &mut dyn FnMut(&str)) {
+        match &self.0 {
+            Source::Compiled(words) => words.visit_words(visit),
+            Source::Runtime(words) => words.visit_words(visit),
         }
     }
 
@@ -236,8 +439,9 @@ impl<'c, T, F, C: TargetLookup + ?Sized> CommandHandler<'c, T, F, C> {
     ///
     /// The vocabulary is a [`Vocabulary`] or a [`RuntimeVocabulary`].
     ///
-    /// Like [`TurnCommands::handler`], it accepts any [`TargetLookup`], ignores the
-    /// agent's suggestion, and forwards every dispatch to `dispatch`. The callback
+    /// Like [`TurnCommands::handler`], it accepts any [`TargetLookup`] and forwards every
+    /// dispatch to `dispatch`. A unique exact command skips embedding. The handler ranks
+    /// phrases only when a non-exact turn qualifies for semantic matching. The callback
     /// must reject removed devices, since a previous-target command can reuse a
     /// remembered ID without a new lookup.
     pub fn new<S, E>(
@@ -283,9 +487,9 @@ impl<'c, T, F, C: TargetLookup + ?Sized, G> CommandHandler<'c, T, F, C, G> {
 
     /// Replaces the phrases the handler understands from the next turn on.
     ///
-    /// The vocabulary replaces the previous one instead of adding to it, so phrases of the
-    /// old language are no longer recognized. The agent keeps the remembered targets and
-    /// any pending question, because they belong to the agent and not to the handler.
+    /// Only phrases in the new vocabulary participate in ranking. Wording from the old
+    /// vocabulary can still match a new phrase as a paraphrase. The agent keeps the
+    /// remembered targets and any pending question.
     /// A replaced [`RuntimeVocabulary`] is dropped, which frees its heap.
     pub fn set_vocabulary(&mut self, vocabulary: impl Into<ActiveVocabulary<T>>) {
         self.handler.parse = vocabulary.into();
@@ -311,8 +515,13 @@ where
     type Success = S;
     type Error = E;
 
-    fn parse<'a>(&self, input: &'a str, suggested: Option<&T>) -> Option<Command<'a, T>> {
-        self.handler.parse(input, suggested)
+    fn parse<'a>(
+        &self,
+        input: &'a str,
+        embedder: &Embedder,
+        min_similarity: f32,
+    ) -> Option<Command<'a, T>> {
+        self.handler.parse(input, embedder, min_similarity)
     }
 
     fn cancels(&self, input: &str) -> bool {
@@ -327,6 +536,10 @@ where
 
     fn resolve_targets(&self, selector: &str) -> TargetMatch {
         self.handler.resolve_targets(selector)
+    }
+
+    fn visit_words(&self, visit: &mut dyn FnMut(&str)) {
+        self.handler.visit_words(visit);
     }
 
     fn target_available(&self, target: TargetId) -> bool {
@@ -352,31 +565,59 @@ struct Handler<'c, C: ?Sized, P, F> {
 /// What [`Handler`] parses with: the derived patterns or the vocabulary of a
 /// [`CommandHandler`].
 trait ParseInput<T> {
-    fn parse_input<'a>(&self, input: &'a str) -> Option<Command<'a, T>>;
+    fn parse_input<'a, C: TargetLookup + ?Sized>(
+        &self,
+        input: &'a str,
+        embedder: &Embedder,
+        min_similarity: f32,
+        targets: &C,
+    ) -> Option<Command<'a, T>>;
 
     fn cancels_input(&self, input: &str) -> bool;
+
+    fn visit_input_words(&self, visit: &mut dyn FnMut(&str));
 }
 
 /// The patterns and cancel phrases that `#[derive(TurnCommands)]` declares.
 struct Derived<T>(PhantomData<fn() -> T>);
 
 impl<T: TurnCommands> ParseInput<T> for Derived<T> {
-    fn parse_input<'a>(&self, input: &'a str) -> Option<Command<'a, T>> {
-        T::parse_command(input)
+    fn parse_input<'a, C: TargetLookup + ?Sized>(
+        &self,
+        input: &'a str,
+        embedder: &Embedder,
+        min_similarity: f32,
+        targets: &C,
+    ) -> Option<Command<'a, T>> {
+        Vocabulary::<T>::derived().parse_turn(input, embedder, min_similarity, targets)
     }
 
     fn cancels_input(&self, input: &str) -> bool {
         is_cancel(T::CANCEL.iter().copied(), input)
     }
+
+    fn visit_input_words(&self, visit: &mut dyn FnMut(&str)) {
+        Vocabulary::<T>::derived().visit_words(visit);
+    }
 }
 
 impl<T> ParseInput<T> for ActiveVocabulary<T> {
-    fn parse_input<'a>(&self, input: &'a str) -> Option<Command<'a, T>> {
-        self.parse(input)
+    fn parse_input<'a, C: TargetLookup + ?Sized>(
+        &self,
+        input: &'a str,
+        embedder: &Embedder,
+        min_similarity: f32,
+        targets: &C,
+    ) -> Option<Command<'a, T>> {
+        self.parse_turn(input, embedder, min_similarity, targets)
     }
 
     fn cancels_input(&self, input: &str) -> bool {
         self.cancels(input)
+    }
+
+    fn visit_input_words(&self, visit: &mut dyn FnMut(&str)) {
+        self.visit_words(visit);
     }
 }
 
@@ -389,8 +630,14 @@ where
     type Success = S;
     type Error = E;
 
-    fn parse<'a>(&self, input: &'a str, _suggested: Option<&T>) -> Option<Command<'a, T>> {
-        self.parse.parse_input(input)
+    fn parse<'a>(
+        &self,
+        input: &'a str,
+        embedder: &Embedder,
+        min_similarity: f32,
+    ) -> Option<Command<'a, T>> {
+        self.parse
+            .parse_input(input, embedder, min_similarity, self.catalog)
     }
 
     fn cancels(&self, input: &str) -> bool {
@@ -399,6 +646,11 @@ where
 
     fn resolve_targets(&self, selector: &str) -> TargetMatch {
         self.catalog.resolve_targets(selector)
+    }
+
+    fn visit_words(&self, visit: &mut dyn FnMut(&str)) {
+        self.parse.visit_input_words(visit);
+        self.catalog.visit_words(visit);
     }
 
     fn target_available(&self, target: TargetId) -> bool {
