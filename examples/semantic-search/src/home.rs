@@ -8,8 +8,8 @@ use core::fmt::Write as _;
 use core::str::FromStr;
 
 use esp_agent::{
-    Agent, Command, TargetCatalog, TargetId, TargetMatch, TargetSelector, TurnCommands,
-    TurnHandler, TurnOutcome, Vocabulary, targets,
+    Agent, Command, Embedder, TargetCatalog, TargetId, TargetLookup, TargetMatch, TargetSelector,
+    TurnCommands, TurnHandler, TurnOutcome, Vocabulary, targets,
 };
 
 use crate::console::SubmittedLine;
@@ -34,24 +34,16 @@ static LAMPS: TargetCatalog = targets! {
 // ANCHOR_END: catalog
 
 // ANCHOR: examples
-/// Knowledge store examples for turning a lamp on and setting its brightness.
-pub const EXAMPLES: [(&str, Action); 2] = [
-    ("Turn on the lamp", Action::TurnOn),
-    (
-        "Dim the lamp to 30 percent",
-        Action::SetBrightness {
-            level: Percent::new(30),
-        },
-    ),
-];
-
 /// What the user can ask a lamp to do, with the arguments read from the original input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, TurnCommands)]
 #[commands(previous = "it", cancel("cancel", "never mind"))]
 pub enum Action {
     /// Switch the lamp on.
-    #[command("turn on {target}", "turn {target} on")]
+    #[command("turn on {target}", "turn {target} on", "switch on {target}")]
     TurnOn,
+    /// Switch the lamp off.
+    #[command("turn off {target}", "turn {target} off", "switch off {target}")]
+    TurnOff,
     /// Set the brightness.
     #[command("dim {target} to {level} percent", "dim {target} to {level}%")]
     SetBrightness {
@@ -65,18 +57,6 @@ pub enum Action {
 /// A brightness in percent, from 0 to 100.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Percent(u8);
-
-impl Percent {
-    /// Creates a brightness at compile time.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `value` is above 100.
-    pub const fn new(value: u8) -> Self {
-        assert!(value <= 100, "a percentage is at most 100");
-        Self(value)
-    }
-}
 
 impl FromStr for Percent {
     type Err = ();
@@ -169,7 +149,14 @@ impl Home {
             let cancelled = agent.cancel() | self.awaiting_brightness.take().is_some();
             return cancelled.then(|| String::from("Okay, never mind."));
         }
-        let outcome = agent.turn(input, self);
+        let outcome = agent.turn(input, MIN_SIMILARITY, self);
+        // A new command replaces the question, even when it did not run.
+        if matches!(
+            outcome,
+            TurnOutcome::Clarify(_) | TurnOutcome::NeedTarget | TurnOutcome::Failed(_)
+        ) {
+            self.awaiting_brightness = None;
+        }
         Some(self.reply(&outcome))
     }
 
@@ -209,6 +196,7 @@ impl Home {
                 let verb = if done.targets.len() == 1 { "is" } else { "are" };
                 let _ = match done.action {
                     Action::TurnOn => write!(reply, "{subject} {verb} on.", subject = subject()),
+                    Action::TurnOff => write!(reply, "{subject} {verb} off.", subject = subject()),
                     Action::SetBrightness { level } => {
                         write!(
                             reply,
@@ -260,15 +248,13 @@ impl Home {
     }
 }
 
+/// The lowest similarity at which a turn is accepted as a command.
+const MIN_SIMILARITY: f32 = 0.20;
+
 /// What the firmware asks after "dim <lamp>".
 const BRIGHTNESS_QUESTION: &str = "To what brightness?";
 
 // ANCHOR: brightness_followup
-/// Reads a complete command, or the short "dim <lamp>" that starts the brightness question.
-fn parse_command(input: &str) -> Option<Command<'_, Action>> {
-    Action::parse_command(input).or_else(|| begin_dim(input))
-}
-
 /// Recognizes "dim <lamp>" when the lamp is a known selector or the word "it".
 fn begin_dim(input: &str) -> Option<Command<'_, Action>> {
     let rest = strip_prefix_ignore_case(trim_sentence(input), "dim ")?.trim();
@@ -287,9 +273,11 @@ fn begin_dim(input: &str) -> Option<Command<'_, Action>> {
 
 /// Tells whether the line opens with a command verb, whether or not it is a valid command.
 fn starts_like_command(input: &str) -> bool {
-    ["dim ", "turn "]
-        .iter()
-        .any(|verb| strip_prefix_ignore_case(input, verb).is_some())
+    input.split_whitespace().next().is_some_and(|first| {
+        ["dim", "turn", "switch", "trun", "shut", "set"]
+            .iter()
+            .any(|verb| first.eq_ignore_ascii_case(verb))
+    })
 }
 
 /// Reads a bare brightness such as "37 percent" or "37%".
@@ -311,16 +299,20 @@ impl TurnHandler<Action> for Home {
     fn parse<'a>(
         &self,
         input: &'a str,
-        _suggested: Option<&Action>,
+        embedder: &Embedder,
+        min_similarity: f32,
     ) -> Option<Command<'a, Action>> {
-        parse_command(input).or_else(|| {
-            let lamp = self.awaiting_brightness?;
-            Some(Command {
-                action: Action::SetBrightness {
-                    level: parse_level(input)?,
-                },
+        // A bare brightness answers the question that this firmware asked.
+        if let Some(lamp) = self.awaiting_brightness
+            && let Some(level) = parse_level(input)
+        {
+            return Some(Command {
+                action: Action::SetBrightness { level },
                 target: TargetSelector::Explicit(LAMPS.name(lamp)?),
-            })
+            });
+        }
+        begin_dim(input).or_else(|| {
+            Vocabulary::<Action>::derived().parse_turn(input, embedder, min_similarity, &LAMPS)
         })
     }
 
@@ -335,6 +327,11 @@ impl TurnHandler<Action> for Home {
 
     fn resolve_targets(&self, selector: &str) -> TargetMatch {
         LAMPS.resolve_targets(selector)
+    }
+
+    fn visit_words(&self, visit: &mut dyn FnMut(&str)) {
+        Vocabulary::<Action>::derived().visit_words(visit);
+        LAMPS.visit_words(visit);
     }
 
     fn matches_target(&self, target: TargetId, reply: &str) -> bool {
@@ -362,6 +359,7 @@ impl TurnHandler<Action> for Home {
                 match action {
                     Action::SetBrightness { level } => lamp.brightness = level.0,
                     Action::TurnOn | Action::BeginDim => lamp.on = true,
+                    Action::TurnOff => lamp.on = false,
                 }
             }
             self.awaiting_brightness = None;

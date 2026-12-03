@@ -10,7 +10,9 @@ use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
 use syn::{Field, Ident, LitStr, Path, Token, Type, braced, bracketed};
 
-use crate::commands::{Action, Bindings, alternative, cancel_phrases, parse_pattern, parser_body};
+use crate::commands::{
+    Action, Bindings, alternative, cancel_phrases, parse_pattern, parser_body, phrase_spec,
+};
 
 /// One action variant with its clauses.
 struct Entry {
@@ -193,6 +195,9 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
     let mut alternatives = Vec::new();
     let mut callbacks = Vec::new();
     let mut callback_types = Vec::new();
+    let mut phrase_specs = Vec::new();
+    let mut builders = Vec::new();
+    let mut validators = Vec::new();
     for (i, entry) in vocabulary.entries.iter().enumerate() {
         let entry_enum = &entry.enum_path;
         if quote!(#entry_enum).to_string() != enum_name {
@@ -226,6 +231,7 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
         }
         let variant = &entry.variant;
         let constructor = quote!(#enum_path::#variant);
+        let entry_index = i;
         let i = syn::Index::from(i);
         let entry_operations = quote!(#operations.#i);
         let clauses = [
@@ -260,6 +266,12 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
                 fields: fields.clone(),
                 patterns,
             };
+            phrase_specs.extend(
+                action
+                    .patterns
+                    .iter()
+                    .map(|pattern| phrase_spec(library, entry_index, &action, pattern)),
+            );
             alternatives.extend(action.patterns.iter().map(|pattern| {
                 alternative(
                     library,
@@ -272,6 +284,22 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
             }));
         }
         let names = fields.iter().map(|(name, _)| name);
+        let count = fields.len();
+        let conversions = fields.iter().enumerate().map(|(position, (name, ty))| {
+            quote!(#name: <#ty as ::core::str::FromStr>::from_str(#input.1[#position]).ok()?)
+        });
+        builders.push(quote! {
+            #entry_index if #input.1.len() == #count => {
+                ::core::option::Option::Some(#constructor { #(#conversions),* })
+            }
+        });
+        validators.extend(fields.iter().enumerate().map(|(position, (_, ty))| {
+            quote! {
+                (#entry_index, #position) => {
+                    <#ty as ::core::str::FromStr>::from_str(#input.2).is_ok()
+                }
+            }
+        }));
         let indices = (0..fields.len()).map(syn::Index::from);
         let types = fields.iter().map(|(_, ty)| ty);
         let parsed_types = types.clone();
@@ -310,7 +338,7 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
     };
 
     Ok(quote! {
-        #library::Vocabulary::<#enum_path>::new({
+        #library::Vocabulary::<#enum_path>::classified({
             use ::core::mem::drop as #input;
             |#input| {
                 // A block-local function alias takes precedence over caller constants in
@@ -323,6 +351,32 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
             }
         })
         #cancel
+        .declared(#library::_private::Declared {
+            previous: ::core::option::Option::None,
+            phrases: &[#(#phrase_specs),*],
+            build: {
+                use ::core::mem::drop as #input;
+                |#input: (::core::primitive::usize, &[&::core::primitive::str])| {
+                    match #input.0 {
+                        #(#builders)*
+                        _ => ::core::option::Option::None,
+                    }
+                }
+            },
+            accepts: {
+                use ::core::mem::drop as #input;
+                |#input: (
+                    ::core::primitive::usize,
+                    ::core::primitive::usize,
+                    &::core::primitive::str,
+                )| {
+                    match (#input.0, #input.1) {
+                        #(#validators)*
+                        _ => false,
+                    }
+                }
+            },
+        })
     })
 }
 

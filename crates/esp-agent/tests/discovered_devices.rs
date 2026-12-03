@@ -119,13 +119,13 @@ fn a_discovered_lamp_keeps_its_place_across_a_language_change() {
     let mut agent = Agent::builder(TINY, &knowledge).context(1).build().unwrap();
     let mut handler = CommandHandler::new(&catalog, Vocabulary::new(english), switch);
 
-    let outcome = agent.turn("Turn on Luna", &mut handler);
+    let outcome = agent.turn("Turn on Luna", 1.0, &mut handler);
     assert_eq!(outcome, TurnOutcome::Executed((Action::TurnOn, vec![42])));
     assert_eq!(reply("en", &catalog, &outcome), "Luna is on.");
 
     handler.set_vocabulary(languages["it"].clone());
 
-    let outcome = agent.turn("Spegnila", &mut handler);
+    let outcome = agent.turn("Spegnila", 1.0, &mut handler);
     assert_eq!(outcome, TurnOutcome::Executed((Action::TurnOff, vec![42])));
     assert_eq!(reply("it", &catalog, &outcome), "Luna è spenta.");
 }
@@ -139,15 +139,15 @@ fn a_custom_phrase_acts_on_the_previous_target() {
     let mut handler = CommandHandler::new(&catalog, Vocabulary::new(english), switch);
 
     assert_eq!(
-        agent.turn("Lights out", &mut handler),
+        agent.turn("Lights out", 1.0, &mut handler),
         TurnOutcome::NeedTarget
     );
     assert_eq!(
-        agent.turn("Turn on Luna", &mut handler),
+        agent.turn("Turn on Luna", 1.0, &mut handler),
         TurnOutcome::Executed((Action::TurnOn, vec![42]))
     );
     assert_eq!(
-        agent.turn("Lights out", &mut handler),
+        agent.turn("Lights out", 1.0, &mut handler),
         TurnOutcome::Executed((Action::TurnOff, vec![42]))
     );
 }
@@ -161,15 +161,15 @@ fn every_language_in_the_map_reaches_the_same_device() {
     let mut handler = CommandHandler::new(&catalog, Vocabulary::new(english), switch);
 
     handler.set_vocabulary(languages["de"].clone());
-    let outcome = agent.turn("Schalte Luna ein", &mut handler);
+    let outcome = agent.turn("Schalte Luna ein", 1.0, &mut handler);
     assert_eq!(outcome, TurnOutcome::Executed((Action::TurnOn, vec![42])));
     assert_eq!(reply("de", &catalog, &outcome), "Luna ist an.");
-    let outcome = agent.turn("Mach sie aus", &mut handler);
+    let outcome = agent.turn("Mach sie aus", 1.0, &mut handler);
     assert_eq!(outcome, TurnOutcome::Executed((Action::TurnOff, vec![42])));
     assert_eq!(reply("de", &catalog, &outcome), "Luna ist aus.");
 
     handler.set_vocabulary(languages["it"].clone());
-    let outcome = agent.turn("Accendi Luna", &mut handler);
+    let outcome = agent.turn("Accendi Luna", 1.0, &mut handler);
     assert_eq!(outcome, TurnOutcome::Executed((Action::TurnOn, vec![42])));
     assert_eq!(reply("it", &catalog, &outcome), "Luna è accesa.");
 }
@@ -183,11 +183,11 @@ fn a_replaced_language_no_longer_understands_the_old_phrases() {
     let mut handler = CommandHandler::new(&catalog, Vocabulary::new(english), switch);
 
     handler.set_vocabulary(languages["it"].clone());
-    let outcome = agent.turn("Turn on Luna", &mut handler);
+    let outcome = agent.turn("Turn on Luna", 1.0, &mut handler);
     assert_eq!(outcome, TurnOutcome::Unrecognized);
     assert_eq!(reply("it", &catalog, &outcome), "Scusa, non ho capito.");
 
     handler.set_vocabulary(Vocabulary::new(english));
-    let outcome = agent.turn("Turn on Luna", &mut handler);
+    let outcome = agent.turn("Turn on Luna", 1.0, &mut handler);
     assert_eq!(reply("en", &catalog, &outcome), "Luna is on.");
 }

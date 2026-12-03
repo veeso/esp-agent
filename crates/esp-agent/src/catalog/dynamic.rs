@@ -4,7 +4,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-use super::{TargetLookup, normalize, same};
+use super::{ARTICLE, TargetLookup, normalize, same};
 use crate::context::{TargetId, TargetMatch};
 
 /// One device to insert into a [`DynamicTargetCatalog`].
@@ -342,6 +342,21 @@ impl TargetLookup for DynamicTargetCatalog {
 
     fn target_available(&self, target: TargetId) -> bool {
         self.name(target).is_some()
+    }
+
+    fn contains_selector(&self, selector: &str) -> bool {
+        DynamicTargetCatalog::contains_selector(self, selector)
+    }
+
+    fn visit_words(&self, visit: &mut dyn FnMut(&str)) {
+        let devices = self.devices.iter();
+        let names = devices.flat_map(|device| device.replies.iter().chain([&device.name]));
+        let selectors = self.groups.iter().chain(&self.choices);
+        names
+            .chain(selectors.flat_map(|selector| &selector.phrases))
+            .flat_map(|phrase| phrase.split_whitespace())
+            .chain([ARTICLE])
+            .for_each(visit);
     }
 
     fn matches_target(&self, target: TargetId, reply: &str) -> bool {

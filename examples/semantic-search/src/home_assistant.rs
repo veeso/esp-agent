@@ -15,7 +15,7 @@ use log::info;
 
 use crate::board::PROMPT;
 use crate::console::LineEditor;
-use crate::home::{EXAMPLES, Home};
+use crate::home::Home;
 
 extern crate alloc;
 
@@ -46,14 +46,14 @@ fn main() -> ! {
     let mut input = board::init_serial();
 
     // ANCHOR: agent_setup
-    let mut knowledge = Knowledge::with_capacity(Embedder::new(POTION), EXAMPLES.len());
-    knowledge.extend(EXAMPLES);
+    // Commands come from the vocabulary of the action, so the store holds no texts.
+    let knowledge = Knowledge::<home::Action>::new(Embedder::new(POTION));
     let mut agent = Agent::builder(POTION, &knowledge)
         .context(CONTEXT_TARGETS)
         .build()
-        .expect("the examples are embedded with POTION");
+        .expect("the store is embedded with POTION");
     // ANCHOR_END: agent_setup
-    info!("registered {count} examples", count = EXAMPLES.len());
+    info!("the agent ranks the command phrases of the home");
 
     println!();
     println!("Control two simulated lamps: the desk lamp and the floor lamp.");
@@ -61,6 +61,7 @@ fn main() -> ! {
     println!("  Turn on the lamp");
     println!("  The desk one");
     println!("  Dim it to 30 percent");
+    println!("  Switch on the floor lamp");
     println!("  Turn on the living room lights");
     println!("  Dim the lamp");
     println!("  The floor one");

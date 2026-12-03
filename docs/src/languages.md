@@ -63,9 +63,18 @@ Start with the English vocabulary from `Vocabulary::derived()`. Call
 {{#include ../../crates/esp-agent/tests/vocabulary.rs:switch}}
 ```
 
-`set_vocabulary` replaces the language instead of adding one, so the English line
-is `Unrecognized` after the switch. Call
+`set_vocabulary` replaces the active phrases. The English command in this
+example returns `Unrecognized` after the switch. Call
 `handler.set_vocabulary(Vocabulary::derived())` to restore the derived patterns.
+
+As [Turns](turns.md#matching-by-meaning) describes, only the active phrases
+compete for a semantic match. An old command can still run if its wording
+qualifies as a paraphrase of a newly active phrase. Tune the minimum similarity
+for each language and model you ship. Even when the model
+recognizes only some words in a line, those words can supply enough signal for
+a match. A paraphrase with no signal or a best score below the minimum is
+`Unrecognized`. Correcting a misspelled
+command word only works for the Latin letters `a` to `z`.
 
 ```mermaid
 sequenceDiagram

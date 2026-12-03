@@ -131,26 +131,89 @@ pub(crate) fn expand(input: proc_macro2::TokenStream) -> syn::Result<TokenStream
         }
     });
 
+    let phrases = actions.iter().enumerate().flat_map(|(index, action)| {
+        let library = &library;
+        action
+            .patterns
+            .iter()
+            .map(move |pattern| phrase_spec(library, index, action, pattern))
+    });
+    let [action, values, field, text, _] = &parameters;
+
     Ok(quote! {
-        #[automatically_derived]
-        impl #impl_generics #library::TurnCommands for #ident #type_generics #where_clause {
-            #cancel
-
-            fn parse_command(
-                #input: &::core::primitive::str,
-            ) -> ::core::option::Option<#library::Command<'_, Self>> {
-                #body
-            }
-        }
-
         const _: () = {
             #(use ::core::mem::drop as #parameters;)*
+            #[automatically_derived]
+            impl #impl_generics #library::TurnCommands for #ident #type_generics #where_clause {
+                #cancel
+
+                const PREVIOUS: ::core::option::Option<&'static ::core::primitive::str> =
+                    #previous;
+
+                const PHRASES: &'static [#library::_private::PhraseSpec] = &[#(#phrases),*];
+
+                fn parse_command(
+                    #input: &::core::primitive::str,
+                ) -> ::core::option::Option<#library::Command<'_, Self>> {
+                    <Self as #library::TurnCommands>::parse_exact(#input).into_option()
+                }
+
+                fn parse_exact(
+                    #input: &::core::primitive::str,
+                ) -> #library::_private::ExactParse<'_, Self> {
+                    #body
+                }
+
+                fn build_action(
+                    #action: ::core::primitive::usize,
+                    #values: &[&::core::primitive::str],
+                ) -> ::core::option::Option<Self> {
+                    <Self as #library::NamedActions>::build(#action, #values)
+                }
+
+                fn accepts_action(
+                    #action: ::core::primitive::usize,
+                    #field: ::core::primitive::usize,
+                    #text: &::core::primitive::str,
+                ) -> ::core::primitive::bool {
+                    <Self as #library::NamedActions>::accepts_field(#action, #field, #text)
+                }
+            }
+
             #[automatically_derived]
             impl #impl_generics #library::NamedActions for #ident #type_generics #where_clause {
                 #named_actions
             }
         };
     })
+}
+
+/// Generates the declaration of one phrase that a turn can rank.
+pub(crate) fn phrase_spec(
+    library: &TokenStream,
+    action_index: usize,
+    action: &Action<'_>,
+    pattern: &Pattern,
+) -> TokenStream {
+    let literals = &pattern.literals;
+    let slots = pattern.captures.iter().map(|capture| {
+        if capture == TARGET {
+            return quote!(#library::_private::TARGET_SLOT);
+        }
+        let field = action
+            .fields
+            .iter()
+            .position(|(name, _)| *name == capture.as_str())
+            .expect("a validated capture names a field");
+        quote!(#field)
+    });
+    quote! {
+        #library::_private::PhraseSpec {
+            action: #action_index,
+            literals: &[#(#literals),*],
+            slots: &[#(#slots),*],
+        }
+    }
 }
 
 /// Generates the items of `NamedActions`: the table of the actions and their constructor.
@@ -262,7 +325,7 @@ pub(crate) fn parser_body(
         let mut #found: ::core::option::Option<#library::Command<'_, #action_ty>> =
             ::core::option::Option::None;
         #(#alternatives)*
-        #found
+        ::core::convert::From::from(#found)
     }
 }
 
@@ -340,7 +403,7 @@ pub(crate) fn alternative(
         return quote! {
             if #input.eq_ignore_ascii_case(#literal) {
                 if #found.is_some() {
-                    return ::core::option::Option::None;
+                    return #library::_private::ExactParse::Ambiguous;
                 }
                 #found = ::core::option::Option::Some(#library::Command {
                     action: #action,
@@ -377,7 +440,7 @@ pub(crate) fn alternative(
                 }
                 #capture_match::Accept
             }) {
-                return ::core::option::Option::None;
+                return #library::_private::ExactParse::Ambiguous;
             }
         }
     }

@@ -62,7 +62,7 @@ let mut agent = Agent::builder(POTION, &knowledge)
     .context(2)
     .build()
     .expect("the store is embedded with POTION");
-let outcome = agent.turn("Turn on the lamp", &mut home);
+let outcome = agent.turn("Turn on the lamp", 0.20, &mut home);
 ```
 
 ## Firmware requirements

@@ -278,3 +278,27 @@ fn refusing_a_phrase_of_captures_stops_at_the_capture_limit() {
 
     assert!(allocations < 32, "{allocations} allocations");
 }
+
+#[test]
+fn repeated_attached_units_do_not_allocate_candidate_lists() {
+    use esp_agent::{targets, vocabulary};
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum Setting {
+        Set { value: u8 },
+    }
+    let catalog = targets! { device Luna = 1, "Luna" {} };
+    let words =
+        vocabulary! { Setting::Set { value: u8 } => explicit ["hello {target} x{value}x"]; };
+    let embedder = Embedder::new(TINY_2D);
+    let count = |length| {
+        let line = format!("fox Luna {}", "x".repeat(length));
+        allocations_during(|| assert_eq!(words.parse_turn(&line, &embedder, 0.5, &catalog), None))
+    };
+    let short = count(64);
+    let long = count(256);
+    assert!(
+        long <= short + 16,
+        "{short} allocations for 64 characters, {long} for 256"
+    );
+}

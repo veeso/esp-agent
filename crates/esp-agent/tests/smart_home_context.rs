@@ -1,6 +1,6 @@
 //! Checks that an agent clarifies and remembers command targets across turns.
 
-use core::cell::RefCell;
+use core::cell::Cell;
 
 use esp_agent::{
     Agent, AgentError, Command, Embedder, Knowledge, Model, TargetId, TargetMatch, TargetSelector,
@@ -23,7 +23,7 @@ struct House {
     calls: Vec<(Action, Vec<TargetId>)>,
     fail: bool,
     floor_removed: bool,
-    suggestions: RefCell<Vec<Option<Action>>>,
+    parses: Cell<usize>,
     cancelled: Vec<Option<Action>>,
 }
 
@@ -31,8 +31,8 @@ impl TurnHandler<Action> for House {
     type Success = Action;
     type Error = &'static str;
 
-    fn parse<'a>(&self, input: &'a str, suggested: Option<&Action>) -> Option<Command<'a, Action>> {
-        self.suggestions.borrow_mut().push(suggested.cloned());
+    fn parse<'a>(&self, input: &'a str, _: &Embedder, _: f32) -> Option<Command<'a, Action>> {
+        self.parses.set(self.parses.get() + 1);
         if let Some(target) = input.strip_prefix("Turn on the ") {
             return Some(Command {
                 action: Action::TurnOn,
@@ -120,16 +120,16 @@ fn clarifies_then_reuses_target_for_another_function() {
     let mut house = House::default();
 
     assert_eq!(
-        agent.turn("Turn on the lamp", &mut house),
+        agent.turn("Turn on the lamp", 1.0, &mut house),
         TurnOutcome::Clarify(vec![DESK, FLOOR])
     );
     assert!(house.calls.is_empty());
     assert_eq!(
-        agent.turn("The desk one", &mut house),
+        agent.turn("The desk one", 1.0, &mut house),
         TurnOutcome::Executed(Action::TurnOn)
     );
     assert_eq!(
-        agent.turn("Dim it to 30 percent", &mut house),
+        agent.turn("Dim it to 30 percent", 1.0, &mut house),
         TurnOutcome::Executed(Action::SetBrightness(30))
     );
     assert_eq!(
@@ -141,17 +141,17 @@ fn clarifies_then_reuses_target_for_another_function() {
     );
 
     assert_eq!(
-        agent.turn("Turn on the living room lights", &mut house),
+        agent.turn("Turn on the living room lights", 1.0, &mut house),
         TurnOutcome::Executed(Action::TurnOn)
     );
     assert_eq!(house.calls[2], (Action::TurnOn, vec![DESK, FLOOR]));
     assert_eq!(
-        agent.turn("Dim it to 30 percent", &mut house),
+        agent.turn("Dim it to 30 percent", 1.0, &mut house),
         TurnOutcome::Clarify(vec![DESK, FLOOR])
     );
     assert_eq!(house.calls.len(), 3);
     assert_eq!(
-        agent.turn("The floor one", &mut house),
+        agent.turn("The floor one", 1.0, &mut house),
         TurnOutcome::Executed(Action::SetBrightness(30))
     );
     assert_eq!(
@@ -167,11 +167,11 @@ fn clarification_retains_the_original_brightness_argument() {
     let mut house = House::default();
 
     assert_eq!(
-        agent.turn("Dim lamp to 40 percent", &mut house),
+        agent.turn("Dim lamp to 40 percent", 1.0, &mut house),
         TurnOutcome::Clarify(vec![DESK, FLOOR])
     );
     assert_eq!(
-        agent.turn("The floor one", &mut house),
+        agent.turn("The floor one", 1.0, &mut house),
         TurnOutcome::Executed(Action::SetBrightness(40))
     );
     assert_eq!(house.calls, [(Action::SetBrightness(40), vec![FLOOR])]);
@@ -183,12 +183,12 @@ fn custom_handler_that_does_not_report_availability_keeps_pending_choices() {
     let mut agent = contextual_agent(&knowledge, 2);
     let mut house = House::default();
     assert_eq!(
-        agent.turn("Turn on the lamp", &mut house),
+        agent.turn("Turn on the lamp", 1.0, &mut house),
         TurnOutcome::Clarify(vec![DESK, FLOOR])
     );
     house.floor_removed = true;
     assert_eq!(
-        agent.turn("The floor one", &mut house),
+        agent.turn("The floor one", 1.0, &mut house),
         TurnOutcome::Clarify(vec![DESK, FLOOR])
     );
     assert!(house.calls.is_empty());
@@ -212,19 +212,19 @@ fn memory_defaults_to_disabled_and_zero_disables_it() {
     ] {
         let mut house = House::default();
         assert_eq!(
-            agent.turn("Turn on the lamp", &mut house),
+            agent.turn("Turn on the lamp", 1.0, &mut house),
             TurnOutcome::NeedTarget
         );
         assert_eq!(
-            agent.turn("The desk one", &mut house),
+            agent.turn("The desk one", 1.0, &mut house),
             TurnOutcome::Unrecognized
         );
         assert_eq!(
-            agent.turn("Turn on the desk lamp", &mut house),
+            agent.turn("Turn on the desk lamp", 1.0, &mut house),
             TurnOutcome::Executed(Action::TurnOn)
         );
         assert_eq!(
-            agent.turn("Dim it to 30 percent", &mut house),
+            agent.turn("Dim it to 30 percent", 1.0, &mut house),
             TurnOutcome::NeedTarget
         );
         assert_eq!(house.calls, [(Action::TurnOn, vec![DESK])]);
@@ -238,25 +238,25 @@ fn refuses_to_keep_partial_choice_or_target_lists() {
     let mut house = House::default();
 
     assert_eq!(
-        agent.turn("Turn on the lamp", &mut house),
+        agent.turn("Turn on the lamp", 1.0, &mut house),
         TurnOutcome::NeedTarget
     );
     assert_eq!(
-        agent.turn("The desk one", &mut house),
+        agent.turn("The desk one", 1.0, &mut house),
         TurnOutcome::Unrecognized
     );
     assert!(house.calls.is_empty());
 
     assert_eq!(
-        agent.turn("Turn on the desk lamp", &mut house),
+        agent.turn("Turn on the desk lamp", 1.0, &mut house),
         TurnOutcome::Executed(Action::TurnOn)
     );
     assert_eq!(
-        agent.turn("Turn on the living room lights", &mut house),
+        agent.turn("Turn on the living room lights", 1.0, &mut house),
         TurnOutcome::Executed(Action::TurnOn)
     );
     assert_eq!(
-        agent.turn("Dim it to 30 percent", &mut house),
+        agent.turn("Dim it to 30 percent", 1.0, &mut house),
         TurnOutcome::NeedTarget
     );
     assert_eq!(
@@ -276,19 +276,19 @@ fn agents_sharing_knowledge_have_separate_conversations() {
     let mut house = House::default();
 
     assert_eq!(
-        first.turn("Turn on the lamp", &mut house),
+        first.turn("Turn on the lamp", 1.0, &mut house),
         TurnOutcome::Clarify(vec![DESK, FLOOR])
     );
     assert_eq!(
-        second.turn("The desk one", &mut house),
+        second.turn("The desk one", 1.0, &mut house),
         TurnOutcome::Unrecognized
     );
     assert_eq!(
-        first.turn("The desk one", &mut house),
+        first.turn("The desk one", 1.0, &mut house),
         TurnOutcome::Executed(Action::TurnOn)
     );
     assert_eq!(
-        second.turn("Dim it to 30 percent", &mut house),
+        second.turn("Dim it to 30 percent", 1.0, &mut house),
         TurnOutcome::NeedTarget
     );
     assert_eq!(house.calls, [(Action::TurnOn, vec![DESK])]);
@@ -300,15 +300,15 @@ fn cloned_conversations_keep_pending_actions_and_successful_targets() {
     let mut first = contextual_agent(&knowledge, 2);
     let mut house = House::default();
     assert_eq!(
-        first.turn("Turn on the lamp", &mut house),
+        first.turn("Turn on the lamp", 1.0, &mut house),
         TurnOutcome::Clarify(vec![DESK, FLOOR])
     );
     let mut second = first.clone();
-    first.turn("The desk one", &mut house);
-    second.turn("The floor one", &mut house);
+    first.turn("The desk one", 1.0, &mut house);
+    second.turn("The floor one", 1.0, &mut house);
     let mut third = second.clone();
-    first.turn("Dim it to 10 percent", &mut house);
-    third.turn("Dim it to 20 percent", &mut house);
+    first.turn("Dim it to 10 percent", 1.0, &mut house);
+    third.turn("Dim it to 20 percent", 1.0, &mut house);
     assert_eq!(
         house.calls,
         [
@@ -327,13 +327,13 @@ fn reply_matching_both_choices_keeps_the_question_open() {
     let mut house = House::default();
     for input in ["Turn on the lamp", "lamp"] {
         assert_eq!(
-            agent.turn(input, &mut house),
+            agent.turn(input, 1.0, &mut house),
             TurnOutcome::Clarify(vec![DESK, FLOOR])
         );
     }
     assert!(house.calls.is_empty());
     assert_eq!(
-        agent.turn("The desk one", &mut house),
+        agent.turn("The desk one", 1.0, &mut house),
         TurnOutcome::Executed(Action::TurnOn)
     );
     assert_eq!(house.calls, [(Action::TurnOn, vec![DESK])]);
@@ -347,17 +347,17 @@ fn unresolved_reply_keeps_the_prompt_and_new_command_replaces_it() {
 
     for input in ["Turn on the lamp", "the ceiling one"] {
         assert_eq!(
-            agent.turn(input, &mut house),
+            agent.turn(input, 1.0, &mut house),
             TurnOutcome::Clarify(vec![DESK, FLOOR])
         );
     }
     assert!(house.calls.is_empty());
     assert_eq!(
-        agent.turn("Dim floor lamp to 40 percent", &mut house),
+        agent.turn("Dim floor lamp to 40 percent", 1.0, &mut house),
         TurnOutcome::Executed(Action::SetBrightness(40))
     );
     assert_eq!(
-        agent.turn("The desk one", &mut house),
+        agent.turn("The desk one", 1.0, &mut house),
         TurnOutcome::Unrecognized
     );
     assert_eq!(house.calls, [(Action::SetBrightness(40), vec![FLOOR])]);
@@ -369,17 +369,17 @@ fn failed_dispatch_preserves_the_last_successful_target() {
     let mut agent = contextual_agent(&knowledge, 2);
     let mut house = House::default();
     assert_eq!(
-        agent.turn("Turn on the desk lamp", &mut house),
+        agent.turn("Turn on the desk lamp", 1.0, &mut house),
         TurnOutcome::Executed(Action::TurnOn)
     );
     house.fail = true;
     assert_eq!(
-        agent.turn("Turn on the floor lamp", &mut house),
+        agent.turn("Turn on the floor lamp", 1.0, &mut house),
         TurnOutcome::Failed("device unavailable")
     );
     house.fail = false;
     assert_eq!(
-        agent.turn("Dim it to 30 percent", &mut house),
+        agent.turn("Dim it to 30 percent", 1.0, &mut house),
         TurnOutcome::Executed(Action::SetBrightness(30))
     );
     assert_eq!(
@@ -393,15 +393,21 @@ fn failed_dispatch_preserves_the_last_successful_target() {
 }
 
 #[test]
-fn search_hit_is_only_a_suggestion() {
+fn knowledge_search_and_command_routing_use_independent_candidates() {
     let knowledge = knowledge();
     let mut agent = contextual_agent(&knowledge, 2);
     let mut house = House::default();
 
     assert_eq!(*agent.prompt("hello", 1)[0].payload, Action::TurnOn);
-    assert_eq!(agent.turn("hello", &mut house), TurnOutcome::Unrecognized);
-    assert_eq!(agent.turn("zzzzz", &mut house), TurnOutcome::Unrecognized);
-    assert_eq!(*house.suggestions.borrow(), [Some(Action::TurnOn), None]);
+    assert_eq!(
+        agent.turn("hello", 1.0, &mut house),
+        TurnOutcome::Unrecognized
+    );
+    assert_eq!(
+        agent.turn("zzzzz", 1.0, &mut house),
+        TurnOutcome::Unrecognized
+    );
+    assert_eq!(house.parses.get(), 2);
     assert!(house.calls.is_empty());
 }
 
@@ -425,7 +431,7 @@ fn explicit_selector_without_available_devices_never_dispatches() {
         let mut agent = contextual_agent(&knowledge, 2);
         let mut house = House::default();
         assert_eq!(
-            agent.turn(input, &mut house),
+            agent.turn(input, 1.0, &mut house),
             TurnOutcome::NeedTarget,
             "{input}"
         );
@@ -440,9 +446,9 @@ fn cancel_drops_the_question_and_keeps_the_last_target() {
     let mut house = House::default();
 
     assert!(!agent.cancel());
-    agent.turn("Turn on the desk lamp", &mut house);
+    agent.turn("Turn on the desk lamp", 1.0, &mut house);
     assert_eq!(
-        agent.turn("Turn on the lamp", &mut house),
+        agent.turn("Turn on the lamp", 1.0, &mut house),
         TurnOutcome::Clarify(vec![DESK, FLOOR])
     );
     // ANCHOR: cancel
@@ -452,11 +458,11 @@ fn cancel_drops_the_question_and_keeps_the_last_target() {
     assert!(was_pending);
     assert!(!agent.cancel());
     assert_eq!(
-        agent.turn("The desk one", &mut house),
+        agent.turn("The desk one", 1.0, &mut house),
         TurnOutcome::Unrecognized
     );
     assert_eq!(
-        agent.turn("Dim it to 30 percent", &mut house),
+        agent.turn("Dim it to 30 percent", 1.0, &mut house),
         TurnOutcome::Executed(Action::SetBrightness(30))
     );
     assert_eq!(
@@ -474,11 +480,11 @@ fn cancel_only_affects_one_clone() {
     let mut agent = contextual_agent(&knowledge, 2);
     let mut house = House::default();
 
-    agent.turn("Turn on the lamp", &mut house);
+    agent.turn("Turn on the lamp", 1.0, &mut house);
     let mut clone = agent.clone();
     assert!(agent.cancel());
     assert_eq!(
-        clone.turn("The floor one", &mut house),
+        clone.turn("The floor one", 1.0, &mut house),
         TurnOutcome::Executed(Action::TurnOn)
     );
     assert_eq!(house.calls, [(Action::TurnOn, vec![FLOOR])]);
@@ -491,22 +497,22 @@ fn forget_clears_targets_and_keeps_the_limit() {
     let mut house = House::default();
 
     // ANCHOR: forget
-    agent.turn("Turn on the desk lamp", &mut house);
-    agent.turn("Turn on the lamp", &mut house);
+    agent.turn("Turn on the desk lamp", 1.0, &mut house);
+    agent.turn("Turn on the lamp", 1.0, &mut house);
     // A new person starts talking to the device.
     agent.forget();
     assert_eq!(
-        agent.turn("Dim it to 30 percent", &mut house),
+        agent.turn("Dim it to 30 percent", 1.0, &mut house),
         TurnOutcome::NeedTarget
     );
     // ANCHOR_END: forget
     assert_eq!(
-        agent.turn("Turn on the lamp", &mut house),
+        agent.turn("Turn on the lamp", 1.0, &mut house),
         TurnOutcome::Clarify(vec![DESK, FLOOR])
     );
     agent.forget();
     assert_eq!(
-        agent.turn("The desk one", &mut house),
+        agent.turn("The desk one", 1.0, &mut house),
         TurnOutcome::Unrecognized
     );
     assert_eq!(house.calls, [(Action::TurnOn, vec![DESK])]);
@@ -519,16 +525,16 @@ fn forget_after_a_completed_command_preserves_the_one_target_limit() {
     let mut house = House::default();
 
     assert_eq!(
-        agent.turn("Turn on the desk lamp", &mut house),
+        agent.turn("Turn on the desk lamp", 1.0, &mut house),
         TurnOutcome::Executed(Action::TurnOn)
     );
     agent.forget();
     assert_eq!(
-        agent.turn("Dim it to 30 percent", &mut house),
+        agent.turn("Dim it to 30 percent", 1.0, &mut house),
         TurnOutcome::NeedTarget
     );
     assert_eq!(
-        agent.turn("Turn on the lamp", &mut house),
+        agent.turn("Turn on the lamp", 1.0, &mut house),
         TurnOutcome::NeedTarget
     );
     assert_eq!(house.calls, [(Action::TurnOn, vec![DESK])]);
@@ -543,12 +549,12 @@ fn cancel_and_forget_do_nothing_without_memory() {
     assert!(!agent.cancel());
     agent.forget();
     assert_eq!(
-        agent.turn("Turn on the desk lamp", &mut house),
+        agent.turn("Turn on the desk lamp", 1.0, &mut house),
         TurnOutcome::Executed(Action::TurnOn)
     );
     assert!(!agent.cancel());
     assert_eq!(
-        agent.turn("Dim it to 30 percent", &mut house),
+        agent.turn("Dim it to 30 percent", 1.0, &mut house),
         TurnOutcome::NeedTarget
     );
     assert_eq!(house.calls, [(Action::TurnOn, vec![DESK])]);
@@ -560,18 +566,21 @@ fn cancel_phrase_drops_the_question_and_keeps_the_last_target() {
     let mut agent = contextual_agent(&knowledge, 2);
     let mut house = House::default();
 
-    agent.turn("Turn on the desk lamp", &mut house);
-    agent.turn("Dim lamp to 30 percent", &mut house);
-    let parses = house.suggestions.borrow().len();
-    assert_eq!(agent.turn("never mind", &mut house), TurnOutcome::Cancelled);
-    assert_eq!(house.suggestions.borrow().len(), parses);
+    agent.turn("Turn on the desk lamp", 1.0, &mut house);
+    agent.turn("Dim lamp to 30 percent", 1.0, &mut house);
+    let parses = house.parses.get();
+    assert_eq!(
+        agent.turn("never mind", 1.0, &mut house),
+        TurnOutcome::Cancelled
+    );
+    assert_eq!(house.parses.get(), parses);
     assert_eq!(house.cancelled, [Some(Action::SetBrightness(30))]);
     assert_eq!(
-        agent.turn("The desk one", &mut house),
+        agent.turn("The desk one", 1.0, &mut house),
         TurnOutcome::Unrecognized
     );
     assert_eq!(
-        agent.turn("Dim it to 40 percent", &mut house),
+        agent.turn("Dim it to 40 percent", 1.0, &mut house),
         TurnOutcome::Executed(Action::SetBrightness(40))
     );
     assert_eq!(
@@ -589,7 +598,10 @@ fn cancel_phrase_without_a_question_still_cancels() {
     let mut agent = Agent::new(TINY, &knowledge).unwrap();
     let mut house = House::default();
 
-    assert_eq!(agent.turn("never mind", &mut house), TurnOutcome::Cancelled);
+    assert_eq!(
+        agent.turn("never mind", 1.0, &mut house),
+        TurnOutcome::Cancelled
+    );
     assert_eq!(house.cancelled, [None]);
     assert!(house.calls.is_empty());
 }

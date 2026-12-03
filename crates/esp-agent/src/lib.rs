@@ -75,12 +75,13 @@
 //! memory, and [`Agent::turn`] uses it with a [`TurnHandler`] that the firmware writes.
 //! The handler parses commands from the original text, resolves targets in its own catalog,
 //! and runs the actions. The agent asks which target the user means, resolves the answer,
-//! and lets a later command refer to a single remembered target. A stored text is only a
-//! hint for the handler and never runs a command:
+//! and lets a later command refer to a single remembered target. The second argument of
+//! [`turn`](Agent::turn) is the lowest similarity at which a command is accepted, and an
+//! exact command always scores `1.0`:
 //!
 //! ```rust,ignore
 //! let mut agent = Agent::builder(POTION, &knowledge).context(2).build()?;
-//! match agent.turn("Turn on the lamp", &mut home) {
+//! match agent.turn("Turn on the lamp", 0.20, &mut home) {
 //!     TurnOutcome::Clarify(choices) => ask_which(&choices),
 //!     TurnOutcome::Executed(done) => report(done),
 //!     _ => {}
@@ -120,7 +121,7 @@
 //! }
 //!
 //! let mut handler = Action::handler(&LAMPS, |action, ids| home.dispatch(action, ids));
-//! let outcome = agent.turn("Dim it to 12%", &mut handler);
+//! let outcome = agent.turn("Dim it to 12%", 0.20, &mut handler);
 //! ```
 //!
 //! Devices that firmware learns after startup, from a scan or a coordinator, go into a
@@ -146,11 +147,11 @@
 //! let mut handler = CommandHandler::new(&LAMPS, Vocabulary::<Action>::derived(), |action, ids| {
 //!     home.dispatch(action, ids)
 //! });
-//! assert!(matches!(agent.turn("Turn on desk lamp", &mut handler), TurnOutcome::Executed(_)));
+//! assert!(matches!(agent.turn("Turn on desk lamp", 0.20, &mut handler), TurnOutcome::Executed(_)));
 //!
 //! handler.set_vocabulary(ITALIAN);
 //! // Dispatches TurnOff on the same desk lamp.
-//! assert!(matches!(agent.turn("Spegnila", &mut handler), TurnOutcome::Executed(_)));
+//! assert!(matches!(agent.turn("Spegnila", 0.20, &mut handler), TurnOutcome::Executed(_)));
 //! ```
 //!
 //! The phrases of a language can also arrive at run time, for example from a coordinator.
@@ -169,11 +170,12 @@
 //! ```
 //!
 //! The macros and the handler are independent. A handwritten [`TurnHandler`] can call
-//! [`TurnCommands::parse_command`] from its `parse`, try input of its own after it, and
+//! [`Vocabulary::parse_turn`] or [`TurnCommands::parse_command`] from its `parse`, try input of its own after it, and
 //! use a catalog for the two lookups. That is the way to ask a question the agent does not
 //! manage, such as the value a command is missing. The firmware example in the repository
-//! asks "To what brightness?" this way. Parsing borrows the input and allocates nothing,
-//! and both macros check their declarations while the firmware compiles.
+//! asks "To what brightness?" this way. Generated exact matchers borrow the input. Field
+//! conversions and handwritten parsers can allocate. Ranking allocates temporary buffers. Both macros check their
+//! declarations while the firmware compiles.
 //!
 //! # Reusing buffers
 //!
@@ -216,6 +218,8 @@ mod model;
 mod retriever;
 mod runtime_vocabulary;
 mod scratch;
+mod semantic;
+mod spelling;
 mod tokenizer;
 
 #[doc(inline)]
@@ -419,6 +423,7 @@ pub mod _private {
     pub use crate::catalog::{RawCatalog, RawDevice, RawSelector};
     pub use crate::commands::{CaptureMatch, selector, split, trim_sentence, trim_vocabulary};
     pub use crate::runtime_vocabulary::RuntimeMatch;
+    pub use crate::semantic::{Declared, ExactParse, PhraseSpec, TARGET_SLOT};
 
     /// Builds a [`TargetCatalog`](crate::TargetCatalog) from the declarations `targets!`
     /// compiled.

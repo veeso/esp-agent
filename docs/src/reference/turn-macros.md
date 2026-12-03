@@ -132,7 +132,7 @@ if !room_ids.is_empty() {
 }
 
 let mut handler = Action::handler(&catalog, dispatch);
-let outcome = agent.turn("turn on desk lamp", &mut handler);
+let outcome = agent.turn("turn on desk lamp", 0.20, &mut handler);
 ```
 
 If the coordinator reported a device named “desk lamp”, the callback receives its
@@ -239,7 +239,8 @@ any device is missing.
 
 ## #[derive(TurnCommands)]
 
-The derive implements `TurnCommands::parse_command` for an enum. Each variant
+The derive implements `TurnCommands::parse_command` for an enum. It also declares
+its phrases, so a turn can rank them by meaning. Each variant
 with `#[command("pattern", ..)]` attributes can be spelled by the user.
 Variants without the attribute are skipped so handwritten code can build them.
 The derive also implements `NamedActions`, so a
@@ -305,11 +306,15 @@ pending choices. The default keeps every choice and is used by `TargetCatalog`.
 The adapter recognizes the phrases of `TurnCommands::CANCEL`. It has no cancel
 hook, so use `CommandHandler::with_cancel` when your firmware needs one.
 
-The adapter ignores the agent's suggestion and always checks the input. Use
+The adapter ranks the phrases of the derive when no pattern spells the input, as
+[Turns](../turns.md#matching-by-meaning) describes. It always checks the original
+input for the target and every value. Use
 `CommandHandler::new(&CATALOG, Vocabulary::<Action>::derived(), callback)`
 instead to get a handler whose vocabulary you can replace at run time. It
 accepts the same catalogs. See [Vocabularies](vocabularies.md). For a handler of
-your own, call `Action::parse_command` from `parse`, as the
+your own, call `Action::parse_command` from `parse` for exact commands, or
+`Vocabulary::<Action>::derived().parse_turn(input, embedder, min_similarity, &CATALOG)`
+to include commands that only resemble a pattern, as the
 [firmware example](../turns.md#a-question-that-the-firmware-owns) does.
 
 When storing a handler for a local catalog, pass `&catalog` rather than
@@ -319,9 +324,10 @@ If the catalog is behind a smart pointer, pass `&*catalog`.
 ## Allocation
 
 The `targets!` and `#[derive(TurnCommands)]` macros compile their syntax on the
-build host. On the device, the catalog is read-only data and the parser borrows
-its input, so matching allocates nothing. `resolve_targets` returns an owned
-list, and so does the agent's `turn`.
+build host. On the device, the catalog is read-only data, and the generated exact
+matcher borrows its input. Field conversions can allocate. Semantic ranking
+allocates temporary buffers. `resolve_targets` returns an owned list, and so
+does the agent's `turn`.
 
 A `DynamicTargetCatalog` owns its strings, so inserting allocates. Its lookups
 allocate only the returned list, as the static catalog's do.

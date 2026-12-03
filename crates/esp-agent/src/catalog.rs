@@ -68,6 +68,23 @@ pub trait TargetLookup {
         true
     }
 
+    /// Returns whether `selector` names a device, a group, or a choice.
+    ///
+    /// A turn asks it while it looks for the target in a line of conversation, so it
+    /// should be cheap and must agree with [`resolve_targets`](Self::resolve_targets):
+    /// it is `false` exactly when that returns [`TargetMatch::Missing`]. The default calls
+    /// `resolve_targets`, which allocates. Both built-in catalogs override it with a lookup that
+    /// does not.
+    fn contains_selector(&self, selector: &str) -> bool {
+        !matches!(self.resolve_targets(selector), TargetMatch::Missing)
+    }
+
+    /// Visits every word that can name a device, in a command or in a reply.
+    ///
+    /// A turn corrects typing mistakes toward these words. The default visits none, so device
+    /// names must then be written correctly.
+    fn visit_words(&self, _visit: &mut dyn FnMut(&str)) {}
+
     /// Tells whether `reply` picks the device `target` out of the choices of a question.
     fn matches_target(&self, target: TargetId, reply: &str) -> bool;
 }
@@ -84,6 +101,14 @@ where
         T::target_available(self, target)
     }
 
+    fn contains_selector(&self, selector: &str) -> bool {
+        T::contains_selector(self, selector)
+    }
+
+    fn visit_words(&self, visit: &mut dyn FnMut(&str)) {
+        T::visit_words(self, visit);
+    }
+
     fn matches_target(&self, target: TargetId, reply: &str) -> bool {
         T::matches_target(self, target, reply)
     }
@@ -92,6 +117,21 @@ where
 impl TargetLookup for TargetCatalog {
     fn resolve_targets(&self, selector: &str) -> TargetMatch {
         TargetCatalog::resolve_targets(self, selector)
+    }
+
+    fn contains_selector(&self, selector: &str) -> bool {
+        TargetCatalog::contains_selector(self, selector)
+    }
+
+    fn visit_words(&self, visit: &mut dyn FnMut(&str)) {
+        let devices = self.raw.devices.iter();
+        let names = devices.flat_map(|device| device.replies.iter().chain([&device.name]));
+        let selectors = self.raw.groups.iter().chain(self.raw.choices);
+        names
+            .chain(selectors.flat_map(|selector| selector.phrases))
+            .flat_map(|phrase| phrase.split_whitespace())
+            .chain([ARTICLE])
+            .for_each(visit);
     }
 
     fn matches_target(&self, target: TargetId, reply: &str) -> bool {
@@ -191,6 +231,9 @@ fn same(declared: &str, other: &str) -> bool {
 pub(crate) fn trim_target_suffix(text: &str) -> &str {
     text.trim_end_matches(|ch: char| ch.is_whitespace() || matches!(ch, '.' | '!' | '?'))
 }
+
+/// The word that every lookup accepts before a name.
+const ARTICLE: &str = "the";
 
 /// Removes outer whitespace, trailing sentence punctuation and one leading "the".
 ///
