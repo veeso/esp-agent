@@ -29,7 +29,7 @@ Give the model a data partition next to the application. This is the table of
 the demo for an ESP32-S3 with 16 MB of flash:
 
 ```csv
-{{#include ../../examples/semantic-search/partitions-model.csv}}
+{{#include ../../examples/partition-model/partitions.csv}}
 ```
 
 The `model` row starts at a multiple of 64 KiB, so the firmware can map the
@@ -42,7 +42,7 @@ with the same partition table.
 
 ```sh
 espflash write-bin --chip esp32s3 0x310000 model.bin
-espflash flash --chip esp32s3 --flash-size 16mb --partition-table partitions-model.csv firmware
+espflash flash --chip esp32s3 --flash-size 16mb --partition-table partitions.csv firmware
 ```
 
 ## Load it in firmware
@@ -50,19 +50,19 @@ espflash flash --chip esp32s3 --flash-size 16mb --partition-table partitions-mod
 Read the partition table to find the partition by its label:
 
 ```rust
-{{#include ../../examples/semantic-search/src/partition_model.rs:partition_find}}
+{{#include ../../examples/partition-model/src/main.rs:partition_find}}
 ```
 
 Then give its bytes to `Model::from_bytes`:
 
 ```rust
-{{#include ../../examples/semantic-search/src/partition_model.rs:partition_load}}
+{{#include ../../examples/partition-model/src/main.rs:partition_load}}
 ```
 
 `from_bytes` needs a `&'static [u8]` and reads it in place, with no alignment
 requirement. The example maps the partition into the data bus of the ESP32-S3
-with `map_flash` from `src/flash_map.rs`, so reading the model copies nothing
-to RAM. Another way is to read the partition into a buffer in PSRAM and leak it
+with `map_flash` from the `src/flash_map.rs` of the `partition-model` example,
+so reading the model copies nothing to RAM. Another way is to read the partition into a buffer in PSRAM and leak it
 for the rest of the program. The buffer can sit at any address.
 
 The result is a normal `Model`. Use it with `Embedder`, `Knowledge`, and `Agent`

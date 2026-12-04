@@ -2,15 +2,15 @@
 
 extern crate alloc;
 
-#[path = "../../../examples/semantic-search/src/console.rs"]
+#[path = "../../../examples/common/src/console.rs"]
 #[expect(dead_code, reason = "the test submits whole lines without the editor")]
 mod console;
-#[path = "../../../examples/semantic-search/src/home.rs"]
+#[path = "../../../examples/home-assistant/src/home.rs"]
 mod home;
 
 use esp_agent::{Agent, Embedder, Knowledge, Model, model};
 
-static POTION: Model = model!("../../examples/semantic-search/model");
+static POTION: Model = model!("../../examples/common/model");
 
 /// The rows of a QWERTY keyboard, where a finger can hit the next key.
 const ROWS: [&str; 3] = ["qwertyuiop", "asdfghjkl;", "zxcvbnm,"];

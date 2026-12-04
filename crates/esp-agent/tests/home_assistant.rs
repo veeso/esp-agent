@@ -4,9 +4,9 @@ extern crate alloc;
 
 #[path = "support/allocation_counter.rs"]
 mod allocation_counter;
-#[path = "../../../examples/semantic-search/src/console.rs"]
+#[path = "../../../examples/common/src/console.rs"]
 mod console;
-#[path = "../../../examples/semantic-search/src/home.rs"]
+#[path = "../../../examples/home-assistant/src/home.rs"]
 mod home;
 
 use esp_agent::{Agent, Embedder, Knowledge, Model, model};
@@ -288,7 +288,7 @@ fn truncated_serial_input_cancels_brightness_only_for_commands() {
 
 #[test]
 fn paraphrase_supersedes_brightness_question() {
-    static POTION: Model = model!("../../examples/semantic-search/model");
+    static POTION: Model = model!("../../examples/common/model");
     let knowledge = Knowledge::new(Embedder::new(POTION));
     let mut agent = Agent::builder(POTION, &knowledge)
         .context(2)
@@ -322,7 +322,7 @@ fn paraphrase_supersedes_brightness_question() {
 
 #[test]
 fn home_understands_paraphrases_with_the_pinned_model() {
-    static POTION: Model = model!("../../examples/semantic-search/model");
+    static POTION: Model = model!("../../examples/common/model");
     let knowledge = Knowledge::new(Embedder::new(POTION));
     let mut agent = Agent::builder(POTION, &knowledge)
         .context(2)
@@ -357,7 +357,7 @@ fn home_understands_paraphrases_with_the_pinned_model() {
 
 #[test]
 fn home_understands_misspelled_commands_and_lamps() {
-    static POTION: Model = model!("../../examples/semantic-search/model");
+    static POTION: Model = model!("../../examples/common/model");
     let knowledge = Knowledge::new(Embedder::new(POTION));
     let which = "Which lamp, the desk lamp or the floor lamp?";
     let unknown = "Sorry, I did not understand. Try \"Turn on the lamp\".";
@@ -396,7 +396,7 @@ fn home_understands_misspelled_commands_and_lamps() {
 
 #[test]
 fn home_corrects_answers_and_follow_ups() {
-    static POTION: Model = model!("../../examples/semantic-search/model");
+    static POTION: Model = model!("../../examples/common/model");
     let knowledge = Knowledge::new(Embedder::new(POTION));
     let mut agent = Agent::builder(POTION, &knowledge)
         .context(2)

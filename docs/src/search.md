@@ -66,7 +66,7 @@ agent.prompt_with("Which city is France's capital?", 3, &mut scratch, &mut hits)
 The example embeds Potion 2M and searches this corpus.
 
 ```rust
-{{#include ../../examples/semantic-search/src/corpus.rs}}
+{{#include ../../examples/common/src/corpus.rs}}
 ```
 
 At startup it embeds each sentence once and builds the agent.

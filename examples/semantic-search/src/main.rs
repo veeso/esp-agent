@@ -14,18 +14,13 @@ use esp_backtrace as _;
 use esp_hal::main;
 use esp_hal::time::Instant;
 use esp_println::{print, println};
+use example_common::board::{self, PROMPT};
+use example_common::console::LineEditor;
+use example_common::corpus::{CORPUS, TOP_K};
+use example_common::results;
 use log::info;
 
-use crate::board::PROMPT;
-use crate::console::LineEditor;
-use crate::corpus::{CORPUS, TOP_K};
-
 extern crate alloc;
-
-mod board;
-mod console;
-mod corpus;
-mod results;
 
 // This creates a default app-descriptor required by the esp-idf bootloader.
 // For more information see: <https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/app_image_format.html#application-description>
@@ -33,7 +28,7 @@ esp_bootloader_esp_idf::esp_app_desc!();
 
 /// The potion-2M static embedding model, embedded in the firmware image and read in place
 /// from flash. The path is relative to this crate.
-static POTION: Model = esp_agent::model!("model");
+static POTION: Model = esp_agent::model!("../common/model");
 
 #[allow(
     clippy::large_stack_frames,

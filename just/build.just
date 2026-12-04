@@ -1,5 +1,8 @@
-# Example firmware crate that the build and run recipes target.
-example := "semantic-search"
+# Example firmware crates that run on every supported chip.
+example_packages := "--package home-assistant --package semantic-search"
+
+# Example firmware crate that only runs on the ESP32-S3.
+s3_only_package := "partition-model"
 
 # Cargo flag that selects the target of the ESP32-C5 and the ESP32-C6.
 c5_target := "--target riscv32imac-unknown-none-elf"
@@ -10,10 +13,10 @@ s31_target := "--target riscv32imafc-unknown-none-elf"
 p4_target := s31_target
 
 # Cargo flags that select each RISC-V chip: its target and the example chip feature.
-c5_flags := c5_target + " --no-default-features --features " + example + "/esp32c5"
-c6_flags := c6_target + " --no-default-features --features " + example + "/esp32c6"
-p4_flags := p4_target + " --no-default-features --features " + example + "/esp32p4"
-s31_flags := s31_target + " --no-default-features --features " + example + "/esp32s31"
+c5_flags := c5_target + " --no-default-features --features home-assistant/esp32c5 --features semantic-search/esp32c5"
+c6_flags := c6_target + " --no-default-features --features home-assistant/esp32c6 --features semantic-search/esp32c6"
+p4_flags := p4_target + " --no-default-features --features home-assistant/esp32p4 --features semantic-search/esp32p4"
+s31_flags := s31_target + " --no-default-features --features home-assistant/esp32s31 --features semantic-search/esp32s31"
 
 # Cargo flag that sets the `espflash` runner of a chip whose target has no runner of its own in .cargo/config.toml.
 c5_runner := "--config 'target.riscv32imac-unknown-none-elf.runner=\"espflash flash --monitor --chip esp32c5\"'"
@@ -30,7 +33,7 @@ host_cargo := "cargo +" + host_toolchain
 host_packages := "--package esp-agent --package esp-agent-macros --package esp-agent-pack --package esp-agent-patterns"
 
 # Folder the example firmware and the tests embed the model from.
-example_model_dir := "examples/" + example + "/model"
+example_model_dir := "examples/common/model"
 
 # Pinned Hugging Face revision of the potion-2M model the example and tests use.
 example_model_url := "https://huggingface.co/minishlab/potion-base-2M/resolve/389b9f64be5aa4ae7a6bc6fe95ef20ce485ae5da"
@@ -76,27 +79,27 @@ build_host args="":
 # Build the example firmware for the ESP32-S3 in release mode.
 [group('build')]
 build_s3 args="": download_test_model
-  cargo build --locked --release --package {{ example }} {{ args }}
+  cargo build --locked --release {{ example_packages }} --package {{ s3_only_package }} {{ args }}
 
 # Build the example firmware for the ESP32-S31 in release mode.
 [group('build')]
 build_s31 args="": download_test_model
-  cargo build --locked --release --package {{ example }} {{ s31_flags }} {{ args }}
+  cargo build --locked --release {{ example_packages }} {{ s31_flags }} {{ args }}
 
 # Build the example firmware for the ESP32-C5 in release mode.
 [group('build')]
 build_c5 args="": download_test_model
-  cargo build --locked --release --package {{ example }} {{ c5_flags }} {{ args }}
+  cargo build --locked --release {{ example_packages }} {{ c5_flags }} {{ args }}
 
 # Build the example firmware for the ESP32-C6 in release mode.
 [group('build')]
 build_c6 args="": download_test_model
-  cargo build --locked --release --package {{ example }} {{ c6_flags }} {{ args }}
+  cargo build --locked --release {{ example_packages }} {{ c6_flags }} {{ args }}
 
 # Build the example firmware for the ESP32-P4 in release mode.
 [group('build')]
 build_p4 args="": download_test_model
-  cargo build --locked --release --package {{ example }} {{ p4_flags }} {{ args }}
+  cargo build --locked --release {{ example_packages }} {{ p4_flags }} {{ args }}
 
 # Build the example firmware for every supported chip in release mode.
 [group('build')]
@@ -122,7 +125,7 @@ run_c6 scenario="" args="": download_test_model (_run (c6_flags + " " + c6_runne
 [group('build')]
 run_p4 scenario="" args="": download_test_model (_run (p4_flags + " " + p4_runner) scenario args)
 
-# Offset of the `model` partition in examples/semantic-search/partitions-model.csv; keep them equal.
+# Offset of the `model` partition in examples/partition-model/partitions.csv; keep them equal.
 s3_model_offset := "0x310000"
 
 # Pack the potion-2M model and write it to the model partition of an ESP32-S3 with 16 MB of flash.
@@ -133,12 +136,12 @@ flash_model_s3 args="": pack_model
 # Flash the partition-model demo to an ESP32-S3 with 16 MB of flash and open the serial monitor.
 [group('build')]
 run_s3_partition args="":
-  cargo run --locked --release --package {{ example }} --bin partition-model --config 'target.xtensa-esp32s3-none-elf.runner="espflash flash --monitor --chip esp32s3 --flash-size 16mb --partition-table examples/semantic-search/partitions-model.csv"' {{ args }}
+  cargo run --locked --release --package {{ s3_only_package }} --config 'target.xtensa-esp32s3-none-elf.runner="espflash flash --monitor --chip esp32s3 --flash-size 16mb --partition-table examples/partition-model/partitions.csv"' {{ args }}
 
-# Run one firmware binary: a known scenario selects its binary, Cargo flags are passed through.
+# Run one example firmware: a known scenario selects its package, Cargo flags are passed through.
 [private]
 _run chip_flags scenario args:
-  cargo run --locked --release --package {{ example }} {{ chip_flags }} {{ if scenario == "" { "--bin " + example } else if scenario =~ '^(semantic-search|home-assistant)$' { "--bin " + scenario } else if scenario =~ '^-' { scenario } else { error("unknown scenario '" + scenario + "': use semantic-search or home-assistant") } }} {{ args }}
+  cargo run --locked --release {{ chip_flags }} {{ if scenario == "" { "--package semantic-search" } else if scenario =~ '^(semantic-search|home-assistant)$' { "--package " + scenario } else if scenario =~ '^-' { scenario } else { error("unknown scenario '" + scenario + "': use semantic-search or home-assistant") } }} {{ args }}
 
 # Open the serial monitor without flashing.
 [group('build')]

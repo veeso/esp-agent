@@ -12,7 +12,7 @@ use criterion::Criterion;
 use esp_agent::{Model, model};
 
 /// The potion-2M model of the example firmware.
-pub static POTION: Model = model!("../../examples/semantic-search/model");
+pub static POTION: Model = model!("../../examples/common/model");
 
 /// A short sentence, the typical query.
 pub const SENTENCE: &str = "The quick brown fox jumps over the lazy dog.";

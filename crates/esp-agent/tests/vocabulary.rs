@@ -442,7 +442,7 @@ fn done(action: Action, ids: &[TargetId]) -> TurnOutcome<Done, ()> {
 
 #[test]
 fn turns_match_the_active_phrases_with_the_firmware_model() {
-    static POTION: Model = model!("../../examples/semantic-search/model");
+    static POTION: Model = model!("../../examples/common/model");
     let knowledge = Knowledge::new(Embedder::new(POTION));
     let mut agent = Agent::new(POTION, &knowledge).unwrap();
     let mut handler = Action::handler(&LAMPS, run);
@@ -583,7 +583,7 @@ fn ranked_turns_distinguish_unit_suffixes_from_ordinary_words() {
 
 #[test]
 fn ranked_turns_require_the_written_brightness_unit() {
-    static POTION: Model = model!("../../examples/semantic-search/model");
+    static POTION: Model = model!("../../examples/common/model");
     let knowledge = Knowledge::new(Embedder::new(POTION));
     let mut agent = Agent::new(POTION, &knowledge).unwrap();
     let words = vocabulary! {
@@ -623,7 +623,7 @@ fn ranked_turns_require_the_written_brightness_unit() {
 
 #[test]
 fn ranked_turns_count_previous_references_outside_device_names() {
-    static POTION: Model = model!("../../examples/semantic-search/model");
+    static POTION: Model = model!("../../examples/common/model");
     let catalog = targets! {
         device Luna = 1, "Luna" {}
         device Sole = 2, "Sole" {}
@@ -895,7 +895,7 @@ fn semantic_turns_correct_only_one_unambiguous_edit_of_a_command_word() {
 
 #[test]
 fn cancel_words_compete_with_command_words_during_spelling_correction() {
-    static POTION: Model = model!("../../examples/semantic-search/model");
+    static POTION: Model = model!("../../examples/common/model");
     let embedder = Embedder::new(POTION);
     let words = vocabulary! {
         cancel ["stop"];
@@ -1316,7 +1316,7 @@ fn semantic_turns_bind_several_typed_values_in_phrase_order() {
 
 #[test]
 fn ranked_turns_never_read_a_typo_as_the_opposite_command() {
-    static POTION: Model = model!("../../examples/semantic-search/model");
+    static POTION: Model = model!("../../examples/common/model");
     let knowledge = Knowledge::new(Embedder::new(POTION));
     let mut agent = Agent::builder(POTION, &knowledge)
         .context(2)
@@ -1347,7 +1347,7 @@ fn ranked_turns_never_read_a_typo_as_the_opposite_command() {
 
 #[test]
 fn a_minimum_of_one_accepts_exact_commands_only() {
-    static POTION: Model = model!("../../examples/semantic-search/model");
+    static POTION: Model = model!("../../examples/common/model");
     let knowledge = Knowledge::new(Embedder::new(POTION));
     let mut agent = Agent::new(POTION, &knowledge).unwrap();
     let mut handler = Action::handler(&LAMPS, run);
@@ -1366,7 +1366,7 @@ fn a_minimum_of_one_accepts_exact_commands_only() {
 
 #[test]
 fn a_pending_question_is_answered_before_a_ranked_command() {
-    static POTION: Model = model!("../../examples/semantic-search/model");
+    static POTION: Model = model!("../../examples/common/model");
     let knowledge = Knowledge::new(Embedder::new(POTION));
     let mut agent = Agent::builder(POTION, &knowledge)
         .context(2)
