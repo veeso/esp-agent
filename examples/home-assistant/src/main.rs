@@ -11,16 +11,14 @@ use esp_agent::{Agent, Embedder, Knowledge, Model};
 use esp_backtrace as _;
 use esp_hal::main;
 use esp_println::{print, println};
+use example_common::board::{self, PROMPT};
+use example_common::console::{self, LineEditor};
 use log::info;
 
-use crate::board::PROMPT;
-use crate::console::LineEditor;
 use crate::home::Home;
 
 extern crate alloc;
 
-mod board;
-mod console;
 mod home;
 
 // This creates a default app-descriptor required by the esp-idf bootloader.
@@ -29,7 +27,7 @@ esp_bootloader_esp_idf::esp_app_desc!();
 
 /// The potion-2M static embedding model, embedded in the firmware image and read in place
 /// from flash. The path is relative to this crate.
-static POTION: Model = esp_agent::model!("model");
+static POTION: Model = esp_agent::model!("../common/model");
 
 /// How many lamps the agent remembers or offers in one question.
 const CONTEXT_TARGETS: usize = 2;

@@ -30,10 +30,6 @@ pub struct SerialInput<'d> {
 ///
 /// Call it once, first thing in the entry point of a binary: it takes the peripherals and
 /// registers the global heap.
-#[allow(
-    dead_code,
-    reason = "every binary but partition-model calls it, so an expectation would go unfulfilled there"
-)]
 pub fn init_serial() -> SerialInput<'static> {
     init_board().0
 }

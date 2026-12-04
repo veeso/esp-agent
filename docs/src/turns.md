@@ -261,27 +261,27 @@ understands paraphrases of them. For “Dim the lamp”, the firmware constructs
 `BeginDim` directly.
 
 ```rust
-{{#include ../../examples/semantic-search/src/home.rs:examples}}
+{{#include ../../examples/home-assistant/src/home.rs:examples}}
 ```
 
 The firmware stores no texts and gives the agent room for two targets.
 
 ```rust
-{{#include ../../examples/semantic-search/src/home_assistant.rs:agent_setup}}
+{{#include ../../examples/home-assistant/src/main.rs:agent_setup}}
 ```
 
 The catalog lists the lamps. “Lamp” is ambiguous and “living room lights” is a
 group containing both lamps.
 
 ```rust
-{{#include ../../examples/semantic-search/src/home.rs:catalog}}
+{{#include ../../examples/home-assistant/src/home.rs:catalog}}
 ```
 
 The handler forwards parsing and lookups to the declarations. It also keeps
 one firmware-owned question, described below.
 
 ```rust
-{{#include ../../examples/semantic-search/src/home.rs:handler}}
+{{#include ../../examples/home-assistant/src/home.rs:handler}}
 ```
 
 From the repository root, flash the example with the command for your board.
@@ -322,7 +322,7 @@ the agent resolves the lamp, dispatching `BeginDim` records the lamp and returns
 a prompt. It changes no hardware.
 
 ```rust
-{{#include ../../examples/semantic-search/src/home.rs:brightness_followup}}
+{{#include ../../examples/home-assistant/src/home.rs:brightness_followup}}
 ```
 
 The conversation looks like this. An invalid value repeats the question.

@@ -18,22 +18,22 @@ clippy_s3 args="": download_test_model
 # Run Clippy for the ESP32-S31.
 [group('code-check')]
 clippy_s31 args="": download_test_model
-  cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-pack {{ s31_flags }} {{ args }}
+  cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-pack --exclude {{ s3_only_package }} {{ s31_flags }} {{ args }}
 
 # Run Clippy for the ESP32-C5.
 [group('code-check')]
 clippy_c5 args="": download_test_model
-  cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-pack {{ c5_flags }} {{ args }}
+  cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-pack --exclude {{ s3_only_package }} {{ c5_flags }} {{ args }}
 
 # Run Clippy for the ESP32-C6.
 [group('code-check')]
 clippy_c6 args="": download_test_model
-  cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-pack {{ c6_flags }} {{ args }}
+  cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-pack --exclude {{ s3_only_package }} {{ c6_flags }} {{ args }}
 
 # Run Clippy for the ESP32-P4.
 [group('code-check')]
 clippy_p4 args="": download_test_model
-  cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-pack {{ p4_flags }} {{ args }}
+  cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-pack --exclude {{ s3_only_package }} {{ p4_flags }} {{ args }}
 
 # Run Clippy for every supported chip.
 [group('code-check')]

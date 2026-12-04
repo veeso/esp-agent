@@ -1,10 +1,12 @@
+//! Rendering of ranked search hits for the serial console.
+
 use core::fmt::Arguments;
 
 use esp_agent::Hit;
 
 /// Sends each ranked hit to the console as one formatted line, with the text it points at
 /// in `texts`.
-pub(crate) fn render_hits(
+pub fn render_hits(
     hits: &[Hit<'_, ()>],
     texts: &[&str],
     mut print_line: impl FnMut(Arguments<'_>),

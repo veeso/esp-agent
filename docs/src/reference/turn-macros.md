@@ -13,7 +13,7 @@ parser for an action enum. Use any of them alone or together. The
 `targets!` evaluates to a `TargetCatalog` that can initialize a `static`.
 
 ```rust
-{{#include ../../../examples/semantic-search/src/home.rs:catalog}}
+{{#include ../../../examples/home-assistant/src/home.rs:catalog}}
 ```
 
 | Declaration                               | Meaning                                                                        |
@@ -248,7 +248,7 @@ The derive also implements `NamedActions`, so a
 variants by name.
 
 ```rust
-{{#include ../../../examples/semantic-search/src/home.rs:examples}}
+{{#include ../../../examples/home-assistant/src/home.rs:examples}}
 ```
 
 `#[commands(previous = "it")]` on the enum names the word that means the

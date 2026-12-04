@@ -17,19 +17,15 @@ use esp_hal::main;
 use esp_hal::time::Instant;
 use esp_println::{print, println};
 use esp_storage::FlashStorage;
+use example_common::board::{self, PROMPT, SerialInput};
+use example_common::console::LineEditor;
+use example_common::corpus::{CORPUS, TOP_K};
+use example_common::results;
 use log::info;
-
-use crate::board::{PROMPT, SerialInput};
-use crate::console::LineEditor;
-use crate::corpus::{CORPUS, TOP_K};
 
 extern crate alloc;
 
-mod board;
-mod console;
-mod corpus;
 mod flash_map;
-mod results;
 
 // This creates a default app-descriptor required by the esp-idf bootloader.
 // For more information see: <https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/app_image_format.html#application-description>

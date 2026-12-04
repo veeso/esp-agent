@@ -1,0 +1,33 @@
+[package]
+name = "partition-model"
+version.workspace = true
+build = "../common/linker/build.rs"
+edition.workspace = true
+homepage.workspace = true
+license.workspace = true
+publish = false
+repository.workspace = true
+rust-version.workspace = true
+description = "Example firmware for the ESP32-S3: semantic search over a model read from a flash partition"
+
+[features]
+default = ["esp32s3"]
+esp32s3 = [
+  "esp-backtrace/esp32s3",
+  "esp-bootloader-esp-idf/esp32s3",
+  "esp-hal/esp32s3",
+  "esp-hal/unstable",
+  "esp-println/esp32s3",
+  "esp-storage/esp32s3",
+  "example-common/esp32s3",
+]
+
+[dependencies]
+esp-agent = { workspace = true }
+esp-backtrace = { workspace = true, features = ["panic-handler", "println"] }
+esp-bootloader-esp-idf = { workspace = true, features = ["log-04"] }
+esp-hal = { workspace = true, features = ["log-04"] }
+esp-println = { workspace = true, features = ["log-04"] }
+esp-storage = { workspace = true }
+example-common = { workspace = true }
+log = { workspace = true }

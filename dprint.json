@@ -26,8 +26,8 @@
     "coverage",
     "docs/book",
     "docs/superpowers",
-    "examples/semantic-search/ld",
-    "examples/semantic-search/model",
+    "examples/common/linker/ld",
+    "examples/common/model",
     "lcov.info"
   ],
   "plugins": [

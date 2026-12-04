@@ -5,12 +5,12 @@ on:
     branches: [main]
     paths:
       - "docs/**"
-      - "examples/semantic-search/src/**"
+      - "examples/*/src/**"
       - ".github/workflows/pages.yml"
   pull_request:
     paths:
       - "docs/**"
-      - "examples/semantic-search/src/**"
+      - "examples/*/src/**"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 

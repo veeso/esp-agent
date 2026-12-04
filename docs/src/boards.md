@@ -62,6 +62,6 @@ The library leaves the chip setup to your firmware. To run on a supported chip:
 2. Build for the Rust target in the table.
 3. On the RISC-V chips, link with a copy of the `esp-hal` linker scripts whose
    `ROM` region is 16 MB instead of 4 MB, as the example does in
-   `examples/semantic-search/ld/`. With the stock scripts the link fails
+   `examples/common/linker/ld/`. With the stock scripts the link fails
    because the model does not fit the region.
 4. Flash with a partition table whose application partition fits the image.

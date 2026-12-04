@@ -330,14 +330,18 @@ Rebuild any stored embeddings when you switch models.
 - `crates/esp-agent/src/index.rs` is `Index`, a brute-force in-memory vector index: one contiguous buffer of floats plus a payload per entry, searched by cosine similarity.
 - `crates/esp-agent/src/knowledge.rs` is `Knowledge`, the store that pairs an `Embedder` with an `Index` and keeps the original texts.
 - `crates/esp-agent/src/agent.rs` is `Agent`, which borrows a `Knowledge` store, answers prompts with the closest stored texts, and runs conversation turns. `crates/esp-agent/src/context.rs` holds its bounded conversation memory and the `TurnHandler` types. `crates/esp-agent/src/catalog.rs` is `TargetCatalog`, the read-only device catalog that `targets!` builds, and the `TargetLookup` trait that it shares with `DynamicTargetCatalog`, the owned catalog that firmware fills at runtime and that lives in `crates/esp-agent/src/catalog/dynamic.rs`. `crates/esp-agent/src/commands.rs` is the `TurnCommands` trait, the switchable `CommandHandler` and its `Vocabulary`, and the matching helpers. `crates/esp-agent/src/runtime_vocabulary.rs` is `RuntimeVocabulary`, the vocabulary that firmware builds from strings at runtime. `crates/esp-agent/src/semantic.rs` ranks the active phrases against a line by meaning and reads the target and values of the winner from the original text. `crates/esp-agent/src/spelling.rs` corrects typing mistakes toward the words of the commands and devices. `crates/esp-agent-patterns` holds the pattern rules that the library and the macros share. `crates/esp-agent-macros/src/catalog.rs` and `commands.rs` compile the static catalog and command declarations, `target.rs` compiles the arguments of `target!`, and `vocabulary.rs` compiles `vocabulary!`. `crates/esp-agent/src/retriever.rs` is the internal search it forwards to.
-- `examples/semantic-search` is an example firmware. It embeds the potion-2M
-  model from `examples/semantic-search/model/` (downloaded, not tracked by
-  git), indexes sample sentences in a
-  `Knowledge` store, and runs an interactive serial search console that prints the
-  search time and ranked matches. The sans-IO line editor for the console lives in its
-  `src/console.rs`. A second binary, `home-assistant`, drives two simulated lamps
-  through `Agent::turn`. Its catalog, vocabulary, and brightness question live in `src/home.rs`, and
-  the serial and chip setup both binaries share lives in `src/board.rs`.
+- `examples/` holds one firmware crate per example, plus the code they share:
+  - `examples/semantic-search` embeds the potion-2M model, indexes sample
+    sentences in a `Knowledge` store, and runs an interactive serial search
+    console that prints the search time and ranked matches.
+  - `examples/home-assistant` drives two simulated lamps through `Agent::turn`.
+    Its catalog, vocabulary, and brightness question live in `src/home.rs`.
+  - `examples/partition-model` is the ESP32-S3 search console that reads its
+    model from a flash partition.
+  - `examples/common` holds what the examples share: the serial and chip setup
+    in `src/board.rs`, the sans-IO line editor for the console in
+    `src/console.rs`, the sample sentences, the linker scripts for the RISC-V
+    chips, and the potion-2M model in `model/` (downloaded, not tracked by git).
 
 The tokenizer produces the same token IDs as [`statembed`](https://github.com/AstraBert/statembed) on inputs covering accents, CJK, emoji, control characters, and truncation.
 Pooled embeddings agree within floating-point rounding precision.
@@ -406,7 +410,7 @@ just coverage
 - [git-cliff](https://git-cliff.org) for changelog generation.
 - [zizmor](https://docs.zizmor.sh) for GitHub Actions auditing.
 - `curl` and `shasum`, which `just download_test_model` uses to download the
-  potion-2M model into `examples/semantic-search/model/`. The build, run,
+  potion-2M model into `examples/common/model/`. The build, run,
   Clippy, and test recipes run it for you, so you only run it by hand to
   prefetch the model.
 - On ESP32-S31-Korvo-1, use the UART USB-C connector for flashing and the
@@ -422,9 +426,9 @@ cargo install mdbook-mermaid --version 0.17.1 --locked
 
 ## Run the example
 
-The build and run recipes target the example firmware package, which has two
-binaries: `semantic-search` and `home-assistant`. Select exactly one chip per
-build. Every command goes through a `just` recipe:
+The build and run recipes target the example firmware crates `semantic-search`
+and `home-assistant`, and for the ESP32-S3 also `partition-model`. Select exactly
+one chip per build. Every command goes through a `just` recipe:
 recipes with the suffix `_s3`, `_s31`, `_c5`, `_c6`, or `_p4` run for one chip.
 
 ### ESP32-S3

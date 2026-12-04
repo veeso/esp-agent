@@ -7,14 +7,14 @@ use esp_agent::{
     cosine_similarity, model,
 };
 
-#[path = "../../../examples/semantic-search/src/corpus.rs"]
+#[path = "../../../examples/common/src/corpus.rs"]
 mod corpus;
-#[path = "../../../examples/semantic-search/src/results.rs"]
+#[path = "../../../examples/common/src/results.rs"]
 mod results;
 
 use corpus::{CORPUS, TOP_K};
 
-static POTION: Model = model!("../../examples/semantic-search/model");
+static POTION: Model = model!("../../examples/common/model");
 
 #[test]
 fn potion_vectors_have_the_model_dimension_and_unit_length() {
@@ -99,7 +99,7 @@ fn potion_matches_the_firmware_ranking() {
 fn packed_potion_answers_like_the_embedded_one() {
     let image = esp_agent_pack::pack(Path::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../examples/semantic-search/model"
+        "/../../examples/common/model"
     )))
     .unwrap();
     let loaded = Model::from_bytes(image.leak()).unwrap();

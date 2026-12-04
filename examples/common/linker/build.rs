@@ -142,7 +142,12 @@ fn configure_linker() {
         let manifest_dir = std::path::PathBuf::from(
             std::env::var("CARGO_MANIFEST_DIR").expect("Cargo sets CARGO_MANIFEST_DIR"),
         );
-        let linker_dir = manifest_dir.join("ld").join(chip);
+        let linker_dir = manifest_dir
+            .join("..")
+            .join("common")
+            .join("linker")
+            .join("ld")
+            .join(chip);
         let linker_script = linker_dir.join("linkall.x");
 
         println!("cargo:rerun-if-changed={}", linker_script.display());
