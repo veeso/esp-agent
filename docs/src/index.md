@@ -21,7 +21,7 @@ Add the library to your firmware as a Git dependency.
 
 ```toml
 [dependencies]
-esp-agent = "0.2"
+esp-agent = "0.5"
 ```
 
 [Download a model](models.md#download-a-model) into `model/` in your firmware
