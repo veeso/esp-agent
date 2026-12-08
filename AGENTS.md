@@ -77,7 +77,8 @@ keep building for the host target as well as for every supported chip.
 - `crates/esp-agent/src/lib.rs` is the facade: re-exports of the layer crates and
   the crate-level guide, with no logic of its own. Its `tests/` hold the tests
   that span layers or include example code (`cross_layer.rs`,
-  `home_assistant.rs`, `typos.rs`, `potion.rs`, and `diagnostic.rs`).
+  `home_assistant.rs`, `typos.rs`, `potion.rs`, `diagnostic.rs`, and
+  `features.rs`).
 - `crates/esp-agent-model/` is the model layer: `src/model.rs` is the `Model`
   value and the image loader, `src/tokenizer.rs` is the tokenizer,
   `src/embedder.rs` is the embedder and its configuration, `src/scratch.rs` is
@@ -126,7 +127,7 @@ keep building for the host target as well as for every supported chip.
     board initialization, `src/console.rs` for the sans-IO serial console,
     `src/output.rs` for the `print!` and `println!` macros and the `esp-log`
     logger, which write to both UART0 and USB Serial/JTAG, and `src/corpus.rs` and
-    `src/results.rs` for the search demos. `model/` holds the potion-2M model
+    `src/results.rs` for the search demos, behind its `search` feature. `model/` holds the potion-2M model
     downloaded by `just download_test_model` (it is not tracked), and
     `linker/build.rs` is the build script every example points to with `build =
     "../common/linker/build.rs"`. It links with the `linkall.x` that
@@ -148,8 +149,13 @@ crate of its layer:
 - turns, memory, catalogs, vocabularies, command parsing, and spelling:
   `esp-agent-turns`, with `esp-agent-turns-macros` and `esp-agent-patterns`;
 - re-exports and the crate-level guide only: `esp-agent`;
-- a new capability that fits no layer, such as generative text: a new crate,
-  never the facade.
+- a new capability that fits no layer, such as generative text: a new
+  `no_std` crate, never the facade. Give it an opt-in facade feature of the
+  same name over an optional dependency, like `search` and `turns`, that
+  enables only the crates it needs. Add the crate to the publish order and
+  `host_packages`, and the feature to the `_clippy_features` feature sets, the
+  doc recipes, `crates/esp-agent/tests/features.rs`, and the feature tables of
+  the facade guide and `docs/src/crates.md`.
 
 Lower layers never depend on higher ones, and `esp-agent-retrieval` and
 `esp-agent-turns` never depend on each other. The facade only re-exports and
@@ -242,6 +248,7 @@ just lock
 just fmt
 just fmt_check
 just clippy "-- -D warnings"
+just clippy_features "-- -D warnings"
 just doc
 just book
 just book_serve
@@ -254,6 +261,7 @@ just bench_smoke
 just bench_report
 just clippy_bench "-- -D warnings"
 just clippy_pack "-- -D warnings"
+just size_s3
 just deny
 just scan_secrets
 just check
@@ -261,7 +269,8 @@ just setup_githooks
 ```
 
 `just check` is the required local quality gate. It checks formatting, then runs
-Clippy and rustdoc with warnings denied for each chip. It builds the library
+Clippy and rustdoc with warnings denied for each chip, and Clippy for each facade
+feature set on the host and each chip with `just clippy_features`. It builds the library
 crates for the host with `just build_host`, lints the benchmarks with `just clippy_bench`,
 lints the model packer with `just clippy_pack`, runs the tests of every library
 crate once with `just test`, tests the benchmark report

@@ -12,7 +12,7 @@ description = "Host benchmarks for esp-agent; never published"
 
 [dependencies]
 criterion = { workspace = true, features = ["html_reports"] }
-esp-agent = { workspace = true }
+esp-agent = { workspace = true, features = ["search"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 

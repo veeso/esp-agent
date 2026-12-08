@@ -31,9 +31,10 @@ structured responses within resource budgets set by firmware.
   [home assistant example](https://esp-agent.veeso.dev/turns.html#example-with-the-home-assistant)
   shows how to clarify which lamp the user means and resolve “it” in a follow-up.
 
-The `esp-agent` facade re-exports the model and retrieval crates by default.
-Enable `turns` to add conversations. You can also depend directly on the
-layers you need. Retrieval and conversations share the model layer and can be
+The `esp-agent` facade always re-exports the model crate, and the retrieval
+crate through its default `search` feature. Enable `turns` to add
+conversations, or turn off default features to leave search out. You can
+also depend directly on the layers you need. Retrieval and conversations share the model layer and can be
 used independently or together. See the [crate guide](https://esp-agent.veeso.dev/crates.html).
 
 Each firmware chooses which [static embedding models](#embedding-models) to
@@ -48,13 +49,31 @@ to choosing a model, searching stored texts, and handling conversation turns.
 ## Use it as a library
 
 With this repository checked out next to your firmware crate, add the following
-dependency to the firmware manifest. Embedding and search need no feature
-flags. Add `features = ["turns"]` to also hold conversations.
+dependency to the firmware manifest. Embedding and search, through the default
+`search` feature, need no extra settings. Add `features = ["turns"]` to also
+hold conversations.
 
 ```toml
 [dependencies]
 esp-agent = { path = "../esp-agent/crates/esp-agent" }
 ```
+
+To embed text only, leave search out:
+
+```toml
+[dependencies]
+esp-agent = { path = "../esp-agent/crates/esp-agent", default-features = false }
+```
+
+To recognize commands without search, add the `turns` feature to that setting:
+
+```toml
+[dependencies]
+esp-agent = { path = "../esp-agent/crates/esp-agent", default-features = false, features = ["turns"] }
+```
+
+The [configuration guide](https://esp-agent.veeso.dev/crates.html#choosing-a-configuration)
+lists every setting.
 
 Then embed text from your firmware:
 
@@ -609,6 +628,7 @@ just lock
 just fmt
 just fmt_check
 just clippy "-- -D warnings"
+just clippy_features "-- -D warnings"
 just doc
 just book
 just book_serve
@@ -620,6 +640,7 @@ just bench tokenize
 just bench_smoke
 just bench_report
 just clippy_bench "-- -D warnings"
+just size_s3
 just deny
 just scan_secrets
 just check
@@ -646,8 +667,10 @@ changes, run `just book_serve`.
 ### Run the quality gate
 
 `just check` is the local quality gate. It checks formatting and runs Clippy and
-rustdoc with warnings denied for each chip. It builds the library for your
-computer with `just build_host`, lints the benchmarks with `just clippy_bench`,
+rustdoc with warnings denied for each chip. `just clippy_features` runs Clippy
+for each facade feature set, on your computer and for each chip. It builds the
+library for your computer with `just build_host`, lints the benchmarks with
+`just clippy_bench`,
 runs the library tests and the benchmark report tests once on it with `just test`
 and `just test_bench`, and checks the workspace dependency policy once with
 `just deny`.
@@ -710,6 +733,7 @@ just changelog 0.1.0
 GitHub Actions provides:
 
 - A build and Clippy check for each chip.
+- A Clippy check of each facade feature set on the computer and on each chip.
 - Formatting, documentation, and dependency-policy checks.
 - A library build, the library tests, a lint of the benchmarks, and the
   benchmark report tests on a regular computer (Linux), with the standard Rust

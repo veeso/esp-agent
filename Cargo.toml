@@ -14,7 +14,7 @@ rust-version = "1.100"
 criterion = "0.8"
 critical-section = "1"
 embedded-io = "0.7"
-esp-agent = { path = "crates/esp-agent" }
+esp-agent = { path = "crates/esp-agent", default-features = false }
 esp-agent-model = { path = "crates/esp-agent-model", version = "0.6" }
 esp-agent-model-macros = { path = "crates/esp-agent-model-macros", version = "0.6" }
 esp-agent-pack = { path = "crates/esp-agent-pack", version = "0.6" }

@@ -84,6 +84,10 @@ jobs:
         env:
           SUFFIX: ${{ matrix.suffix }}
         run: just "clippy_${SUFFIX}" "-- -D warnings"
+      - name: Lint facade feature sets
+        env:
+          SUFFIX: ${{ matrix.suffix }}
+        run: just "clippy_features_${SUFFIX}" "-- -D warnings"
 
   documentation:
     name: Documentation
@@ -134,7 +138,7 @@ jobs:
         with:
           just-version: "1.59.0"
       - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: cargo-llvm-cov
       - name: Update lockfile
@@ -145,6 +149,8 @@ jobs:
         run: just clippy_bench "-- -D warnings"
       - name: Lint model packer
         run: just clippy_pack "-- -D warnings"
+      - name: Lint facade feature sets
+        run: just clippy_features_host "-- -D warnings"
       - name: Run tests with coverage
         run: just coverage
       - name: Upload to Coveralls
@@ -179,7 +185,7 @@ jobs:
         with:
           just-version: "1.59.0"
       - name: Install cargo-deny
-        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: cargo-deny
       - name: Check dependencies

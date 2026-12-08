@@ -138,6 +138,24 @@ flash_model_s3 args="": pack_model
 run_s3_partition args="":
   cargo run --locked --release --package {{ s3_only_package }} --config 'target.xtensa-esp32s3-none-elf.runner="espflash flash --monitor --chip esp32s3 --flash-size 16mb --partition-table examples/partition-model/partitions.csv"' {{ args }}
 
+# Compare the ESP32-S3 home-assistant image without and with the facade's `search` feature.
+[group('build')]
+size_s3: download_test_model
+  #!/usr/bin/env bash
+  set -euo pipefail
+  elf="target/xtensa-esp32s3-none-elf/release/home-assistant"
+  out="target/size"
+  mkdir -p "$out"
+  cargo build --locked --release --package home-assistant
+  espflash save-image --chip esp32s3 --flash-size 16mb "$elf" "$out/turns.bin"
+  cargo build --locked --release --package home-assistant --features esp-agent/search
+  espflash save-image --chip esp32s3 --flash-size 16mb "$elf" "$out/turns-search.bin"
+  without=$(wc -c < "$out/turns.bin" | tr -d ' ')
+  with=$(wc -c < "$out/turns-search.bin" | tr -d ' ')
+  echo "home-assistant without search: ${without} bytes"
+  echo "home-assistant with search:    ${with} bytes"
+  echo "difference:                    $((with - without)) bytes"
+
 # Run one example firmware: a known scenario selects its package, Cargo flags are passed through.
 [private]
 _run chip_flags scenario args:

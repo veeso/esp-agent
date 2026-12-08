@@ -11,6 +11,14 @@ Turns are behind the `turns` [feature flag](crates.md#feature-flags) of
 esp-agent = { path = "../esp-agent/crates/esp-agent", features = ["turns"] }
 ```
 
+A firmware that only recognizes commands, like the
+[home assistant](#example-with-the-home-assistant), can leave search out:
+
+```toml
+[dependencies]
+esp-agent = { path = "../esp-agent/crates/esp-agent", default-features = false, features = ["turns"] }
+```
+
 ## What it is good for
 
 Use turns to control devices from serial text or from text produced by a

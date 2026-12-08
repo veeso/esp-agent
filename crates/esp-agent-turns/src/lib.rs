@@ -3,8 +3,9 @@
 //! The crate recognizes the commands a firmware declares, resolves the devices they name,
 //! asks which one the user means when a phrase is ambiguous, and remembers what a follow-up
 //! such as "turn it off" refers to. It is the turn layer of
-//! [`esp-agent`](https://docs.rs/esp-agent) and builds on the embedder of
-//! [`esp-agent-model`](https://docs.rs/esp-agent-model), which ranks paraphrases by meaning.
+//! [`esp-agent`](https://docs.rs/esp-agent), which re-exports it with its `turns` feature,
+//! and builds on the embedder of [`esp-agent-model`](https://docs.rs/esp-agent-model),
+//! which ranks paraphrases by meaning.
 //! It needs no knowledge store.
 //!
 //! # Holding a conversation
