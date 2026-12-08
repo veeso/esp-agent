@@ -10,20 +10,16 @@ rust-version.workspace = true
 description = "Board setup, serial console, and sample data shared by the example firmware"
 
 [features]
-esp32c5 = ["esp-alloc/esp32c5", "esp-hal/esp32c5", "esp-println/esp32c5"]
-esp32c6 = ["esp-alloc/esp32c6", "esp-hal/esp32c6", "esp-println/esp32c6"]
-esp32p4 = ["esp-alloc/esp32p4", "esp-hal/esp32p4", "esp-println/esp32p4"]
-esp32s3 = [
-  "esp-alloc/esp32s3",
-  "esp-hal/esp32s3",
-  "esp-hal/unstable",
-  "esp-println/esp32s3",
-]
-esp32s31 = ["esp-alloc/esp32s31", "esp-hal/esp32s31", "esp-println/esp32s31"]
+esp32c5 = ["esp-alloc/esp32c5", "esp-hal/esp32c5", "esp-hal/unstable"]
+esp32c6 = ["esp-alloc/esp32c6", "esp-hal/esp32c6", "esp-hal/unstable"]
+esp32p4 = ["esp-alloc/esp32p4", "esp-hal/esp32p4", "esp-hal/unstable"]
+esp32s3 = ["esp-alloc/esp32s3", "esp-hal/esp32s3", "esp-hal/unstable"]
+esp32s31 = ["esp-alloc/esp32s31", "esp-hal/esp32s31", "esp-hal/unstable"]
 
 [dependencies]
 critical-section = { workspace = true }
+embedded-io = { workspace = true }
 esp-agent = { workspace = true }
 esp-alloc = { workspace = true }
 esp-hal = { workspace = true, features = ["log-04"] }
-esp-println = { workspace = true, features = ["log-04"] }
+esp-log = { workspace = true, features = ["log-04"] }

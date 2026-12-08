@@ -10,4 +10,5 @@ extern crate alloc;
 pub mod board;
 pub mod console;
 pub mod corpus;
+pub mod output;
 pub mod results;

@@ -35,7 +35,10 @@ allow = [
   "Zlib",
 ]
 confidence-threshold = 0.8
-exceptions = []
+exceptions = [
+  # 0BSD is a public-domain-equivalent license, pulled in by esp-hal.
+  { crate = "xarxa-driver", allow = ["0BSD"] },
+]
 
 [licenses.private]
 ignore = false

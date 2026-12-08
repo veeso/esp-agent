@@ -25,7 +25,7 @@ jobs:
     env:
       # Use the standard toolchain instead of the ESP toolchain in rust-toolchain.toml.
       # Keep it equal to `host_toolchain` in just/build.just.
-      RUSTUP_TOOLCHAIN: "1.97"
+      RUSTUP_TOOLCHAIN: "1.100"
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

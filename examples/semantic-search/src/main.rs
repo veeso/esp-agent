@@ -13,11 +13,10 @@ use esp_agent::{Agent, Embedder, Hit, Knowledge, Model, Scratch};
 use esp_backtrace as _;
 use esp_hal::main;
 use esp_hal::time::Instant;
-use esp_println::{print, println};
 use example_common::board::{self, PROMPT};
 use example_common::console::LineEditor;
 use example_common::corpus::{CORPUS, TOP_K};
-use example_common::results;
+use example_common::{print, println, results};
 use log::info;
 
 extern crate alloc;

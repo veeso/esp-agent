@@ -13,14 +13,13 @@ use core::fmt::Display;
 use esp_agent::{Agent, Embedder, Hit, Knowledge, Model, Scratch};
 use esp_backtrace as _;
 use esp_bootloader_esp_idf::partitions::{PARTITION_TABLE_MAX_LEN, read_partition_table};
+use esp_hal::flash::{Config as FlashConfig, Flash};
 use esp_hal::main;
 use esp_hal::time::Instant;
-use esp_println::{print, println};
-use esp_storage::FlashStorage;
 use example_common::board::{self, PROMPT, SerialInput};
 use example_common::console::LineEditor;
 use example_common::corpus::{CORPUS, TOP_K};
-use example_common::results;
+use example_common::{print, println, results};
 use log::info;
 
 extern crate alloc;
@@ -42,7 +41,8 @@ fn main() -> ! {
 
     // ANCHOR: partition_find
     let (mut input, flash) = board::init_board();
-    let mut flash = FlashStorage::new(flash);
+    let mut flash =
+        Flash::new(flash, FlashConfig::default()).expect("the bootloader identified the flash");
     let mut table_buffer = [0u8; PARTITION_TABLE_MAX_LEN];
     let table = read_partition_table(&mut flash, &mut table_buffer)
         .unwrap_or_else(|error| flash_hint(&mut input, error, "just run_s3_partition"));

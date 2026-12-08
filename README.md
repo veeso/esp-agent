@@ -358,8 +358,9 @@ The library is split into layer crates, and `esp-agent` re-exports them all:
     model from a flash partition.
   - `examples/common` holds what the examples share: the serial and chip setup
     in `src/board.rs`, the sans-IO line editor for the console in
-    `src/console.rs`, the sample sentences, the linker scripts for the RISC-V
-    chips, and the potion-2M model in `model/` (downloaded, not tracked by git).
+    `src/console.rs`, the console output in `src/output.rs`, the sample
+    sentences, the build script that configures the linker, and the potion-2M
+    model in `model/` (downloaded, not tracked by git).
 
 The tokenizer produces the same token IDs as [`statembed`](https://github.com/AstraBert/statembed) on inputs covering accents, CJK, emoji, control characters, and truncation.
 Pooled embeddings agree within floating-point rounding precision.
@@ -371,10 +372,10 @@ the standard Rust toolchain. You do not need the ESP toolchain or a board for
 this. CI checks it on Linux. The example firmware still needs a chip.
 
 Install [rustup](https://rustup.rs), [just](https://just.systems), and the
-Rust 1.97 toolchain:
+Rust 1.100 toolchain:
 
 ```sh
-rustup toolchain install 1.97 --profile minimal
+rustup toolchain install 1.100 --profile minimal
 ```
 
 Then build the library and run its tests for your computer:
@@ -384,7 +385,7 @@ just build_host
 just test
 ```
 
-Both recipes call `cargo +1.97 ... --target host-tuple`, which bypasses the ESP
+Both recipes call `cargo +1.100 ... --target host-tuple`, which bypasses the ESP
 toolchain pinned in `rust-toolchain.toml` and the ESP32-S3 default target in
 `.cargo/config.toml`.
 
@@ -398,7 +399,7 @@ and writes an LCOV report to `lcov.info`, the file CI uploads to
 [Coveralls](https://coveralls.io/github/veeso/esp-agent):
 
 ```sh
-rustup component add llvm-tools-preview --toolchain 1.97
+rustup component add llvm-tools-preview --toolchain 1.100
 just coverage
 ```
 
@@ -406,13 +407,13 @@ just coverage
 
 - A [supported board](#supported-boards) with 16 MiB of flash.
 - The ESP Rust toolchain installed with [`espup`](https://github.com/esp-rs/espup),
-  including `rust-src`. The repository pins version 1.97.0.0:
+  including `rust-src`. The repository pins version 1.100.0.0:
 
   ```sh
-  espup install --toolchain-version 1.97.0.0
+  espup install --toolchain-version 1.100.0.0
   ```
 
-- The standard Rust 1.97 toolchain, for the library build and tests on your
+- The standard Rust 1.100 toolchain, for the library build and tests on your
   computer (see [Build and test on a computer](#build-and-test-on-a-computer)).
 
 - `espflash` 4.6.0 or newer.
@@ -487,8 +488,8 @@ just build_c6
 just run_c6
 ```
 
-Replace `c6` with `c5` or `p4` for the other chips. The console listens on the
-USB Serial/JTAG port and on the UART0 receive pin of the chip.
+Replace `c6` with `c5` or `p4` for the other chips. The console listens and
+prints on both the USB Serial/JTAG port and UART0 of the chip.
 
 Every target prints the startup details, list eight indexed sentences, and wait
 at the interactive prompt. For example:

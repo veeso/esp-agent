@@ -57,11 +57,9 @@ under the limit in the table, can use it.
 
 The library leaves the chip setup to your firmware. To run on a supported chip:
 
-1. Enable the chip feature of `esp-hal`, `esp-alloc`, `esp-backtrace`,
-   `esp-bootloader-esp-idf`, and `esp-println`.
+1. Enable the chip feature of `esp-hal`, `esp-alloc`, `esp-backtrace`, and
+   `esp-bootloader-esp-idf`, and install a logger such as `esp-log`.
 2. Build for the Rust target in the table.
-3. On the RISC-V chips, link with a copy of the `esp-hal` linker scripts whose
-   `ROM` region is 16 MB instead of 4 MB, as the example does in
-   `examples/common/linker/ld/`. With the stock scripts the link fails
-   because the model does not fit the region.
+3. Link with `-Tlinkall.x`. `esp-bootloader-esp-idf` provides the script, and
+   its `ROM` region covers 16 MB of flash or more on every supported chip.
 4. Flash with a partition table whose application partition fits the image.
