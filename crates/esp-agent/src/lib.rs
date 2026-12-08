@@ -1,13 +1,23 @@
-//! Bare-metal building blocks for a local agent on ESP32 chips.
+//! A modular, offline natural-language runtime for resource-constrained firmware.
 //!
-//! The crate runs static (Model2Vec-style) embedding models on the chip to search stored
-//! texts by meaning and to recognize the commands a firmware declares. It is based on
-//! [`static-models-bm`](https://github.com/qdrant-labs/static-models-bm) by
-//! [AstraBert](https://github.com/AstraBert).
+//! Use this `no_std` crate to build on-device text interfaces for embedded and edge
+//! systems, such as device controls and maintenance consoles. Firmware supplies the
+//! text, validates and authorizes requests, and controls drivers and hardware effects.
+//! It also provides chip setup, linker configuration, and a global allocator.
 //!
-//! The library is chip-agnostic: it depends on no HAL and sets up no linker
-//! configuration. Add it to an existing ESP firmware project, which keeps ownership of
-//! the chip setup and must provide a global allocator (for example with `esp-alloc`).
+//! The project aims to combine static embeddings and deterministic rules so firmware
+//! can retrieve relevant instructions, resolve incomplete requests, and present
+//! structured responses within its resource budget.
+//!
+//! Today you can turn text into vectors, search stored texts by meaning, and recognize
+//! declared commands with context for follow-ups. The [semantic search console] and
+//! [home assistant] show these capabilities in example firmware.
+//!
+//! The model layer builds on [`static-models-bm`](https://github.com/qdrant-labs/static-models-bm)
+//! by [AstraBert](https://github.com/AstraBert) at [qdrant-labs](https://github.com/qdrant-labs).
+//!
+//! [semantic search console]: https://esp-agent.veeso.dev/search.html#example-with-the-semantic-search-console
+//! [home assistant]: https://esp-agent.veeso.dev/turns.html#example-with-the-home-assistant
 //!
 //! # Crates
 //!
@@ -21,8 +31,10 @@
 //!   catalogs, the vocabularies, and the turn macros. It is re-exported only with the
 //!   `turns` feature.
 //!
-//! Retrieval and turns both build on the model crate and never on each other. Firmware
-//! that needs only one of them can depend on it and on `esp-agent-model` directly.
+//! Retrieval and turns both build on the model crate. Firmware can use either one
+//! independently or combine them, with a different type for search payloads and
+//! command actions. Depend directly on the layer crates you need to use a subset
+//! of the facade.
 //!
 //! # Feature flags
 //!
@@ -102,14 +114,15 @@
 //!
 //! This section and the next one need the `turns` feature.
 //!
-//! A [`Conversation`] runs commands with a [`TurnHandler`] that the firmware writes. It
-//! owns an [`Embedder`], which ranks paraphrases of the commands, and needs no knowledge
-//! store. [`Conversation::builder`] with [`context`](ConversationBuilder::context) gives it a
-//! bounded memory. The handler parses commands from the original text, resolves targets in
-//! its own catalog, and runs the actions. The conversation asks which target the user means,
-//! resolves the answer, and lets a later command refer to a single remembered target. The
-//! second argument of [`turn`](Conversation::turn) is the lowest similarity at which a
-//! command is accepted, and an exact command always scores `1.0`:
+//! A [`Conversation`] dispatches recognized commands to a firmware-provided
+//! [`TurnHandler`]. It owns an [`Embedder`] for ranking paraphrases of the commands.
+//! [`Conversation::builder`] with [`context`](ConversationBuilder::context) gives it a
+//! bounded memory. The handler parses commands and resolves targets in its catalog.
+//! The firmware must validate and authorize the action before carrying it out. The
+//! conversation can ask which target the user means, resolve the answer, and let a later
+//! command refer to a single remembered target. The second argument of
+//! [`turn`](Conversation::turn) sets the minimum similarity for accepting a command.
+//! An exact command scores `1.0`.
 //!
 //! ```rust,ignore
 //! use esp_agent::{Conversation, Embedder, TurnOutcome};
