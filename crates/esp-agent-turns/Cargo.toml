@@ -1,0 +1,38 @@
+[package]
+name = "esp-agent-turns"
+version.workspace = true
+categories = [
+  "artificial-intelligence",
+  "embedded",
+  "no-std",
+  "text-processing",
+]
+edition.workspace = true
+exclude = [
+  "/tests/*",
+  "!/tests/runtime_vocabulary_oom.rs",
+  "!/tests/target_no_std.rs",
+]
+homepage.workspace = true
+keywords = ["bare-metal", "commands", "conversation", "esp32", "smart-home"]
+license.workspace = true
+readme = "README.md"
+repository.workspace = true
+rust-version.workspace = true
+description = "Conversation turns for esp-agent: command recognition, target catalogs, vocabularies, and memory on bare-metal ESP32 chips"
+
+[dependencies]
+esp-agent-model = { workspace = true }
+esp-agent-patterns = { workspace = true }
+esp-agent-turns-macros = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+[lints.clippy]
+missing_errors_doc = "warn"
+missing_panics_doc = "warn"
+
+[lints.rust]
+missing_debug_implementations = "warn"
+missing_docs = "warn"

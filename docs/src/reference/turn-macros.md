@@ -16,12 +16,12 @@ parser for an action enum. Use any of them alone or together. The
 {{#include ../../../examples/home-assistant/src/home.rs:catalog}}
 ```
 
-| Declaration                               | Meaning                                                                        |
-| ----------------------------------------- | ------------------------------------------------------------------------------ |
-| `device Name = id, "display name" { .. }` | A device with a stable `TargetId`, a display name, and optional reply aliases. |
-| `replies ["alias", ..];`                  | Phrases that pick this device out of a clarification only.                     |
-| `choose "phrase" from [Name, ..];`        | A phrase that names several devices, so the agent asks the user to choose one. |
-| `group ["phrase", ..] = [Name, ..];`      | Phrases that select every member at once, in one dispatch.                     |
+| Declaration                               | Meaning                                                                               |
+| ----------------------------------------- | ------------------------------------------------------------------------------------- |
+| `device Name = id, "display name" { .. }` | A device with a stable `TargetId`, a display name, and optional reply aliases.        |
+| `replies ["alias", ..];`                  | Phrases that pick this device out of a clarification only.                            |
+| `choose "phrase" from [Name, ..];`        | A phrase that names several devices, so the conversation asks the user to choose one. |
+| `group ["phrase", ..] = [Name, ..];`      | Phrases that select every member at once, in one dispatch.                            |
 
 ### Three kinds of phrase
 
@@ -43,44 +43,44 @@ stays open. Use `name(id)` to turn a `TargetId` back into its display name.
 ### How a conversation uses the catalog
 
 The diagram follows the catalog above through the conversation from the
-[Turns](../turns.md) guide. The agent asks the catalog about each selector in a
+[Turns](../turns.md) guide. The conversation asks the catalog about each selector in a
 command, and about each reply to a question it asked. Desk is ID 1 and Floor is
 ID 2.
 
 ```mermaid
 sequenceDiagram
     actor User
-    participant Agent
+    participant Conversation
     participant Catalog as LAMPS catalog
     participant Callback as dispatch callback
 
-    User->>Agent: Dim the lamp to 37%
-    Agent->>Catalog: resolve_targets("the lamp")
+    User->>Conversation: Dim the lamp to 37%
+    Conversation->>Catalog: resolve_targets("the lamp")
     Note right of Catalog: a choose phrase
-    Catalog-->>Agent: Ambiguous([1, 2])
-    Agent-->>User: Which lamp, the desk lamp or the floor lamp?
+    Catalog-->>Conversation: Ambiguous([1, 2])
+    Conversation-->>User: Which lamp, the desk lamp or the floor lamp?
 
-    User->>Agent: The desk one
-    Note over Agent: Not a command, so it answers the question
-    Agent->>Catalog: matches_target(1, "The desk one")
-    Catalog-->>Agent: true, the reply alias "desk one"
-    Agent->>Catalog: matches_target(2, "The desk one")
-    Catalog-->>Agent: false
-    Agent->>Callback: dispatch(SetBrightness 37, [1])
+    User->>Conversation: The desk one
+    Note over Conversation: Not a command, so it answers the question
+    Conversation->>Catalog: matches_target(1, "The desk one")
+    Catalog-->>Conversation: true, the reply alias "desk one"
+    Conversation->>Catalog: matches_target(2, "The desk one")
+    Catalog-->>Conversation: false
+    Conversation->>Callback: dispatch(SetBrightness 37, [1])
     Callback-->>User: The desk lamp is at 37 percent.
 
-    User->>Agent: Turn on the living room lights
-    Agent->>Catalog: resolve_targets("the living room lights")
+    User->>Conversation: Turn on the living room lights
+    Conversation->>Catalog: resolve_targets("the living room lights")
     Note right of Catalog: a group phrase
-    Catalog-->>Agent: Resolved([1, 2])
-    Agent->>Callback: dispatch(TurnOn, [1, 2]) once
+    Catalog-->>Conversation: Resolved([1, 2])
+    Conversation->>Callback: dispatch(TurnOn, [1, 2]) once
     Callback-->>User: The living room lights are on.
 
-    User->>Agent: Turn on desk one
-    Agent->>Catalog: resolve_targets("desk one")
+    User->>Conversation: Turn on desk one
+    Conversation->>Catalog: resolve_targets("desk one")
     Note right of Catalog: a reply alias is not a command target
-    Catalog-->>Agent: Missing
-    Agent-->>User: Please give the full command and name a lamp.
+    Catalog-->>Conversation: Missing
+    Conversation-->>User: Please give the full command and name a lamp.
 ```
 
 A `choose` phrase sends the user back a question, a `group` phrase runs one
@@ -132,7 +132,7 @@ if !room_ids.is_empty() {
 }
 
 let mut handler = Action::handler(&catalog, dispatch);
-let outcome = agent.turn("turn on desk lamp", 0.20, &mut handler);
+let outcome = conversation.turn("turn on desk lamp", 0.20, &mut handler);
 ```
 
 If the coordinator reported a device named “desk lamp”, the callback receives its
@@ -184,7 +184,7 @@ a whole group, and the members must already be in the catalog.
 
 To use choices, [enable conversation memory](../turns.md#conversation-memory)
 with a `.context(n)` limit large enough to hold every member of the choice.
-Otherwise the agent returns `NeedTarget` instead of asking for clarification, so
+Otherwise the conversation returns `NeedTarget` instead of asking for clarification, so
 there is no pending question for a reply alias to answer.
 
 Lookups, normalization, and the three kinds of phrase behave exactly as in
@@ -222,14 +222,14 @@ groups. To update membership from discovery, use `clear()` or start a new
 catalog, then insert the current devices and recreate the choices and groups
 with their updated IDs before building a new handler.
 
-Keep each device's ID stable across refreshes. The agent remembers IDs, not
+Keep each device's ID stable across refreshes. The conversation remembers IDs, not
 names. Do not assign a departed device's ID to a different device while a
 conversation can still remember it. Start a new conversation before reusing it.
 
 When a command refers to a remembered group, the standard handler drops missing
 IDs from the choices it offers. It also drops missing IDs from a pending
 question when the user replies. The user must still identify one of the
-remaining choices, even if there is only one. If none remain, the agent returns
+remaining choices, even if there is only one. If none remain, the conversation returns
 `NeedTarget` without keeping a pending question.
 
 A previous-target command such as `turn on it` can still send a single remembered
@@ -250,6 +250,11 @@ variants by name.
 ```rust
 {{#include ../../../examples/home-assistant/src/home.rs:examples}}
 ```
+
+If the manifest lists both `esp-agent` and `esp-agent-turns` and enables only
+one, set `#[commands(crate = ::esp_agent)]` or
+`#[commands(crate = ::esp_agent_turns)]` on the enum to select the enabled
+dependency. Use its local name if the dependency is renamed in Cargo.toml.
 
 `#[commands(previous = "it")]` on the enum names the word that means the
 previous target. Without it, every target is explicit.
@@ -327,7 +332,7 @@ The `targets!` and `#[derive(TurnCommands)]` macros compile their syntax on the
 build host. On the device, the catalog is read-only data, and the generated exact
 matcher borrows its input. Field conversions can allocate. Semantic ranking
 allocates temporary buffers. `resolve_targets` returns an owned list, and so
-does the agent's `turn`.
+does the conversation's `turn`.
 
 A `DynamicTargetCatalog` owns its strings, so inserting allocates. Its lookups
 allocate only the returned list, as the static catalog's do.

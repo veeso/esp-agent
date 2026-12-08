@@ -8,7 +8,7 @@ mod console;
 #[path = "../../../examples/home-assistant/src/home.rs"]
 mod home;
 
-use esp_agent::{Agent, Embedder, Knowledge, Model, model};
+use esp_agent::{Conversation, Embedder, Model, model};
 
 static POTION: Model = model!("../../examples/common/model");
 
@@ -19,16 +19,15 @@ const ROWS: [&str; 3] = ["qwertyuiop", "asdfghjkl;", "zxcvbnm,"];
 type Reaction = (Option<String>, [Option<(bool, u8)>; 2]);
 
 /// Says `lines` in a new conversation and returns the reaction to the last one.
-fn react(knowledge: &Knowledge<home::Action>, lines: &[&str]) -> Reaction {
-    let mut agent = Agent::builder(POTION, knowledge)
+fn react(lines: &[&str]) -> Reaction {
+    let mut conversation = Conversation::builder(Embedder::new(POTION))
         .context(2)
-        .build()
-        .unwrap();
+        .build();
     let mut home = home::Home::new();
     let mut reply = None;
     for line in lines {
         let line = console::SubmittedLine::Complete((*line).into());
-        reply = home.respond(&mut agent, &line);
+        reply = home.respond(&mut conversation, &line);
     }
     (reply, [home.state(home::DESK), home.state(home::FLOOR)])
 }
@@ -63,7 +62,6 @@ fn typos(line: &str) -> Vec<String> {
 
 #[test]
 fn one_wrong_key_never_runs_another_command() {
-    let knowledge = Knowledge::new(Embedder::new(POTION));
     let (mut total, mut refused) = (0, Vec::new());
     for (setup, line) in [
         ("", "turn on the lamp"),
@@ -79,11 +77,11 @@ fn one_wrong_key_never_runs_another_command() {
         ("turn on the lamp", "never mind"),
         ("dim the floor lamp", "37 percent"),
     ] {
-        let before = react(&knowledge, &[setup]).1;
-        let expected = react(&knowledge, &[setup, line]);
+        let before = react(&[setup]).1;
+        let expected = react(&[setup, line]);
         for typo in typos(line) {
             total += 1;
-            let reaction = react(&knowledge, &[setup, &typo]);
+            let reaction = react(&[setup, &typo]);
             if reaction != expected {
                 assert_eq!(reaction.1, before, "{typo} ran another command");
                 refused.push(typo);

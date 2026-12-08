@@ -9,7 +9,7 @@ categories = [
   "text-processing",
 ]
 edition.workspace = true
-exclude = ["/tests/home_assistant.rs", "/tests/potion.rs"]
+exclude = ["/tests"]
 homepage.workspace = true
 keywords = ["agent", "bare-metal", "embeddings", "esp32", "semantic-search"]
 license.workspace = true
@@ -18,18 +18,31 @@ repository.workspace = true
 rust-version.workspace = true
 description = "Bare-metal no_std local agent for ESP32 chips (S3, S31, C5, C6, P4): on-device semantic search and command recognition with static embedding models"
 
+[features]
+default = []
+turns = ["dep:esp-agent-turns"]
+
 [dependencies]
-esp-agent-macros = { workspace = true }
-esp-agent-patterns = { workspace = true }
-# Text pipeline (no_std): sqrt for L2 normalisation, NFD + Unicode categories for the BERT normalizer.
-libm = { workspace = true }
-unicode-normalization = { workspace = true }
-unicode-properties = { workspace = true, features = ["general-category"] }
+esp-agent-model = { workspace = true }
+esp-agent-retrieval = { workspace = true }
+esp-agent-turns = { workspace = true, optional = true }
 
 [dev-dependencies]
 esp-agent-pack = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
+
+[[test]]
+name = "cross_layer"
+required-features = ["turns"]
+
+[[test]]
+name = "home_assistant"
+required-features = ["turns"]
+
+[[test]]
+name = "typos"
+required-features = ["turns"]
 
 [lints.clippy]
 missing_errors_doc = "warn"
@@ -38,3 +51,7 @@ missing_panics_doc = "warn"
 [lints.rust]
 missing_debug_implementations = "warn"
 missing_docs = "warn"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

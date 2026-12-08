@@ -1,0 +1,59 @@
+# AGENTS.md: esp-agent
+
+Guidance for coding agents working in `crates/esp-agent`.
+
+## Scope
+
+The facade that firmware depends on.
+
+- `src/lib.rs`: re-exports of `esp-agent-model`, `esp-agent-retrieval`, and
+  `esp-agent-turns`, the hidden re-export of the turns crate's `_private` module
+  that the derive needs, and the crate-level guide.
+- `tests/`: the tests that span layers or include example firmware code:
+  `cross_layer.rs`, `home_assistant.rs`, `typos.rs`, `potion.rs`, and
+  `diagnostic.rs`.
+
+## Not here
+
+- Any logic. Model and embedding code goes to `esp-agent-model`, search to
+  `esp-agent-retrieval`, and turns to `esp-agent-turns`.
+- A new capability that fits no layer, such as generative text: a new crate,
+  which the facade may then re-export.
+
+## Dependencies
+
+- Allowed: the layer crates `esp-agent-model`, `esp-agent-retrieval`, and
+  `esp-agent-turns`.
+- Never: `esp-hal` or any chip crate, and no cargo features that select chips.
+
+## `no_std`
+
+`#![no_std]`. The crate must build for the host and for every supported chip.
+
+## API rules
+
+- Re-export every public item of the layers with `#[doc(inline)]`, so the docs
+  of `esp-agent` read as one crate and `esp_agent::X` is the same type as the
+  layer's `X`.
+- Keep the guide in `src/lib.rs` in step with the book, and keep every
+  intra-doc link resolving.
+- The crate's `readme` is the root `README.md`.
+
+## Tests
+
+- `cross_layer.rs` pins that facade types are the layer types and that an
+  `Agent` and a `Conversation` work side by side.
+- `home_assistant.rs`, `typos.rs`, and `potion.rs` include example firmware
+  code, which imports `esp_agent::`, so they live here. `typos.rs` and
+  `potion.rs` embed the potion-2M model from `just download_test_model`.
+- `diagnostic.rs` builds downstream crates that depend only on `esp-agent`.
+
+## Checks
+
+```sh
+just test
+just clippy "-- -D warnings"
+just doc
+```
+
+Everything else: see the root `AGENTS.md`.

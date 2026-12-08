@@ -15,9 +15,13 @@ rust-version = "1.97"
 criterion = "0.8"
 critical-section = "1"
 esp-agent = { path = "crates/esp-agent" }
-esp-agent-macros = { path = "crates/esp-agent-macros", version = "0.5" }
+esp-agent-model = { path = "crates/esp-agent-model", version = "0.5" }
+esp-agent-model-macros = { path = "crates/esp-agent-model-macros", version = "0.5" }
 esp-agent-pack = { path = "crates/esp-agent-pack", version = "0.5" }
 esp-agent-patterns = { path = "crates/esp-agent-patterns", version = "0.5" }
+esp-agent-retrieval = { path = "crates/esp-agent-retrieval", version = "0.5" }
+esp-agent-turns = { path = "crates/esp-agent-turns", version = "0.5" }
+esp-agent-turns-macros = { path = "crates/esp-agent-turns-macros", version = "0.5" }
 esp-alloc = "0.11"
 esp-backtrace = "0.20"
 esp-bootloader-esp-idf = "0.6"

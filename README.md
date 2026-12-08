@@ -36,12 +36,13 @@ to choosing a model, searching stored texts, and handling conversation turns.
 
 ## Use it as a library
 
-The crate is not published on crates.io yet. Add it to your firmware project as
-a Git dependency:
+With this repository checked out next to your firmware crate, add the following
+dependency to the firmware manifest. Embedding and search need no feature
+flags. Add `features = ["turns"]` to also hold conversations.
 
 ```toml
 [dependencies]
-esp-agent = "0.5"
+esp-agent = { path = "../esp-agent/crates/esp-agent" }
 ```
 
 Then embed text from your firmware:
@@ -86,22 +87,22 @@ with different settings.
 
 ### Hold a conversation
 
-An agent can also run commands and remember what a follow-up refers to. Enable
-the memory with the builder, give `Agent::turn` a `TurnHandler` that knows your
-devices, and the agent asks which device you mean, keeps the choice, and
-resolves "it" in the next command:
+A `Conversation` runs commands and remembers what a follow-up refers to. It
+needs only an embedder, no knowledge store. Enable the memory with the builder,
+give `Conversation::turn` a `TurnHandler` that knows your devices, and the
+conversation asks which device you mean, keeps the choice, and resolves "it" in
+the next command:
 
 ```rust
-let mut agent = Agent::builder(POTION, &knowledge)
-    .context(2)
-    .build()
-    .expect("the store is embedded with POTION");
-let outcome = agent.turn("Turn on the lamp", 0.20, &mut home);
+use esp_agent::{Conversation, Embedder};
+
+let mut conversation = Conversation::builder(Embedder::new(POTION)).context(2).build();
+let outcome = conversation.turn("Turn on the lamp", 0.20, &mut home);
 ```
 
 `context(2)` keeps at most two targets in each list: the choices of a pending
 question and the targets of the last successful command. Without `context`, or
-with zero, the agent keeps no memory and explicit commands still work. The
+with zero, the conversation keeps no memory and explicit commands still work. The
 handler parses the original text, resolves targets in its own catalog, and
 dispatches the action. The second argument is the lowest similarity at which a
 line is accepted as a command. A unique exact match qualifies for any finite minimum
@@ -113,8 +114,9 @@ phrase. Typing mistakes, as in "turn on the lamb", are corrected toward your com
 [cancel phrase](https://esp-agent.veeso.dev/turns.html#cancel-phrases) such as
 "never mind".
 
-An agent owns its conversation, so it is no longer `Copy`, and it is `Clone`
-only when its payload is. Each clone has an independent conversation.
+Each clone of a conversation has its own memory. A firmware can keep an `Agent`
+for search and a `Conversation` for commands side by side: the agent's payload
+type and the conversation's action type are independent.
 
 #### Declare devices and commands
 
@@ -123,6 +125,8 @@ commands on your action enum with `#[derive(TurnCommands)]`. The ordinary
 adapter then forwards each parsed action to your firmware:
 
 ```rust
+use esp_agent::{TargetCatalog, TurnCommands, targets};
+
 static LAMPS: TargetCatalog = targets! {
     device Desk = 1, "desk lamp" { replies ["desk", "desk one"]; }
     device Floor = 2, "floor lamp" { replies ["floor", "floor one"]; }
@@ -142,10 +146,10 @@ enum Action {
 }
 
 let mut handler = Action::handler(&LAMPS, |action, ids| home.dispatch(action, ids));
-let outcome = agent.turn("Dim the lamp to 37%", 0.20, &mut handler);
+let outcome = conversation.turn("Dim the lamp to 37%", 0.20, &mut handler);
 ```
 
-"Lamp" is a `choose` phrase, so the agent asks which lamp and `desk one` is a
+"Lamp" is a `choose` phrase, so the conversation asks which lamp and `desk one` is a
 reply alias that only answers that question. "Living room lights" is a `group`,
 so one dispatch acts on both lamps. The patterns match the whole line and
 convert each value with its `FromStr`, so "Dim it to 150%" is not a command.
@@ -155,7 +159,7 @@ the input. Field conversions and semantic ranking can allocate.
 To change the command language while a conversation runs, declare a vocabulary
 with `vocabulary!`. Build your handler with `CommandHandler::new` and
 select the language with `set_vocabulary`. A `previous` phrase such as "spegnila"
-refers to the last target without naming it, and the agent keeps its memory
+refers to the last target without naming it, and the conversation keeps its memory
 across the switch:
 
 ```rust
@@ -186,7 +190,7 @@ handler.set_vocabulary(german);
 ```
 
 To ask for a value that a command lacks, write the handler by hand and call the
-derived parser from `parse`. The agent owns the question about the target. The
+derived parser from `parse`. The conversation owns the question about the target. The
 firmware owns the question about the value, because only it knows the value is
 missing:
 
@@ -239,15 +243,13 @@ The library ships no model. `model!` embeds the folder you name, which holds
 `tokenizer.json` and `model.safetensors`, and a relative path is resolved
 against your firmware crate. The embedder is cheap to create because nothing is
 copied, and `config_mut` changes the settings (the truncation length and the
-normalization) while the firmware runs. A firmware can call `model!` several
-times to embed several models and build one `Embedder` for each.
+normalization) while the firmware runs. The default truncation limit is
+`esp_agent::EmbedderConfig::DEFAULT_MAX_LENGTH` (512 tokens). A firmware can
+call `model!` several times to embed several models and build one `Embedder` for each.
 
 To keep the model in its own flash partition instead of the firmware image, pack
 it with `esp-agent-pack` and load it with `Model::from_bytes`. The
 [guide](https://esp-agent.veeso.dev/partitions.html) shows how.
-
-If your firmware uses `esp_agent::DEFAULT_MAX_LENGTH`, replace it with
-`esp_agent::EmbedderConfig::DEFAULT_MAX_LENGTH`.
 
 The library does not depend on a HAL and does not configure the linker, so your
 project keeps full control of the chip setup. Your firmware must:
@@ -319,22 +321,36 @@ Rebuild any stored embeddings when you switch models.
 
 ## How it works
 
-- `crates/esp-agent/src/lib.rs` defines the public `model!` macro. Its
-  `compile_model!` helper in `crates/esp-agent-macros/` turns
+The library is split into layer crates, and `esp-agent` re-exports them all:
+
+| Crate                    | What it holds                                                                    |
+| ------------------------ | -------------------------------------------------------------------------------- |
+| `esp-agent-model`        | `Model`, the WordPiece tokenizer, `Embedder`, and `model!`                       |
+| `esp-agent-retrieval`    | `Index`, `Knowledge`, and `Agent`, the prompt search                             |
+| `esp-agent-turns`        | `Conversation`, catalogs, vocabularies, `targets!`, `target!`, and `vocabulary!` |
+| `esp-agent`              | The facade: re-exports of the three layers and the crate guide                   |
+| `esp-agent-model-macros` | The build-time helper of `model!`                                                |
+| `esp-agent-turns-macros` | Build-time helpers for the turn macros and the `TurnCommands` derive             |
+| `esp-agent-patterns`     | The command pattern rules the turn crates share                                  |
+| `esp-agent-pack`         | The model compiler and the `esp-agent-pack` command                              |
+
+- `crates/esp-agent-model/src/lib.rs` defines the public `model!` macro. Its
+  `compile_model!` helper in `crates/esp-agent-model-macros/` turns
   `tokenizer.json` into a sorted binary vocabulary and reads the shape of
   `model.safetensors` while the firmware builds. It fails the build if the
   table contains non-finite weights, has a dtype other than F32, or its size disagrees with its shape.
-- `crates/esp-agent/src/model.rs` is the `Model` value that `model!` produces.
-- `crates/esp-agent/src/tokenizer.rs` is a `no_std` BERT WordPiece tokenizer: normalize (clean text, CJK spacing, accent stripping, lowercase), split on whitespace and punctuation, then greedy longest-match WordPiece.
-- `crates/esp-agent/src/embedder.rs` looks up the token rows, mean-pools them, and optionally L2-normalizes (`normalize`, default `true`). Its settings live in `EmbedderConfig`.
-- `crates/esp-agent/src/index.rs` is `Index`, a brute-force in-memory vector index: one contiguous buffer of floats plus a payload per entry, searched by cosine similarity.
-- `crates/esp-agent/src/knowledge.rs` is `Knowledge`, the store that pairs an `Embedder` with an `Index` and keeps the original texts.
-- `crates/esp-agent/src/agent.rs` is `Agent`, which borrows a `Knowledge` store, answers prompts with the closest stored texts, and runs conversation turns. `crates/esp-agent/src/context.rs` holds its bounded conversation memory and the `TurnHandler` types. `crates/esp-agent/src/catalog.rs` is `TargetCatalog`, the read-only device catalog that `targets!` builds, and the `TargetLookup` trait that it shares with `DynamicTargetCatalog`, the owned catalog that firmware fills at runtime and that lives in `crates/esp-agent/src/catalog/dynamic.rs`. `crates/esp-agent/src/commands.rs` is the `TurnCommands` trait, the switchable `CommandHandler` and its `Vocabulary`, and the matching helpers. `crates/esp-agent/src/runtime_vocabulary.rs` is `RuntimeVocabulary`, the vocabulary that firmware builds from strings at runtime. `crates/esp-agent/src/semantic.rs` ranks the active phrases against a line by meaning and reads the target and values of the winner from the original text. `crates/esp-agent/src/spelling.rs` corrects typing mistakes toward the words of the commands and devices. `crates/esp-agent-patterns` holds the pattern rules that the library and the macros share. `crates/esp-agent-macros/src/catalog.rs` and `commands.rs` compile the static catalog and command declarations, `target.rs` compiles the arguments of `target!`, and `vocabulary.rs` compiles `vocabulary!`. `crates/esp-agent/src/retriever.rs` is the internal search it forwards to.
+- `crates/esp-agent-model/src/model.rs` is the `Model` value that `model!` produces.
+- `crates/esp-agent-model/src/tokenizer.rs` is a `no_std` BERT WordPiece tokenizer: normalize (clean text, CJK spacing, accent stripping, lowercase), split on whitespace and punctuation, then greedy longest-match WordPiece.
+- `crates/esp-agent-model/src/embedder.rs` looks up the token rows, mean-pools them, and optionally L2-normalizes (`normalize`, default `true`). Its settings live in `EmbedderConfig`.
+- `crates/esp-agent-retrieval/src/index.rs` is `Index`, a brute-force in-memory vector index: one contiguous buffer of floats plus a payload per entry, searched by cosine similarity.
+- `crates/esp-agent-retrieval/src/knowledge.rs` is `Knowledge`, the store that pairs an `Embedder` with an `Index` and keeps the original texts.
+- `crates/esp-agent-retrieval/src/agent.rs` is `Agent`, which borrows a `Knowledge` store and answers prompts with the closest stored texts. `crates/esp-agent-retrieval/src/retriever.rs` is the internal search it forwards to.
+- `crates/esp-agent-turns/src/conversation.rs` is `Conversation`, which runs conversation turns. `crates/esp-agent-turns/src/context.rs` holds its bounded memory and the `TurnHandler` types. `crates/esp-agent-turns/src/catalog.rs` is `TargetCatalog`, the read-only device catalog that `targets!` builds, and the `TargetLookup` trait that it shares with `DynamicTargetCatalog`, the owned catalog that firmware fills at runtime and that lives in `crates/esp-agent-turns/src/catalog/dynamic.rs`. `crates/esp-agent-turns/src/commands.rs` is the `TurnCommands` trait, the switchable `CommandHandler` and its `Vocabulary`, and the matching helpers. `crates/esp-agent-turns/src/runtime_vocabulary.rs` is `RuntimeVocabulary`, the vocabulary that firmware builds from strings at runtime. `crates/esp-agent-turns/src/semantic.rs` ranks the active phrases against a line by meaning and reads the target and values of the winner from the original text. `crates/esp-agent-turns/src/spelling.rs` corrects typing mistakes toward the words of the commands and devices. `crates/esp-agent-patterns` holds the pattern rules that the turn crate and the macros share. `crates/esp-agent-turns-macros/src/catalog.rs` and `commands.rs` compile the static catalog and command declarations, `target.rs` compiles the arguments of `target!`, and `vocabulary.rs` compiles `vocabulary!`.
 - `examples/` holds one firmware crate per example, plus the code they share:
   - `examples/semantic-search` embeds the potion-2M model, indexes sample
     sentences in a `Knowledge` store, and runs an interactive serial search
     console that prints the search time and ranked matches.
-  - `examples/home-assistant` drives two simulated lamps through `Agent::turn`.
+  - `examples/home-assistant` drives two simulated lamps through `Conversation::turn`.
     Its catalog, vocabulary, and brightness question live in `src/home.rs`.
   - `examples/partition-model` is the ESP32-S3 search console that reads its
     model from a flash partition.
@@ -513,8 +529,8 @@ flags alone, such as `just run_s3 '--verbose'`, still work and run
 
 `home-assistant` controls two simulated lamps, a desk lamp and a floor lamp.
 Both are called "lamp", and "living room lights" means both. It changes only
-simulated state and drives no hardware. The agent keeps up to two targets. Type
-this at the prompt:
+simulated state and drives no hardware. The conversation remembers up to two
+targets. Type this at the prompt:
 
 ```text
 > Dim the lamp to 37%
@@ -531,9 +547,9 @@ Which lamp, the desk lamp or the floor lamp?
 The floor lamp is at 12 percent.
 ```
 
-The firmware can also ask for a missing value. After "Dim the lamp" the agent
-asks which lamp, and the firmware then asks for the brightness. Any new command
-cancels that question:
+The firmware can also ask for a missing value. After "Dim the lamp" the
+conversation asks which lamp, and the firmware then asks for the brightness.
+Any new command cancels that question:
 
 ```text
 > Dim the lamp
@@ -547,7 +563,7 @@ The desk lamp is at 37 percent.
 ```
 
 "It" means the last lamp only when that command acted on a single lamp. After
-the command for both lamps the agent asks for a specific one.
+the command for both lamps the conversation asks for a specific one.
 
 ## Troubleshooting
 

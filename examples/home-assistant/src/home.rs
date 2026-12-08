@@ -8,8 +8,8 @@ use core::fmt::Write as _;
 use core::str::FromStr;
 
 use esp_agent::{
-    Agent, Command, Embedder, TargetCatalog, TargetId, TargetLookup, TargetMatch, TargetSelector,
-    TurnCommands, TurnHandler, TurnOutcome, Vocabulary, targets,
+    Command, Conversation, Embedder, TargetCatalog, TargetId, TargetLookup, TargetMatch,
+    TargetSelector, TurnCommands, TurnHandler, TurnOutcome, Vocabulary, targets,
 };
 
 use crate::console::SubmittedLine;
@@ -132,7 +132,7 @@ impl Home {
     /// Handles a submitted serial line and returns the reply to print, if any.
     pub fn respond(
         &mut self,
-        agent: &mut Agent<'_, Action>,
+        conversation: &mut Conversation<Action>,
         line: &SubmittedLine,
     ) -> Option<String> {
         let input = line.text().trim_start();
@@ -146,10 +146,10 @@ impl Home {
         let input = input.trim_end();
         if input.is_empty() {
             // An empty line drops both questions, so `|` must evaluate both sides.
-            let cancelled = agent.cancel() | self.awaiting_brightness.take().is_some();
+            let cancelled = conversation.cancel() | self.awaiting_brightness.take().is_some();
             return cancelled.then(|| String::from("Okay, never mind."));
         }
-        let outcome = agent.turn(input, MIN_SIMILARITY, self);
+        let outcome = conversation.turn(input, MIN_SIMILARITY, self);
         // A new command replaces the question, even when it did not run.
         if matches!(
             outcome,
@@ -321,7 +321,7 @@ impl TurnHandler<Action> for Home {
     }
 
     fn on_cancel(&mut self, _pending: Option<Action>) {
-        // The agent already dropped its own question; only the firmware's is left.
+        // The conversation already dropped its own question; only the firmware's is left.
         self.awaiting_brightness = None;
     }
 

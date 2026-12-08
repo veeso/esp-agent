@@ -1,27 +1,35 @@
 # Turns
 
 A turn handles one line of conversation and can run a command. Call
-`Agent::turn` with the line and a `TurnHandler` supplied by your firmware.
+`Conversation::turn` with the line and a `TurnHandler` supplied by your firmware.
+
+Turns are behind the `turns` [feature flag](crates.md#feature-flags) of
+`esp-agent`:
+
+```toml
+[dependencies]
+esp-agent = { path = "../esp-agent/crates/esp-agent", features = ["turns"] }
+```
 
 ## What it is good for
 
 Use turns to control devices from serial text or from text produced by a
-speech recognizer. The agent can ask which device the user means and let them
+speech recognizer. The conversation can ask which device the user means and let them
 say “it” in a follow-up. The command and its context are handled on the chip.
 
 ## Who decides what
 
-The agent handles the order of events in a turn and keeps conversation memory.
-Your handler decides what the input means and how to act on it. The agent
+The conversation handles the order of events in a turn and keeps its memory.
+Your handler decides what the input means and how to act on it. The conversation
 passes `parse` the original input, its embedder, and the minimum similarity of
 the turn. `parse` validates the original input, including every argument,
-before returning a command. The stored texts of the knowledge are not
-consulted: `Agent::prompt` searches them, and a turn only ranks the phrases of
-the handler's vocabulary.
+before returning a command. A conversation needs no knowledge store: a turn
+only ranks the phrases of the handler's vocabulary, and `Agent::prompt`
+searches stored texts separately.
 
 ## Matching by meaning
 
-`Agent::turn(input, min_similarity, &mut handler)` takes the lowest similarity
+`Conversation::turn(input, min_similarity, &mut handler)` takes the lowest similarity
 at which a line is accepted as a command. The minimum is a cosine similarity
 and it is inclusive. It must be finite and within `0.0..=1.0`. Any other value
 recognizes no command, so the line is handled as the answer to a pending
@@ -72,7 +80,7 @@ question, or is `Unrecognized`.
   exactly one word from those phrases after that edit. Both the whole input token
   and the vocabulary word must consist of at least four ASCII letters. For
   example, “hellp” can match “hello”, while the comma in “hellp,” prevents correction.
-- Before ranking, a line that the agent does not understand is corrected with the
+- Before ranking, a line that the conversation does not understand is corrected with the
   fewest changed letters that make it a command, a cancel phrase, or the answer to
   a pending question. “Tuna no the lamp” is “turn on the lamp”, “turn ti off” is
   “turn it off”, and “flour lamp” answers “Which lamp?”. Words are corrected only
@@ -117,7 +125,7 @@ What meaning matching cannot do:
 ## The handler
 
 - `cancels` tells whether the input is a [cancel phrase](#cancel-phrases). The
-  agent asks before `parse`, and the default accepts nothing.
+  conversation asks before `parse`, and the default accepts nothing.
 - `on_cancel` is an optional place to clean up firmware state after a cancel.
 - `parse` extracts a `Command` with an action and a `TargetSelector`, given the
   embedder and the minimum similarity of the turn.
@@ -129,12 +137,12 @@ What meaning matching cannot do:
   choose from, and `Missing` indicates that the selector matched no device.
 - `visit_words` lists the words that typing mistakes are corrected toward. Delegate
   to the `visit_words` methods of your vocabulary and catalog. The default lists
-  none, which turns the correction off. The agent can call `parse` several times in
+  none, which turns the correction off. The conversation can call `parse` several times in
   one turn, so `parse` must not change any state.
 - `target_available` is an optional check before offering members of a
   remembered group or matching a clarification reply. The default keeps every
   choice. If your catalog changes, return `false` for missing devices. When no
-  choices remain, the agent returns `NeedTarget` without keeping a pending
+  choices remain, the conversation returns `NeedTarget` without keeping a pending
   question.
 - `matches_target` checks whether a clarification reply identifies a device
   in the choices offered. Exactly one match is needed to continue.
@@ -143,7 +151,7 @@ What meaning matching cannot do:
 
 ## Outcomes
 
-`Agent::turn` returns a `TurnOutcome` that your firmware can use to respond.
+`Conversation::turn` returns a `TurnOutcome` that your firmware can use to respond.
 
 | Outcome        | Meaning                                                           |
 | -------------- | ----------------------------------------------------------------- |
@@ -156,38 +164,37 @@ What meaning matching cannot do:
 
 ## Conversation memory
 
-Call `Agent::builder(model, &knowledge).context(n).build()` to keep up to `n`
+Call `Conversation::builder(embedder).context(n).build()` to keep up to `n`
 choices for a pending question and up to `n` targets from the last successful
-command. The default is zero, including when you use `Agent::new`. With memory
-set to zero, explicit commands still work.
+command. The default is zero, including when you use `Conversation::new`. With
+memory set to zero, explicit commands still work.
 
 A successful dispatch replaces the remembered targets or clears them if the
 whole list exceeds `n`. A failed dispatch preserves the previous targets.
 “It” resolves directly when one target is remembered. If a group is remembered,
-the agent asks the user to choose from members that are still available. If no
+the conversation asks the user to choose from members that are still available. If no
 members remain or no targets are remembered, it requests a new command with a
 more specific target (`NeedTarget`).
 
-Each agent owns its conversation state. It can be cloned when its payload is
-`Clone`, and each clone keeps an independent conversation. `Agent` never
-implements `Copy`.
+A conversation can be cloned when its action type is `Clone`, and each clone
+keeps an independent memory.
 
 ## Cancel and forget
 
-Call `agent.cancel()` to drop a pending clarification without any user input,
+Call `conversation.cancel()` to drop a pending clarification without any user input,
 for example after a timeout or a button press. It returns whether a question
 was pending, and keeps the remembered targets so “it” still works.
 
 ```rust
-{{#include ../../crates/esp-agent/tests/smart_home_context.rs:cancel}}
+{{#include ../../crates/esp-agent-turns/tests/smart_home_context.rs:cancel}}
 ```
 
-Call `agent.forget()` to drop the question and the remembered targets, for
+Call `conversation.forget()` to drop the question and the remembered targets, for
 example when a new person starts talking to the device. The context limit
 stays as configured.
 
 ```rust
-{{#include ../../crates/esp-agent/tests/smart_home_context.rs:forget}}
+{{#include ../../crates/esp-agent-turns/tests/smart_home_context.rs:forget}}
 ```
 
 Neither call reaches your handler. A question that your firmware owns, such as
@@ -212,16 +219,16 @@ A user can also end a question by saying so. Declare the phrases next to the
 commands:
 
 ```rust
-{{#include ../../crates/esp-agent/tests/vocabulary.rs:actions}}
+{{#include ../../crates/esp-agent-turns/tests/vocabulary.rs:actions}}
 ```
 
-When the input is one of them, the agent drops any pending question, keeps the
+When the input is one of them, the conversation drops any pending question, keeps the
 remembered targets, and dispatches nothing. It then calls `on_cancel` with the
 action of the dropped question, or `None`, and returns `Cancelled`, even when no
 question was pending. A cancel phrase wins over a command with the same text.
 
-> **Note:** the agent has already dropped its question when `on_cancel` runs. Do
-> not call `Agent::cancel` or `Agent::forget` from the hook or when you handle
+> **Note:** the conversation has already dropped its question when `on_cancel` runs. Do
+> not call `Conversation::cancel` or `Conversation::forget` from the hook or when you handle
 > `Cancelled`: `forget` would also drop the remembered targets. Clean up only
 > state that your firmware owns.
 
@@ -264,7 +271,8 @@ understands paraphrases of them. For “Dim the lamp”, the firmware constructs
 {{#include ../../examples/home-assistant/src/home.rs:examples}}
 ```
 
-The firmware stores no texts and gives the agent room for two targets.
+The firmware builds the conversation from the model's embedder and gives it
+room for two targets.
 
 ```rust
 {{#include ../../examples/home-assistant/src/main.rs:agent_setup}}
@@ -295,7 +303,7 @@ just run_c6 home-assistant
 just run_p4 home-assistant
 ```
 
-Try these commands in the serial monitor. The agent asks which lamp, and “it”
+Try these commands in the serial monitor. The conversation asks which lamp, and “it”
 refers to the last lamp that a command acted on.
 
 ```text
@@ -315,10 +323,10 @@ The floor lamp is at 12 percent.
 
 ## A question that the firmware owns
 
-The agent asks which target a command means. It cannot know that a command is
+The conversation asks which target a command means. It cannot know that a command is
 missing a value, so your firmware asks for that. “Dim the lamp” is a short
 command that the firmware turns into the unannotated `BeginDim` action. After
-the agent resolves the lamp, dispatching `BeginDim` records the lamp and returns
+the conversation resolves the lamp, dispatching `BeginDim` records the lamp and returns
 a prompt. It changes no hardware.
 
 ```rust
@@ -339,7 +347,7 @@ The desk lamp is at 37 percent.
 ```
 
 The firmware keeps this state next to its devices, one value for each
-conversation, and the question is independent of the agent's memory limit. A
+conversation, and the question is independent of the memory limit of the `Conversation`. A
 new command abandons it, even a paraphrase such as “Put the floor lamp on”, a
 command that needs a clarification, or one that names an unknown lamp. A
 malformed command such as “Dim the floor lamp to 150%” abandons it too, so a
@@ -392,7 +400,7 @@ turns one report into a catalog entry, and the name is what the user says in
 every language.
 
 ```rust
-{{#include ../../crates/esp-agent/tests/discovered_devices.rs:discovery}}
+{{#include ../../crates/esp-agent-turns/tests/discovered_devices.rs:discovery}}
 ```
 
 ### Configure the command phrases
@@ -400,31 +408,31 @@ every language.
 The action enum declares the English phrases:
 
 ```rust
-{{#include ../../crates/esp-agent/tests/discovered_devices.rs:actions}}
+{{#include ../../crates/esp-agent-turns/tests/discovered_devices.rs:actions}}
 ```
 
 The other languages are a map of run-time vocabularies. Add a language or
 change a phrase here. [Switching languages](languages.md) explains the rules.
 
 ```rust
-{{#include ../../crates/esp-agent/tests/discovered_devices.rs:languages}}
+{{#include ../../crates/esp-agent-turns/tests/discovered_devices.rs:languages}}
 ```
 
 A parser written by hand can accept phrases that no pattern spells. This one
 adds “lights out” to English and returns `TargetSelector::Previous`, so the
-agent turns off the lamp of the last command. Wrap it with `Vocabulary::new`.
+conversation turns off the lamp of the last command. Wrap it with `Vocabulary::new`.
 
 ```rust
-{{#include ../../crates/esp-agent/tests/discovered_devices.rs:handwritten}}
+{{#include ../../crates/esp-agent-turns/tests/discovered_devices.rs:handwritten}}
 ```
 
 ### Act and reply
 
-The dispatch callback receives the IDs the agent resolved. It is where firmware
+The dispatch callback receives the IDs the conversation resolved. It is where firmware
 sends the command to the real device.
 
 ```rust
-{{#include ../../crates/esp-agent/tests/discovered_devices.rs:dispatch}}
+{{#include ../../crates/esp-agent-turns/tests/discovered_devices.rs:dispatch}}
 ```
 
 The library returns a `TurnOutcome` and never writes text. Your firmware turns
@@ -432,17 +440,17 @@ the outcome into a reply, so edit `reply` to change or translate what the user
 reads. It looks device names up in the catalog by ID.
 
 ```rust
-{{#include ../../crates/esp-agent/tests/discovered_devices.rs:replies}}
+{{#include ../../crates/esp-agent-turns/tests/discovered_devices.rs:replies}}
 ```
 
 ### The conversation
 
-The firmware starts in English and switches to Italian between turns. The agent
+The firmware starts in English and switches to Italian between turns. The conversation
 remembers Luna across the switch, so “Spegnila” acts on device 42, and each
 assertion checks the ID that the callback received.
 
 ```rust
-{{#include ../../crates/esp-agent/tests/discovered_devices.rs:walkthrough}}
+{{#include ../../crates/esp-agent-turns/tests/discovered_devices.rs:walkthrough}}
 ```
 
 ```text
@@ -454,4 +462,4 @@ The device language changes to Italian.
 Luna è spenta.
 ```
 
-[discovered-test]: https://github.com/veeso/esp-agent/blob/main/crates/esp-agent/tests/discovered_devices.rs
+[discovered-test]: https://github.com/veeso/esp-agent/blob/main/crates/esp-agent-turns/tests/discovered_devices.rs

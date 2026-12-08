@@ -8,7 +8,7 @@ one while a conversation is running.
 
 In Italian, a single word such as “Spegnila” says both the action and “the lamp
 we just talked about”. A vocabulary can declare such a whole phrase as a
-reference to the previous target. The agent keeps the conversation memory when
+reference to the previous target. The conversation keeps its memory when
 the language changes, so “Spegnila” turns off the lamp that an English command
 selected.
 
@@ -25,11 +25,11 @@ The action enum and the catalog do not change with the language. The derive
 provides the default vocabulary, which is English here.
 
 ```rust
-{{#include ../../crates/esp-agent/tests/vocabulary.rs:actions}}
+{{#include ../../crates/esp-agent-turns/tests/vocabulary.rs:actions}}
 ```
 
 ```rust
-{{#include ../../crates/esp-agent/tests/vocabulary.rs:catalog}}
+{{#include ../../crates/esp-agent-turns/tests/vocabulary.rs:catalog}}
 ```
 
 ## Add a vocabulary per language
@@ -39,7 +39,7 @@ target with `{target}`. A `previous` phrase has no target and refers to the last
 one.
 
 ```rust
-{{#include ../../crates/esp-agent/tests/support/italian_vocabulary.rs:italian}}
+{{#include ../../crates/esp-agent-turns/tests/support/italian_vocabulary.rs:italian}}
 ```
 
 The `cancel` line lists the phrases that [cancel](turns.md#cancel-phrases) in
@@ -60,7 +60,7 @@ Start with the English vocabulary from `Vocabulary::derived()`. Call
 `set_vocabulary` on the handler between turns.
 
 ```rust
-{{#include ../../crates/esp-agent/tests/vocabulary.rs:switch}}
+{{#include ../../crates/esp-agent-turns/tests/vocabulary.rs:switch}}
 ```
 
 `set_vocabulary` replaces the active phrases. The English command in this
@@ -79,23 +79,23 @@ command word only works for the Latin letters `a` to `z`.
 ```mermaid
 sequenceDiagram
     actor User
-    participant Agent
+    participant Conversation
     participant Handler as CommandHandler
     participant Callback as dispatch callback
 
-    User->>Agent: Turn on Luna
-    Agent->>Callback: dispatch(TurnOn, [1])
+    User->>Conversation: Turn on Luna
+    Conversation->>Callback: dispatch(TurnOn, [1])
     Note over Handler: Firmware selects Italian
-    User->>Agent: Spegnila
-    Note over Agent: Previous selects the remembered lamp
-    Agent->>Callback: dispatch(TurnOff, [1])
-    User->>Agent: Accendila
-    Agent->>Callback: dispatch(TurnOn, [1])
+    User->>Conversation: Spegnila
+    Note over Conversation: Previous selects the remembered lamp
+    Conversation->>Callback: dispatch(TurnOff, [1])
+    User->>Conversation: Accendila
+    Conversation->>Callback: dispatch(TurnOn, [1])
 ```
 
 ## What a follow-up does
 
-The agent decides what “previous” means from its memory, in every language.
+The conversation decides what “previous” means from its memory, in every language.
 
 | Remembered targets | Outcome                            |
 | ------------------ | ---------------------------------- |
@@ -116,7 +116,7 @@ not need a new firmware. Insert the phrases of each language and keep the
 results in a map keyed by language code:
 
 ```rust
-{{#include ../../crates/esp-agent/tests/discovered_devices.rs:languages}}
+{{#include ../../crates/esp-agent-turns/tests/discovered_devices.rs:languages}}
 ```
 
 The first argument of each insertion is the name of an enum variant with at
@@ -140,4 +140,4 @@ the memory limits, and every error. The
 [discovered devices example](turns.md#example-with-discovered-devices) uses this
 map in a complete conversation.
 
-[example]: https://github.com/veeso/esp-agent/blob/main/crates/esp-agent/tests/vocabulary.rs
+[example]: https://github.com/veeso/esp-agent/blob/main/crates/esp-agent-turns/tests/vocabulary.rs

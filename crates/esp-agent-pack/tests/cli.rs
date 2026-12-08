@@ -7,7 +7,7 @@ use std::process::Command;
 const BIN: &str = env!("CARGO_BIN_EXE_esp-agent-pack");
 const FIXTURE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../esp-agent/tests/fixtures/tiny-2d"
+    "/../esp-agent-model/tests/fixtures/tiny-2d"
 );
 
 #[test]
