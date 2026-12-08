@@ -24,7 +24,7 @@ c6_runner := "--config 'target.riscv32imac-unknown-none-elf.runner=\"espflash fl
 p4_runner := "--config 'target.riscv32imafc-unknown-none-elf.runner=\"espflash flash --monitor --chip esp32p4\"'"
 
 # Standard Rust toolchain for regular computers; keep it equal to `workspace.package.rust-version`.
-host_toolchain := "1.97"
+host_toolchain := "1.100"
 
 # Cargo toolchain override for regular computers, which bypasses the ESP toolchain in rust-toolchain.toml.
 host_cargo := "cargo +" + host_toolchain

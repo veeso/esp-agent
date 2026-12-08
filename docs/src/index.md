@@ -92,7 +92,7 @@ With `rustup` and `just` installed, run these commands from the repository root.
 The host recipes use standard Rust and `just test` downloads Potion 2M on first use.
 
 ```sh
-rustup toolchain install 1.97 --profile minimal
+rustup toolchain install 1.100 --profile minimal
 just build_host
 just test
 ```
@@ -102,7 +102,7 @@ To measure test coverage, install
 `just coverage`, which writes an LCOV report to `lcov.info`:
 
 ```sh
-rustup component add llvm-tools-preview --toolchain 1.97
+rustup component add llvm-tools-preview --toolchain 1.100
 just coverage
 ```
 

@@ -10,9 +10,9 @@
 use esp_agent::{Conversation, Embedder, Model};
 use esp_backtrace as _;
 use esp_hal::main;
-use esp_println::{print, println};
 use example_common::board::{self, PROMPT};
 use example_common::console::{self, LineEditor};
+use example_common::{print, println};
 use log::info;
 
 use crate::home::Home;

@@ -4,11 +4,11 @@ use esp_hal::Blocking;
 use esp_hal::clock::CpuClock;
 use esp_hal::delay::Delay;
 use esp_hal::peripherals::FLASH;
-use esp_hal::uart::{Config as UartConfig, Uart};
-use esp_hal::usb::usb_serial_jtag::UsbSerialJtag;
-use esp_println::{Printer, print, println};
+use esp_hal::uart::{Config as UartConfig, Uart, UartRx};
+use esp_hal::usb::usb_serial_jtag::{Config as UsbConfig, UsbSerialJtag, UsbSerialJtagRx};
 
 use crate::console::{Event, LineEditor, SubmittedLine};
+use crate::output;
 
 /// Text printed before the user types a line.
 pub const PROMPT: &str = "> ";
@@ -18,15 +18,15 @@ const POLL_INTERVAL_US: u32 = 500;
 
 /// Both serial inputs the console listens on.
 ///
-/// `esp-println` writes to the USB Serial/JTAG port when a USB host is attached and to UART0
-/// otherwise, so input is accepted from both and replies go out through whichever is active.
+/// The user may type on UART0 or on the USB Serial/JTAG port, so input is accepted from both,
+/// and [`print!`](crate::print) writes replies to both.
 pub struct SerialInput<'d> {
-    usb: UsbSerialJtag<'d, Blocking>,
-    uart: Uart<'d, Blocking>,
+    usb: UsbSerialJtagRx<'d, Blocking>,
+    uart: UartRx<'d, Blocking>,
     delay: Delay,
 }
 
-/// Initializes the logger, the chip at its maximum clock, the heap, and both serial inputs.
+/// Initializes the chip at its maximum clock, the heap, both serial ports, and the logger.
 ///
 /// Call it once, first thing in the entry point of a binary: it takes the peripherals and
 /// registers the global heap.
@@ -39,8 +39,6 @@ pub fn init_serial() -> SerialInput<'static> {
 ///
 /// Call it once, first thing in the entry point of a binary, instead of [`init_serial`].
 pub fn init_board() -> (SerialInput<'static>, FLASH<'static>) {
-    esp_println::logger::init_logger_from_env();
-
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
     let peripherals = esp_hal::init(config);
     let flash = peripherals.FLASH;
@@ -61,29 +59,53 @@ pub fn init_board() -> (SerialInput<'static>, FLASH<'static>) {
         let _gpio37 = peripherals.GPIO37;
     }
 
+    // The reclaimed RAM of the ESP32-S3 holds at most 65552 bytes, so a second region in the
+    // main RAM brings the heap to the same size as on the other chips.
     #[cfg(feature = "esp32s3")]
-    esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: 73744);
+    {
+        esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: 65552);
+        esp_alloc::heap_allocator!(size: 8192);
+    }
     #[cfg(not(feature = "esp32s3"))]
     esp_alloc::heap_allocator!(size: 73744);
 
-    // Only the receive side of UART0 is claimed: transmission stays with `esp-println`.
-    // Each chip routes U0RXD to its own default pin.
+    // Each chip routes U0TXD and U0RXD to its own default pins.
     #[cfg(feature = "esp32c5")]
-    let uart_rx = peripherals.GPIO12;
+    let (uart_tx, uart_rx) = (peripherals.GPIO11, peripherals.GPIO12);
     #[cfg(feature = "esp32c6")]
-    let uart_rx = peripherals.GPIO17;
+    let (uart_tx, uart_rx) = (peripherals.GPIO16, peripherals.GPIO17);
     #[cfg(feature = "esp32p4")]
-    let uart_rx = peripherals.GPIO38;
+    let (uart_tx, uart_rx) = (peripherals.GPIO37, peripherals.GPIO38);
     #[cfg(feature = "esp32s3")]
-    let uart_rx = peripherals.GPIO44;
+    let (uart_tx, uart_rx) = (peripherals.GPIO43, peripherals.GPIO44);
     #[cfg(feature = "esp32s31")]
-    let uart_rx = peripherals.GPIO59;
-    let uart = Uart::new(peripherals.UART0, UartConfig::default())
+    let (uart_tx, uart_rx) = (peripherals.GPIO58, peripherals.GPIO59);
+    let (uart_rx, uart_tx) = Uart::new(peripherals.UART0, UartConfig::default())
         .expect("the default UART configuration is valid")
-        .with_rx(uart_rx);
+        .with_tx(uart_tx)
+        .with_rx(uart_rx)
+        .split();
+
+    // The D+ and D- pins of the PHY that the USB Serial/JTAG controller uses by default.
+    #[cfg(feature = "esp32c5")]
+    let (usb_dp, usb_dm) = (peripherals.GPIO14, peripherals.GPIO13);
+    #[cfg(feature = "esp32c6")]
+    let (usb_dp, usb_dm) = (peripherals.GPIO13, peripherals.GPIO12);
+    #[cfg(feature = "esp32p4")]
+    let (usb_dp, usb_dm) = (peripherals.GPIO25, peripherals.GPIO24);
+    #[cfg(feature = "esp32s3")]
+    let (usb_dp, usb_dm) = (peripherals.GPIO20, peripherals.GPIO19);
+    #[cfg(feature = "esp32s31")]
+    let (usb_dp, usb_dm) = (peripherals.GPIO34, peripherals.GPIO33);
+    let (usb_rx, usb_tx) =
+        UsbSerialJtag::new(peripherals.USB_DEVICE, usb_dp, usb_dm, UsbConfig::default())
+            .expect("USB Serial/JTAG uses the default pins")
+            .split();
+
+    output::init(usb_tx, uart_tx);
     let input = SerialInput {
-        usb: UsbSerialJtag::new(peripherals.USB_DEVICE),
-        uart,
+        usb: usb_rx,
+        uart: uart_rx,
         delay: Delay::new(),
     };
     (input, flash)
@@ -98,11 +120,11 @@ pub fn read_line(input: &mut SerialInput<'_>, editor: &mut LineEditor) -> Submit
         };
         match editor.push(byte) {
             Event::Ignored => {}
-            Event::Echo(byte) => Printer::write_bytes(&[byte]),
-            Event::Erase => Printer::write_bytes(b"\x08 \x08"),
-            Event::Kill => print!("\r\x1b[K{PROMPT}"),
+            Event::Echo(byte) => output::write_bytes(&[byte]),
+            Event::Erase => output::write_bytes(b"\x08 \x08"),
+            Event::Kill => crate::print!("\r\x1b[K{PROMPT}"),
             Event::Submit => {
-                println!();
+                crate::println!();
                 return editor.take_line();
             }
         }
@@ -111,11 +133,10 @@ pub fn read_line(input: &mut SerialInput<'_>, editor: &mut LineEditor) -> Submit
 
 /// Returns the next received byte from either serial port, if one is waiting.
 fn read_byte(input: &mut SerialInput<'_>) -> Option<u8> {
-    if let Ok(byte) = input.usb.read_byte() {
-        return Some(byte);
-    }
     let mut byte = [0u8; 1];
-    if input.uart.read_ready() && matches!(input.uart.read(&mut byte), Ok(1)) {
+    if matches!(input.usb.read_buffered(&mut byte), Ok(1))
+        || matches!(input.uart.read_buffered(&mut byte), Ok(1))
+    {
         return Some(byte[0]);
     }
     None

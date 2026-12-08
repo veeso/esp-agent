@@ -39,7 +39,7 @@ Keep the library chip-agnostic: it must not depend on `esp-hal` or other chip
 crates, enable chip features, or emit linker configuration. Chip setup, linker
 scripts, and the heap belong to the firmware that uses the library.
 
-The toolchain is the espup `esp` toolchain 1.97.0.0 with edition 2024. Keep
+The toolchain is the espup `esp` toolchain 1.100.0.0 with edition 2024. Keep
 `rust-toolchain.toml`, the `version:` input of `esp-rs/xtensa-toolchain` in
 `.github/workflows/ci.yml`, and `workspace.package.rust-version` in the root
 `Cargo.toml` synchronized.
@@ -50,7 +50,7 @@ member inherits it. Members declare only what is specific to them, such as
 `name`, `description`, `categories`, and `keywords`.
 
 The library also builds and tests on regular computers with the standard Rust
-toolchain 1.97, through `just build_host` and `just test`. Keep `host_toolchain`
+toolchain 1.100, through `just build_host` and `just test`. Keep `host_toolchain`
 in `just/build.just` and `RUSTUP_TOOLCHAIN` of the `host` job in
 `.github/workflows/ci.yml` and of the `benchmark` job in
 `.github/workflows/benchmark.yml` equal to `workspace.package.rust-version`. Library code must
@@ -124,11 +124,13 @@ keep building for the host target as well as for every supported chip.
     `partitions.csv`.
   - `examples/common/` is the `example-common` library crate: `src/board.rs` for
     board initialization, `src/console.rs` for the sans-IO serial console,
-    `src/corpus.rs` and `src/results.rs` for the search demos. `model/` holds the
-    potion-2M model downloaded by `just download_test_model` (it is not tracked),
+    `src/output.rs` for the `print!` and `println!` macros and the `esp-log`
+    logger, which write to both UART0 and USB Serial/JTAG, and `src/corpus.rs` and
+    `src/results.rs` for the search demos. `model/` holds the potion-2M model
+    downloaded by `just download_test_model` (it is not tracked), and
     `linker/build.rs` is the build script every example points to with `build =
-    "../common/linker/build.rs"`, and `linker/ld/<chip>/` holds the linker scripts of
-    each RISC-V chip, copied from esp-hal with a 16 MB `ROM` region.
+    "../common/linker/build.rs"`. It links with the `linkall.x` that
+    `esp-bootloader-esp-idf` renders for the chip.
 - Use `module_name.rs`; never introduce `mod.rs`.
 
 - `docs/` contains the mdBook website. Pages in `docs/src/` include code from
@@ -161,11 +163,11 @@ documents.
 - The S3 builds for `xtensa-esp32s3-none-elf`, the default target in
   `.cargo/config.toml`. The S31 and the P4 build for
   `riscv32imafc-unknown-none-elf`, the C5 and the C6 for
-  `riscv32imac-unknown-none-elf`. Because targets are shared, `build.rs` picks
-  the linker scripts from the chip feature.
-- When adding a chip, add its feature to `example-common` and to each example that supports it, its `linker/ld/<chip>/` scripts, the UART0
-  receive pin in `src/board.rs`, its `just` recipes, the CI `quality` matrix
-  entry, and its rows in `README.md` and `docs/src/boards.md`.
+  `riscv32imac-unknown-none-elf`.
+- When adding a chip, add its feature to `example-common` and to each example
+  that supports it, its UART0 and USB Serial/JTAG pins in `src/board.rs`, its
+  `just` recipes, the CI `quality` matrix entry, and its rows in `README.md`
+  and `docs/src/boards.md`.
 - Check the `generator parameters:` comments in the `src/main.rs` of each example before
   changing code that depends on selected generation options.
 - Avoid `std`; use `core` and embedded-friendly crates.
@@ -178,8 +180,11 @@ documents.
   linked "Additional configuration" sections for the enabled Espressif crates
   document crate-specific variables; keep project-specific defaults in `[env]`
   instead of hard-coding them in source.
-- Logging uses `log` and `esp-println`; the default filter is `ESP_LOG=info` in
-  `.cargo/config.toml` and can be overridden from the environment.
+- Logging uses `log` and `esp-log`; the default filter is `ESP_LOG=info` in
+  `.cargo/config.toml` and can be overridden from the environment at build
+  time. Console text goes through the `print!` and `println!` macros of
+  `example-common`. Never add `esp-println` or `esp-storage`: both are
+  deprecated.
 - `just run_s3` and `just run_s31` flash the board and open the monitor through
   the `espflash` runner in `.cargo/config.toml`. `just run_c5`, `just run_c6`,
   and `just run_p4` pass their runner with `--config`, because they share a
@@ -271,8 +276,8 @@ cap in tracked project files.
 
 The local recipes expect:
 
-- espup with the `esp` toolchain 1.97.0.0, and rustup.
-- The standard Rust toolchain 1.97 (`rustup toolchain install 1.97`).
+- espup with the `esp` toolchain 1.100.0.0, and rustup.
+- The standard Rust toolchain 1.100 (`rustup toolchain install 1.100`).
 - espflash 4.6.0 or newer.
 - just.
 - mdBook 0.5.4 and mdbook-mermaid 0.17.1 (`cargo install mdbook-mermaid
@@ -280,7 +285,7 @@ The local recipes expect:
   are generated by `mdbook-mermaid install docs`; do not edit them.
 - dprint 0.56.1 and nightly rustfmt.
 - cargo-deny.
-- cargo-llvm-cov and the `llvm-tools-preview` component of Rust 1.97.
+- cargo-llvm-cov and the `llvm-tools-preview` component of Rust 1.100.
 - TruffleHog.
 - git-cliff.
 - zizmor for workflow changes.
