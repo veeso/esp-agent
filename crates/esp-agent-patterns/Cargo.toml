@@ -4,10 +4,10 @@ version.workspace = true
 edition.workspace = true
 homepage.workspace = true
 license.workspace = true
-readme = "../../README.md"
+readme = "README.md"
 repository.workspace = true
 rust-version.workspace = true
-description = "Pattern rules shared by esp-agent and its macros"
+description = "Pattern rules shared by esp-agent-turns and its macros"
 
 [lints.clippy]
 missing_errors_doc = "warn"

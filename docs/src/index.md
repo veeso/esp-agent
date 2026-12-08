@@ -12,16 +12,23 @@ firmware embeds the model and keeps its inputs and results on the chip.
 
 - `Embedder` turns text into vectors on the chip.
 - `Knowledge` stores each vector with its original text and an application payload.
-- `Agent::prompt` finds the stored texts closest to a query. `Agent::turn` uses
-  a handler you provide to run a command and can keep context for a follow-up.
+- `Agent::prompt` finds the stored texts closest to a query.
+- `Conversation::turn` uses a handler you provide to run a command and can keep
+  context for a follow-up.
+
+The library is split into [crates](crates.md) by layer, and `esp-agent`
+re-exports them, so firmware needs only this one dependency. Turns are behind
+the `turns` [feature flag](crates.md#feature-flags).
 
 ## Quick start
 
-Add the library to your firmware as a Git dependency.
+With this repository checked out next to your firmware crate, add the following
+dependency to the firmware manifest. Embedding and search need no feature
+flags. Add `features = ["turns"]` to also hold conversations.
 
 ```toml
 [dependencies]
-esp-agent = "0.5"
+esp-agent = { path = "../esp-agent/crates/esp-agent" }
 ```
 
 [Download a model](models.md#download-a-model) into `model/` in your firmware
@@ -52,17 +59,17 @@ let agent = Agent::new(POTION, &knowledge).expect("the store is embedded with PO
 let best = agent.prompt("Which city is France's capital?", 1);
 ```
 
-To handle commands, enable conversation memory and pass your `TurnHandler`
-implementation as `home`. The [Turns](turns.md) guide shows a complete handler,
-and the [turn macros](reference/turn-macros.md) declare devices and commands
-instead of writing one.
+To handle commands, build a `Conversation` with memory and pass your
+`TurnHandler` implementation as `home`. A conversation needs no knowledge store.
+The [Turns](turns.md) guide shows a complete handler, and the
+[turn macros](reference/turn-macros.md) declare devices and commands instead of
+writing one.
 
 ```rust
-let mut agent = Agent::builder(POTION, &knowledge)
-    .context(2)
-    .build()
-    .expect("the store is embedded with POTION");
-let outcome = agent.turn("Turn on the lamp", 0.20, &mut home);
+use esp_agent::{Conversation, Embedder};
+
+let mut conversation = Conversation::builder(Embedder::new(POTION)).context(2).build();
+let outcome = conversation.turn("Turn on the lamp", 0.20, &mut home);
 ```
 
 ## Firmware requirements

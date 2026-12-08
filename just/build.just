@@ -30,7 +30,7 @@ host_toolchain := "1.97"
 host_cargo := "cargo +" + host_toolchain
 
 # Library packages that build and test on regular computers.
-host_packages := "--package esp-agent --package esp-agent-macros --package esp-agent-pack --package esp-agent-patterns"
+host_packages := "--package esp-agent --package esp-agent-model --package esp-agent-model-macros --package esp-agent-pack --package esp-agent-patterns --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros"
 
 # Folder the example firmware and the tests embed the model from.
 example_model_dir := "examples/common/model"

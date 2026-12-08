@@ -49,7 +49,7 @@ esp32s31 = [
 ]
 
 [dependencies]
-esp-agent = { workspace = true }
+esp-agent = { workspace = true, features = ["turns"] }
 esp-backtrace = { workspace = true, features = ["panic-handler", "println"] }
 esp-bootloader-esp-idf = { workspace = true, features = ["log-04"] }
 esp-hal = { workspace = true, features = ["log-04"] }

@@ -21,6 +21,12 @@ fn downstream_macro_expansion() {
         &root.join("vocabulary-reexport"),
         &target,
     );
+    for (enabled, disabled) in [
+        ("esp-agent", "esp-agent-turns"),
+        ("esp-agent-turns", "esp-agent"),
+    ] {
+        derive_with_an_optional_dependency(&root.join(enabled), &target, enabled, disabled);
+    }
     suite.close().expect("remove downstream test directory");
 }
 
@@ -47,7 +53,7 @@ fn write_consumer(root: &Path, source: &str) {
         root.join("Cargo.toml"),
         format!(
             "[package]\nname = \"diagnostic-test\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
-             [dependencies]\nesp-agent = {{ path = {library_path} }}\n"
+             [dependencies]\nesp-agent = {{ path = {library_path}, features = [\"turns\"] }}\n"
         ),
     )
     .unwrap();
@@ -103,7 +109,7 @@ fn invalid_header_points_at_the_folder_literal(root: &Path, target: &Path) {
     fs::create_dir(&folder).unwrap();
     fs::write(
         folder.join("tokenizer.json"),
-        include_bytes!("fixtures/tiny-2d/tokenizer.json"),
+        include_bytes!("../../esp-agent-model/tests/fixtures/tiny-2d/tokenizer.json"),
     )
     .unwrap();
     let header = br#"{"embedding":4}"#;
@@ -148,7 +154,7 @@ fn vocabulary_compiles_through_a_reexport_without_a_direct_dependency(root: &Pat
         root.join("sdk/Cargo.toml"),
         format!(
             "[package]\nname = \"sdk\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
-             [dependencies]\nesp-agent = {{ path = {library_path} }}\n"
+             [dependencies]\nesp-agent = {{ path = {library_path}, features = [\"turns\"] }}\n"
         ),
     )
     .unwrap();
@@ -183,4 +189,50 @@ pub static ITALIAN: Vocabulary<Action> = vocabulary! {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{case}\n{stdout}\n{stderr}");
+}
+
+fn derive_with_an_optional_dependency(root: &Path, target: &Path, enabled: &str, disabled: &str) {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let enabled_path = serde_json::to_string(&crates.join(enabled)).unwrap();
+    let disabled_path = serde_json::to_string(&crates.join(disabled)).unwrap();
+    let features = if enabled == "esp-agent" {
+        r#", features = ["turns"]"#
+    } else {
+        ""
+    };
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        format!(
+            r#"[package]
+name = "optional-dependency-test"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+api = {{ package = "{enabled}", path = {enabled_path}{features} }}
+alternate = {{ package = "{disabled}", path = {disabled_path}, optional = true }}
+"#
+        ),
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/lib.rs"),
+        r#"#![no_std]
+#[derive(api::TurnCommands)]
+#[commands(crate = ::api)]
+pub enum Action {
+    #[command("turn on {target}")]
+    TurnOn,
+}
+"#,
+    )
+    .unwrap();
+    let output = check_consumer(root, target);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "{enabled} with {disabled} disabled\n{stdout}\n{stderr}"
+    );
 }

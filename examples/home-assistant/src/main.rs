@@ -7,7 +7,7 @@
 )]
 #![deny(clippy::large_stack_frames)]
 
-use esp_agent::{Agent, Embedder, Knowledge, Model};
+use esp_agent::{Conversation, Embedder, Model};
 use esp_backtrace as _;
 use esp_hal::main;
 use esp_println::{print, println};
@@ -29,7 +29,7 @@ esp_bootloader_esp_idf::esp_app_desc!();
 /// from flash. The path is relative to this crate.
 static POTION: Model = esp_agent::model!("../common/model");
 
-/// How many lamps the agent remembers or offers in one question.
+/// How many lamps the conversation remembers or offers in one question.
 const CONTEXT_TARGETS: usize = 2;
 
 #[allow(
@@ -44,14 +44,12 @@ fn main() -> ! {
     let mut input = board::init_serial();
 
     // ANCHOR: agent_setup
-    // Commands come from the vocabulary of the action, so the store holds no texts.
-    let knowledge = Knowledge::<home::Action>::new(Embedder::new(POTION));
-    let mut agent = Agent::builder(POTION, &knowledge)
+    // Commands come from the vocabulary of the action, ranked by the embedder.
+    let mut conversation = Conversation::builder(Embedder::new(POTION))
         .context(CONTEXT_TARGETS)
-        .build()
-        .expect("the store is embedded with POTION");
+        .build();
     // ANCHOR_END: agent_setup
-    info!("the agent ranks the command phrases of the home");
+    info!("the conversation ranks the command phrases of the home");
 
     println!();
     println!("Control two simulated lamps: the desk lamp and the floor lamp.");
@@ -73,7 +71,7 @@ fn main() -> ! {
     loop {
         print!("{PROMPT}");
         let line = board::read_line(&mut input, &mut editor);
-        if let Some(reply) = home.respond(&mut agent, &line) {
+        if let Some(reply) = home.respond(&mut conversation, &line) {
             println!("{reply}");
         }
     }

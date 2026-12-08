@@ -1,0 +1,40 @@
+[package]
+name = "esp-agent-retrieval"
+version.workspace = true
+categories = [
+  "artificial-intelligence",
+  "embedded",
+  "no-std",
+  "text-processing",
+]
+edition.workspace = true
+exclude = ["/tests"]
+homepage.workspace = true
+keywords = [
+  "bare-metal",
+  "embeddings",
+  "esp32",
+  "semantic-search",
+  "vector-search",
+]
+license.workspace = true
+readme = "README.md"
+repository.workspace = true
+rust-version.workspace = true
+description = "On-device semantic search for esp-agent: vector index, knowledge store, and prompt agent for bare-metal ESP32 chips"
+
+[dependencies]
+esp-agent-model = { workspace = true }
+# Cosine similarity in the index (no_std).
+libm = { workspace = true }
+
+[dev-dependencies]
+esp-agent-pack = { workspace = true }
+
+[lints.clippy]
+missing_errors_doc = "warn"
+missing_panics_doc = "warn"
+
+[lints.rust]
+missing_debug_implementations = "warn"
+missing_docs = "warn"

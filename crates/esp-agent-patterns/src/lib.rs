@@ -1,8 +1,8 @@
-//! The rules of command patterns, shared by `esp-agent` and its macros.
+//! The rules of command patterns, shared by `esp-agent-turns` and its macros.
 //!
-//! This crate is an internal part of `esp-agent`: depend on that crate instead. Its items
-//! can change in any release. It exists so that patterns checked while the firmware
-//! compiles and patterns checked while it runs follow one implementation.
+//! This crate is an internal part of `esp-agent`: depend on `esp-agent` or `esp-agent-turns`
+//! instead. Its items can change in any release. It exists so that patterns checked while
+//! the firmware compiles and patterns checked while it runs follow one implementation.
 //!
 //! A pattern is made of literals and `{name}` captures, with `{{` and `}}` for literal
 //! braces. Every allocation made here is a fallible reservation, so a caller that parses

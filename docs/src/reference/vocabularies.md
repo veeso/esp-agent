@@ -20,7 +20,7 @@ CLAUSE := explicit ["pattern", ..] | previous ["phrase", ..]
 ```
 
 ```rust
-{{#include ../../../crates/esp-agent/tests/support/italian_vocabulary.rs:italian}}
+{{#include ../../../crates/esp-agent-turns/tests/support/italian_vocabulary.rs:italian}}
 ```
 
 | Clause     | Needs                | Selector                   |
@@ -73,7 +73,7 @@ question. It still needs at least one entry. See [Cancel phrases](#cancel-phrase
 
 A cancel phrase is plain text, with no captures and no braces. It matches the
 whole input with the same trimming and ASCII case folding as other phrases, so
-“ NEVER MIND!? ” matches `"never mind"`. The agent asks for a cancel before it
+“ NEVER MIND!? ” matches `"never mind"`. The conversation asks for a cancel before it
 parses, so a cancel phrase wins over a command phrase with the same text. The
 [Turns](../turns.md#cancel-phrases) guide describes what a cancel does.
 
@@ -127,14 +127,14 @@ and `previous` forbids it.
   cancel phrases from the next turn on. Wording from the old vocabulary can
   still qualify as a paraphrase of an active command at the chosen threshold.
 - `CommandHandler::with_cancel(hook)` runs a `FnMut(Option<T>)` closure on each
-  cancel, with the action of the dropped question. The agent has already dropped
+  cancel, with the action of the dropped question. The conversation has already dropped
   its question, so the closure cleans up only state the firmware owns.
 - `CommandHandler::new` and `CommandHandler::set_vocabulary` take
   `impl Into<ActiveVocabulary<T>>`, so they accept a `Vocabulary<T>` or a
   `RuntimeVocabulary<T>`.
 
-The agent keeps the remembered targets and any pending question across a switch,
-because the memory belongs to the `Agent` and not to the handler. A question
+The conversation keeps the remembered targets and any pending question across a switch,
+because the memory belongs to the `Conversation` and not to the handler. A question
 asked in English can be answered after the switch.
 
 A handwritten `TurnHandler` can offer the same: store a `Vocabulary<T>`, or an
