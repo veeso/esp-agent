@@ -26,29 +26,35 @@
 //! * [`esp-agent-model`](esp_agent_model) opens a model and embeds text: [`Model`],
 //!   [`Embedder`], [`WordPieceTokenizer`], [`Scratch`], and [`model!`].
 //! * [`esp-agent-retrieval`](esp_agent_retrieval) searches stored texts: [`Knowledge`],
-//!   [`Index`], and [`Agent`].
+//!   [`Index`], and [`Agent`]. It is re-exported with the `search` feature, which is on
+//!   by default.
 //! * [`esp-agent-turns`](esp_agent_turns) holds conversations: [`Conversation`], the
 //!   catalogs, the vocabularies, and the turn macros. It is re-exported only with the
 //!   `turns` feature.
 //!
 //! Retrieval and turns both build on the model crate. Firmware can use either one
 //! independently or combine them, with a different type for search payloads and
-//! command actions. Depend directly on the layer crates you need to use a subset
-//! of the facade.
+//! command actions. To use a subset of the facade, pick one of the feature sets below,
+//! or depend directly on the layer crates you need.
 //!
 //! # Feature flags
 //!
-//! | name    | description                                                             | default |
-//! |---------|-------------------------------------------------------------------------|---------|
-//! | `turns` | Re-export `esp-agent-turns`: conversations, catalogs, and vocabularies. |         |
+//! | name     | description                                                                    | default |
+//! |----------|--------------------------------------------------------------------------------|---------|
+//! | `search` | Re-export `esp-agent-retrieval`: knowledge stores, indexes, and search agents. | ✔       |
+//! | `turns`  | Re-export `esp-agent-turns`: conversations, catalogs, and vocabularies.        |         |
 //!
-//! Without `turns`, the facade holds only the model and retrieval layers, and the turn
-//! crate is not compiled. Enable it to hold conversations:
+//! The model layer is always available. These are the four configurations and their
+//! Cargo settings:
 //!
-//! ```toml
-//! [dependencies]
-//! esp-agent = { version = "0.6", features = ["turns"] }
-//! ```
+//! | Configuration | Cargo setting                                                                     | Exposes                  |
+//! |---------------|-----------------------------------------------------------------------------------|--------------------------|
+//! | default       | `esp-agent = "0.6"`                                                               | model and search         |
+//! | minimal       | `esp-agent = { version = "0.6", default-features = false }`                       | model                    |
+//! | turns only    | `esp-agent = { version = "0.6", default-features = false, features = ["turns"] }` | model and turns          |
+//! | combined      | `esp-agent = { version = "0.6", features = ["turns"] }`                           | model, search, and turns |
+//!
+//! A layer whose feature is off is not compiled.
 //!
 //! # Embedding a model
 //!
@@ -83,6 +89,8 @@
 //! ```
 //!
 //! # Searching stored texts
+//!
+//! This section needs the `search` feature, which is on by default.
 //!
 //! A [`Knowledge`] store pairs an [`Embedder`] with an [`Index`]. It holds texts with a
 //! payload each, and any number of [`Agent`]s can borrow it. An agent takes the same
@@ -249,6 +257,9 @@
 //! allocates only if the scratch or hits vector needs to grow. Reserving room for `k`
 //! hits covers any search returning up to `k` entries. Use [`Knowledge::text`] to borrow
 //! the original text at a hit's insertion position.
+//!
+//! [`Index::search_into`], [`Agent::search_with`], and [`Knowledge::text`] need the
+//! `search` feature, while the tokenizer and embedder calls work in every configuration.
 #![no_std]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://esp-agent.veeso.dev/logo-200.png")]
@@ -258,6 +269,8 @@ pub use esp_agent_model::{
     Embedder, EmbedderConfig, Model, ModelError, Scratch, WordPieceTokenizer, cosine_similarity,
     model, normalize,
 };
+#[cfg(feature = "search")]
+#[cfg_attr(docsrs, doc(cfg(feature = "search")))]
 #[doc(inline)]
 pub use esp_agent_retrieval::{Agent, AgentError, Hit, Index, Knowledge, TextHit};
 /// Support items for the turn macros and `#[derive(TurnCommands)]`, which name this crate

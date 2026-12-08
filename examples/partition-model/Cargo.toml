@@ -21,9 +21,9 @@ esp32s3 = [
 ]
 
 [dependencies]
-esp-agent = { workspace = true }
+esp-agent = { workspace = true, features = ["search"] }
 esp-backtrace = { workspace = true, features = ["log-04", "panic-handler"] }
 esp-bootloader-esp-idf = { workspace = true, features = ["log-04", "unstable-hal"] }
 esp-hal = { workspace = true, features = ["log-04"] }
-example-common = { workspace = true }
+example-common = { workspace = true, features = ["search"] }
 log = { workspace = true }

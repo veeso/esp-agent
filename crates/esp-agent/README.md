@@ -31,9 +31,10 @@ structured responses within resource budgets set by firmware.
   [home assistant example](https://esp-agent.veeso.dev/turns.html#example-with-the-home-assistant)
   shows how to clarify which lamp the user means and resolve “it” in a follow-up.
 
-The `esp-agent` facade re-exports the model and retrieval crates by default.
-Enable `turns` to add conversations. You can also depend directly on the
-layers you need. Retrieval and conversations share the model layer and can be
+The `esp-agent` facade always re-exports the model crate, and the retrieval
+crate through its default `search` feature. Enable `turns` to add
+conversations, or turn off default features to leave search out. You can
+also depend directly on the layers you need. Retrieval and conversations share the model layer and can be
 used independently or together. See the [crate guide](https://esp-agent.veeso.dev/crates.html).
 
 Each firmware chooses which [static embedding models](#embedding-models) to
@@ -48,13 +49,31 @@ to choosing a model, searching stored texts, and handling conversation turns.
 ## Use it as a library
 
 With this repository checked out next to your firmware crate, add the following
-dependency to the firmware manifest. Embedding and search need no feature
-flags. Add `features = ["turns"]` to also hold conversations.
+dependency to the firmware manifest. Embedding and search, through the default
+`search` feature, need no extra settings. Add `features = ["turns"]` to also
+hold conversations.
 
 ```toml
 [dependencies]
 esp-agent = { path = "../esp-agent/crates/esp-agent" }
 ```
+
+To embed text only, leave search out:
+
+```toml
+[dependencies]
+esp-agent = { path = "../esp-agent/crates/esp-agent", default-features = false }
+```
+
+To recognize commands without search, add the `turns` feature to that setting:
+
+```toml
+[dependencies]
+esp-agent = { path = "../esp-agent/crates/esp-agent", default-features = false, features = ["turns"] }
+```
+
+The [configuration guide](https://esp-agent.veeso.dev/crates.html#choosing-a-configuration)
+lists every setting.
 
 Then embed text from your firmware:
 

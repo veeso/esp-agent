@@ -5,7 +5,7 @@ stores texts with a payload each, embeds them with a static embedding model,
 and searches them for the stored texts closest in meaning to a query.
 
 It is the retrieval layer of [`esp-agent`](https://crates.io/crates/esp-agent),
-which re-exports everything here, and it builds on
+which re-exports everything here with its default `search` feature, and it builds on
 `esp-agent-model`. Depend on it
 directly when firmware needs search but no conversation turns. Read the
 [documentation website](https://esp-agent.veeso.dev) for guides.

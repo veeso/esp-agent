@@ -39,6 +39,44 @@ clippy_p4 args="": download_test_model
 [group('code-check')]
 clippy args="": (clippy_s3 args) (clippy_s31 args) (clippy_c5 args) (clippy_c6 args) (clippy_p4 args)
 
+# Facade feature sets the feature checks cover: minimal, default, turns-only, and combined.
+[private]
+_clippy_features cargo flags args:
+  #!/usr/bin/env bash
+  set -euo pipefail
+  for features in "--no-default-features" "" "--no-default-features --features turns" "--features turns"; do
+    echo "esp-agent: ${features:-default features}"
+    {{ cargo }} clippy --locked --package esp-agent {{ flags }} $features {{ args }}
+  done
+
+# Run Clippy for each facade feature set and its tests on this computer with the standard Rust toolchain.
+[group('code-check')]
+clippy_features_host args="": download_test_model (_clippy_features host_cargo "--all-targets --target host-tuple" args)
+
+# Run Clippy for each facade feature set for the ESP32-S3.
+[group('code-check')]
+clippy_features_s3 args="": (_clippy_features "cargo" "--lib" args)
+
+# Run Clippy for each facade feature set for the ESP32-S31.
+[group('code-check')]
+clippy_features_s31 args="": (_clippy_features "cargo" ("--lib " + s31_target) args)
+
+# Run Clippy for each facade feature set for the ESP32-C5.
+[group('code-check')]
+clippy_features_c5 args="": (_clippy_features "cargo" ("--lib " + c5_target) args)
+
+# Run Clippy for each facade feature set for the ESP32-C6.
+[group('code-check')]
+clippy_features_c6 args="": (_clippy_features "cargo" ("--lib " + c6_target) args)
+
+# Run Clippy for each facade feature set for the ESP32-P4.
+[group('code-check')]
+clippy_features_p4 args="": (_clippy_features "cargo" ("--lib " + p4_target) args)
+
+# Run Clippy for each facade feature set on this computer and for every supported chip.
+[group('code-check')]
+clippy_features args="": (clippy_features_host args) (clippy_features_s3 args) (clippy_features_s31 args) (clippy_features_c5 args) (clippy_features_c6 args) (clippy_features_p4 args)
+
 # Run Clippy for the benchmarks on this computer with the standard Rust toolchain.
 [group('code-check')]
 clippy_bench args="": download_test_model
@@ -115,6 +153,7 @@ setup_githooks:
 check:
   just fmt_check
   just clippy "-- -D warnings"
+  just clippy_features "-- -D warnings"
   just doc
   just build_host
   just clippy_bench "-- -D warnings"

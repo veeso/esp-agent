@@ -1,8 +1,9 @@
 //! On-device semantic search for `esp-agent` on bare-metal ESP32 chips.
 //!
 //! The crate stores texts by meaning and searches them for the ones closest to a query. It
-//! is the retrieval layer of [`esp-agent`](https://docs.rs/esp-agent) and builds on the
-//! embedder of [`esp-agent-model`](https://docs.rs/esp-agent-model).
+//! is the retrieval layer of [`esp-agent`](https://docs.rs/esp-agent), which re-exports it
+//! with its default `search` feature, and builds on the embedder of
+//! [`esp-agent-model`](https://docs.rs/esp-agent-model).
 //!
 //! # Searching stored texts
 //!

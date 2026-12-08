@@ -19,12 +19,13 @@ rust-version.workspace = true
 description = "Bare-metal no_std local agent for ESP32 chips (S3, S31, C5, C6, P4): on-device semantic search and command recognition with static embedding models"
 
 [features]
-default = []
+default = ["search"]
+search = ["dep:esp-agent-retrieval"]
 turns = ["dep:esp-agent-turns"]
 
 [dependencies]
 esp-agent-model = { workspace = true }
-esp-agent-retrieval = { workspace = true }
+esp-agent-retrieval = { workspace = true, optional = true }
 esp-agent-turns = { workspace = true, optional = true }
 
 [dev-dependencies]
@@ -34,11 +35,15 @@ tempfile = { workspace = true }
 
 [[test]]
 name = "cross_layer"
-required-features = ["turns"]
+required-features = ["search", "turns"]
 
 [[test]]
 name = "home_assistant"
 required-features = ["turns"]
+
+[[test]]
+name = "potion"
+required-features = ["search"]
 
 [[test]]
 name = "typos"

@@ -25,14 +25,18 @@ controls which actions it makes available.
   firmware. The [home assistant example](turns.md#example-with-the-home-assistant)
   clarifies which lamp to control and resolves “it” in a follow-up.
 
-The `esp-agent` facade exposes embeddings and search by default. Enable the
-`turns` feature to add conversations, or [depend on the layer crates directly](crates.md#depending-on-layers-directly).
+The `esp-agent` facade exposes embeddings, and search through its default
+`search` feature. Enable the `turns` feature to add conversations, turn off
+default features to leave search out, or [choose another configuration](crates.md#choosing-a-configuration).
+You can also [depend on the layer crates directly](crates.md#depending-on-layers-directly).
 
 ## Quick start
 
 With this repository checked out next to your firmware crate, add the following
-dependency to the firmware manifest. Embedding and search need no feature
-flags. Add `features = ["turns"]` to also hold conversations.
+dependency to the firmware manifest. Embedding and search, through the default
+`search` feature, need no extra settings. Add `features = ["turns"]` to also
+hold conversations. [Choosing a configuration](crates.md#choosing-a-configuration)
+lists the other settings.
 
 ```toml
 [dependencies]

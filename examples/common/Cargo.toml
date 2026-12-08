@@ -15,6 +15,7 @@ esp32c6 = ["esp-alloc/esp32c6", "esp-hal/esp32c6", "esp-hal/unstable"]
 esp32p4 = ["esp-alloc/esp32p4", "esp-hal/esp32p4", "esp-hal/unstable"]
 esp32s3 = ["esp-alloc/esp32s3", "esp-hal/esp32s3", "esp-hal/unstable"]
 esp32s31 = ["esp-alloc/esp32s31", "esp-hal/esp32s31", "esp-hal/unstable"]
+search = ["esp-agent/search"]
 
 [dependencies]
 critical-section = { workspace = true }

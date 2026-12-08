@@ -3,6 +3,14 @@
 Semantic search finds the stored texts closest in meaning to a query. The
 firmware embeds the texts, embeds the query, and ranks the results on the chip.
 
+Search is behind the `search` [feature flag](crates.md#feature-flags) of
+`esp-agent`, which is on by default:
+
+```toml
+[dependencies]
+esp-agent = { path = "../esp-agent/crates/esp-agent" }
+```
+
 ## What it is good for
 
 - Look up an answer in an offline FAQ or manual.

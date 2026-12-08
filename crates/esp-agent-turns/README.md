@@ -8,7 +8,7 @@ device words. A static embedding model ranks command phrases by meaning when
 the user paraphrases a command.
 
 It is the turn layer of [`esp-agent`](https://crates.io/crates/esp-agent),
-which re-exports everything here, and it builds on
+which re-exports everything here with its `turns` feature, and it builds on
 `esp-agent-model`. Depend on it
 directly when firmware needs commands but no knowledge search. Read the
 [documentation website](https://esp-agent.veeso.dev) for guides.
