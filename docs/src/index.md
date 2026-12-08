@@ -5,22 +5,28 @@
 [![CI](https://github.com/veeso/esp-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/veeso/esp-agent/actions/workflows/ci.yml)
 [![Conventional Commits](https://img.shields.io/badge/Conventional%20Commits-1.0.0-%23FE5196?logo=conventionalcommits&logoColor=white)](https://www.conventionalcommits.org)
 
-`esp-agent` is an early-stage Rust `no_std` library for running a small agent
-entirely on an Espressif chip with 16 MB of flash: the ESP32-S3, ESP32-S31,
-ESP32-C5, ESP32-C6, or ESP32-P4 (see [Supported Boards](boards.md)). Your
-firmware embeds the model and keeps its inputs and results on the chip.
+`esp-agent` is a modular, offline natural-language runtime for
+resource-constrained firmware, written in Rust with `no_std`. It helps embedded
+and edge developers build text interfaces for device control, maintenance, and
+diagnostics. Firmware supplies the input, decides how to present results, and
+validates and authorizes requests before carrying out any hardware operation.
+
+The project aims to use static embeddings and deterministic rules so a device
+can interpret an operator's request, find relevant instructions, and ask for
+the details it needs to respond. Firmware sets the resource budgets and
+controls which actions it makes available.
 
 ## What it does today
 
-- `Embedder` turns text into vectors on the chip.
-- `Knowledge` stores each vector with its original text and an application payload.
-- `Agent::prompt` finds the stored texts closest to a query.
-- `Conversation::turn` uses a handler you provide to run a command and can keep
-  context for a follow-up.
+- `Embedder` turns text into vectors on the device. See [Embed a model](models.md#embed-it).
+- `Agent::prompt` ranks texts in a `Knowledge` store by meaning and returns
+  their associated payloads. Try the [semantic search console](search.md#example-with-the-semantic-search-console).
+- `Conversation::turn` recognizes declared commands and hands typed actions to
+  firmware. The [home assistant example](turns.md#example-with-the-home-assistant)
+  clarifies which lamp to control and resolves “it” in a follow-up.
 
-The library is split into [crates](crates.md) by layer, and `esp-agent`
-re-exports them, so firmware needs only this one dependency. Turns are behind
-the `turns` [feature flag](crates.md#feature-flags).
+The `esp-agent` facade exposes embeddings and search by default. Enable the
+`turns` feature to add conversations, or [depend on the layer crates directly](crates.md#depending-on-layers-directly).
 
 ## Quick start
 
@@ -75,6 +81,8 @@ let outcome = conversation.turn("Turn on the lamp", 0.20, &mut home);
 ```
 
 ## Firmware requirements
+
+See [Supported Boards](boards.md) for the ESP32 targets used by the examples.
 
 - Supply a global allocator, for example with `esp-alloc`.
 - Size the application partition for the model and the rest of the firmware.

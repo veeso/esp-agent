@@ -13,19 +13,28 @@
 [![Coverage](https://coveralls.io/repos/github/veeso/esp-agent/badge.svg?branch=main)](https://coveralls.io/github/veeso/esp-agent?branch=main)
 [![Conventional Commits](https://img.shields.io/badge/Conventional%20Commits-1.0.0-%23FE5196?logo=conventionalcommits&logoColor=white)](https://www.conventionalcommits.org)
 
-A bare-metal (`no_std`, Rust) local agent library for Espressif chips with
-16 MiB of flash: ESP32-S3, ESP32-S31, ESP32-C5, ESP32-C6, and ESP32-P4.
+`esp-agent` is a modular, offline natural-language runtime for
+resource-constrained firmware, written in Rust with `no_std`. Embedded and edge
+developers can use it to build on-device text interfaces for device control,
+maintenance, and diagnostics. Firmware supplies the input, decides what to
+display, and validates and authorizes requests before acting on hardware.
 
-`esp-agent` runs a small agent entirely on the chip, with nothing sent to the
-cloud. It uses static embedding models, so it matches text but does not
-generate it. Today it can:
+The project aims to use static embeddings and deterministic rules to help
+devices find relevant instructions, clarify incomplete requests, and produce
+structured responses within resource budgets set by firmware.
 
-- search stored texts by meaning;
-- recognize the commands your firmware declares and hand them to it to run;
-- ask a question when a request is ambiguous, and remember what the last
-  request referred to;
-- switch the command language while it runs, including to phrases received from
-  the network.
+## What it does today
+
+- Turn text into vectors with a static embedding model. See the [model guide](https://esp-agent.veeso.dev/models.html#embed-it).
+- Find relevant stored texts by meaning. Try the [semantic search console](https://esp-agent.veeso.dev/search.html#example-with-the-semantic-search-console).
+- Recognize declared commands and pass typed actions to firmware. The
+  [home assistant example](https://esp-agent.veeso.dev/turns.html#example-with-the-home-assistant)
+  shows how to clarify which lamp the user means and resolve “it” in a follow-up.
+
+The `esp-agent` facade re-exports the model and retrieval crates by default.
+Enable `turns` to add conversations. You can also depend directly on the
+layers you need. Retrieval and conversations share the model layer and can be
+used independently or together. See the [crate guide](https://esp-agent.veeso.dev/crates.html).
 
 Each firmware chooses which [static embedding models](#embedding-models) to
 include. The semantic search example embeds `potion-base-2M` and reads
@@ -89,11 +98,11 @@ with different settings.
 
 ### Hold a conversation
 
-A `Conversation` runs commands and remembers what a follow-up refers to. It
-needs only an embedder, no knowledge store. Enable the memory with the builder,
-give `Conversation::turn` a `TurnHandler` that knows your devices, and the
-conversation asks which device you mean, keeps the choice, and resolves "it" in
-the next command:
+A `Conversation` dispatches recognized commands to a firmware handler and
+remembers what a follow-up refers to. Build it with an embedder and enable
+memory. Pass a `TurnHandler` that knows your devices to `Conversation::turn`.
+The conversation can then ask which device you mean, keep the choice, and
+resolve "it" in the next command.
 
 ```rust
 use esp_agent::{Conversation, Embedder};
@@ -682,6 +691,10 @@ The hook scans staged files for secrets, checks formatting, runs Clippy, and
 checks dependencies with cargo-deny.
 
 ### Update the changelog
+
+For each release, refresh the shipped capabilities and example links in both
+READMEs, the facade crate guide, and the book introduction and crate overview.
+Check them against the APIs and features shipping in that release.
 
 Commits follow the
 [Conventional Commits](https://www.conventionalcommits.org) specification.
