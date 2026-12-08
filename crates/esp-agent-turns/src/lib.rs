@@ -61,6 +61,7 @@
 //! [`CommandHandler::set_vocabulary`] switches between them while the conversation keeps
 //! its memory.
 #![no_std]
+#![doc(html_logo_url = "https://esp-agent.veeso.dev/logo-200.png")]
 
 extern crate alloc;
 

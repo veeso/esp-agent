@@ -57,6 +57,7 @@
 //! }
 //! ```
 #![no_std]
+#![doc(html_logo_url = "https://esp-agent.veeso.dev/logo-200.png")]
 
 extern crate alloc;
 

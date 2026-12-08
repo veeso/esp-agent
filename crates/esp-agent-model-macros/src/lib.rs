@@ -1,4 +1,5 @@
 //! Compile-time model embedding for `esp-agent-model`.
+#![doc(html_logo_url = "https://esp-agent.veeso.dev/logo-200.png")]
 
 mod expand;
 

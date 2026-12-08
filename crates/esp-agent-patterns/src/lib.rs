@@ -8,6 +8,7 @@
 //! braces. Every allocation made here is a fallible reservation, so a caller that parses
 //! text from the network gets an error instead of an abort when memory runs out.
 #![no_std]
+#![doc(html_logo_url = "https://esp-agent.veeso.dev/logo-200.png")]
 
 extern crate alloc;
 
