@@ -48,7 +48,7 @@ fn packed_model_loads_from_an_erased_partition() {
     knowledge.insert("hello", 1);
     knowledge.insert("world", 2);
     let agent = Agent::new(loaded, &knowledge).unwrap();
-    let hits = agent.prompt("hello", 1);
+    let hits = agent.search("hello", 1);
     assert_eq!(*hits[0].payload, 1);
     assert!(matches!(
         Agent::new(EMBEDDED, &knowledge),

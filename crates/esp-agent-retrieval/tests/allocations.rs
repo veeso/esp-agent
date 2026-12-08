@@ -29,16 +29,16 @@ fn search_into_with_enough_capacity_does_not_allocate() {
 }
 
 #[test]
-fn agent_prompt_with_a_warm_scratch_does_not_allocate() {
+fn agent_search_with_a_warm_scratch_does_not_allocate() {
     let mut knowledge = Knowledge::with_capacity(Embedder::new(TINY_2D), 3);
     knowledge.extend([("hello", ()), ("world", ()), ("dog", ())]);
     let agent = Agent::new(TINY_2D, &knowledge).unwrap();
     let mut scratch = Scratch::new();
     let mut hits = Vec::with_capacity(3);
-    agent.prompt_with("hello world fox dog", 3, &mut scratch, &mut hits);
+    agent.search_with("hello world fox dog", 3, &mut scratch, &mut hits);
 
     let allocations = allocations_during(|| {
-        agent.prompt_with("fox dog", 3, &mut scratch, &mut hits);
+        agent.search_with("fox dog", 3, &mut scratch, &mut hits);
     });
 
     assert_eq!(allocations, 0);
@@ -56,14 +56,14 @@ fn repeated_unicode_embedding_and_search_do_not_allocate() {
     let mut hits = Vec::with_capacity(1);
     let mut scratch = Scratch::new();
     let text = "hel\u{0301}\u{0301}\u{0301}\u{0301}lo \u{302e}\u{1b44}";
-    agent.prompt_with(text, 1, &mut scratch, &mut hits);
+    agent.search_with(text, 1, &mut scratch, &mut hits);
 
     let allocations = allocations_during(|| {
         for _ in 0..2 {
             knowledge
                 .embedder()
                 .embed_with(text, &mut scratch, &mut out);
-            agent.prompt_with(text, 1, &mut scratch, &mut hits);
+            agent.search_with(text, 1, &mut scratch, &mut hits);
         }
     });
     assert_eq!(allocations, 0);

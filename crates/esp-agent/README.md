@@ -68,7 +68,7 @@ embedder.config_mut().max_length = 128;
 let vector = embedder.embed("Qdrant is a vector search engine written in Rust.");
 ```
 
-Then store texts in a `Knowledge` store and ask an agent about them:
+Then store texts in a `Knowledge` store and search them through an agent:
 
 ```rust
 use esp_agent::{Agent, Embedder, Knowledge, Model, model};
@@ -79,18 +79,18 @@ let mut knowledge = Knowledge::new(Embedder::new(POTION));
 knowledge.insert("Paris is the capital of France.", 1);
 knowledge.insert("Water boils at 100 degrees Celsius.", 2);
 let agent = Agent::new(POTION, &knowledge).expect("the store is embedded with POTION");
-let best = agent.prompt("Which city is France's capital?", 1);
+let best = agent.search("Which city is France's capital?", 1);
 ```
 
 `Agent::new` fails with `AgentError::ModelMismatch` when the store was embedded
 with another model. Any number of agents can borrow the same store.
 
-Each hit returned by `prompt` holds the score, the insertion index, and references to both the original
+Each hit returned by `search` holds the score, the insertion index, and references to both the original
 text and its payload.
 Scores are cosine similarities, so they stay correct when the embedder's
 `normalize` setting is off. Hits come back by descending score, and entries with
 equal scores keep their insertion order. A `k` larger than the number of
-entries returns every entry, and a `k` of zero returns none. A prompt with no
+entries returns every entry, and a `k` of zero returns none. A query with no
 known words scores every entry `0.0`, so the hits are the first entries in
 insertion order. The store gives read-only access to its embedder, because
 changing the embedder settings after inserting texts would mix vectors built
@@ -231,8 +231,8 @@ fn parse<'a>(
 See the [Turns](https://github.com/veeso/esp-agent/blob/main/docs/src/turns.md) guide and the
 [macro reference](https://github.com/veeso/esp-agent/blob/main/docs/src/reference/turn-macros.md) for the complete example.
 
-A firmware loop can prompt without allocating by keeping one `Scratch` and one
-hits vector, and reusing them for every prompt:
+A firmware loop can search without allocating by keeping one `Scratch` and one
+hits vector, and reusing them for every query:
 
 ```rust
 extern crate alloc;
@@ -242,10 +242,10 @@ use esp_agent::Scratch;
 
 let mut scratch = Scratch::new();
 let mut hits = Vec::with_capacity(3);
-agent.prompt_with("Which city is France's capital?", 3, &mut scratch, &mut hits);
+agent.search_with("Which city is France's capital?", 3, &mut scratch, &mut hits);
 ```
 
-`encode_with`, `embed_with`, `search_into`, and `prompt_with` allocate only when
+`encode_with`, `embed_with`, `search_into`, and `search_with` allocate only when
 a buffer needs to grow. Reserving room for `k` hits covers any search returning
 up to `k` entries. Use `agent.knowledge().text(hit.index)` to borrow the original text
 for a hit.

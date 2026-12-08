@@ -19,7 +19,7 @@ controls which actions it makes available.
 ## What it does today
 
 - `Embedder` turns text into vectors on the device. See [Embed a model](models.md#embed-it).
-- `Agent::prompt` ranks texts in a `Knowledge` store by meaning and returns
+- `Agent::search` ranks texts in a `Knowledge` store by meaning and returns
   their associated payloads. Try the [semantic search console](search.md#example-with-the-semantic-search-console).
 - `Conversation::turn` recognizes declared commands and hands typed actions to
   firmware. The [home assistant example](turns.md#example-with-the-home-assistant)
@@ -64,7 +64,7 @@ let mut knowledge = Knowledge::new(Embedder::new(POTION));
 knowledge.insert("Paris is the capital of France.", 1);
 knowledge.insert("Water boils at 100 degrees Celsius.", 2);
 let agent = Agent::new(POTION, &knowledge).expect("the store is embedded with POTION");
-let best = agent.prompt("Which city is France's capital?", 1);
+let best = agent.search("Which city is France's capital?", 1);
 ```
 
 To handle commands, build a `Conversation` with memory and pass your

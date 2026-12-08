@@ -92,7 +92,7 @@ keep building for the host target as well as for every supported chip.
   `esp-agent-pack` command. Its compiler items are internal and `#[doc(hidden)]`.
 - `crates/esp-agent-retrieval/` is the retrieval layer: `src/index.rs` is the
   vector index with payloads, `src/knowledge.rs` is `Knowledge`, the store of
-  texts agents borrow, `src/agent.rs` is `Agent`, which answers prompts from a
+  texts agents borrow, `src/agent.rs` is `Agent`, which searches a
   `Knowledge` store, and `src/retriever.rs` is the internal search the agent uses.
 - `crates/esp-agent-turns/` is the turn layer: `src/conversation.rs` is
   `Conversation`, which runs turns and keeps their memory, `src/context.rs` holds
@@ -144,7 +144,7 @@ crate of its layer:
 
 - tokenizing, model loading, embedding, and the model image: `esp-agent-model`,
   with `esp-agent-pack` and `esp-agent-model-macros` for build-time work;
-- indexes, knowledge stores, and prompt search: `esp-agent-retrieval`;
+- indexes, knowledge stores, and stored-text search: `esp-agent-retrieval`;
 - turns, memory, catalogs, vocabularies, command parsing, and spelling:
   `esp-agent-turns`, with `esp-agent-turns-macros` and `esp-agent-patterns`;
 - re-exports and the crate-level guide only: `esp-agent`;

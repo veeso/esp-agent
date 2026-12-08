@@ -4,14 +4,14 @@ Guidance for coding agents working in `crates/esp-agent-retrieval`.
 
 ## Scope
 
-The retrieval layer: storing texts by meaning and answering prompts with them.
+The retrieval layer: storing texts by meaning and searching them.
 
 - `src/index.rs`: `Index` and `Hit`, the brute-force vector index searched by
   cosine similarity.
 - `src/knowledge.rs`: `Knowledge`, the store that pairs an `Embedder` with an
   `Index` and keeps the original texts.
 - `src/retriever.rs`: the internal search behind `Knowledge` and `TextHit`.
-- `src/agent.rs`: `Agent` and `AgentError`, which answer prompts from a borrowed
+- `src/agent.rs`: `Agent` and `AgentError`, which search a borrowed
   store after checking that it was embedded with the same model.
 
 ## Not here
@@ -37,7 +37,7 @@ supported chip.
   `Embedder::embed_scratch`; never reach into `Scratch` fields.
 - `Agent` holds a model and a reference only, so it stays `Copy` for every
   payload type.
-- Keep `Agent::prompt_with` and `Index::search_into` allocation-free once the
+- Keep `Agent::search_with` and `Index::search_into` allocation-free once the
   buffers are warm.
 
 ## Tests

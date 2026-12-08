@@ -24,7 +24,7 @@ Your handler decides what the input means and how to act on it. The conversation
 passes `parse` the original input, its embedder, and the minimum similarity of
 the turn. `parse` validates the original input, including every argument,
 before returning a command. A conversation needs no knowledge store: a turn
-only ranks the phrases of the handler's vocabulary, and `Agent::prompt`
+only ranks the phrases of the handler's vocabulary, and `Agent::search`
 searches stored texts separately.
 
 ## Matching by meaning
