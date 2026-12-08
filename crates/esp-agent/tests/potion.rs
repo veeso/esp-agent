@@ -81,7 +81,7 @@ fn potion_matches_the_firmware_ranking() {
         ),
     ] {
         let mut hits = Vec::with_capacity(TOP_K);
-        agent.prompt_with(question, TOP_K, &mut scratch, &mut hits);
+        agent.search_with(question, TOP_K, &mut scratch, &mut hits);
         let mut lines = Vec::new();
         results::render_hits(&hits, &CORPUS, |line| lines.push(line.to_string()));
         let expected_lines: Vec<_> = (1..)

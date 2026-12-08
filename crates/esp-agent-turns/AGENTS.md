@@ -23,7 +23,7 @@ The turn layer: everything a conversation needs to recognize and run commands.
 ## Not here
 
 - Tokenizing, model loading, and embedding: `esp-agent-model`.
-- Indexes, knowledge stores, and prompt search: `esp-agent-retrieval`.
+- Indexes, knowledge stores, and stored-text search: `esp-agent-retrieval`.
 - The proc macros themselves: `esp-agent-turns-macros`. Pattern rules shared
   with them: `esp-agent-patterns`.
 - Re-exports and the crate-level guide of the whole stack: `esp-agent`.

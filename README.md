@@ -68,7 +68,7 @@ embedder.config_mut().max_length = 128;
 let vector = embedder.embed("Qdrant is a vector search engine written in Rust.");
 ```
 
-Then store texts in a `Knowledge` store and ask an agent about them:
+Then store texts in a `Knowledge` store and search them through an agent:
 
 ```rust
 use esp_agent::{Agent, Embedder, Knowledge, Model, model};
@@ -79,18 +79,18 @@ let mut knowledge = Knowledge::new(Embedder::new(POTION));
 knowledge.insert("Paris is the capital of France.", 1);
 knowledge.insert("Water boils at 100 degrees Celsius.", 2);
 let agent = Agent::new(POTION, &knowledge).expect("the store is embedded with POTION");
-let best = agent.prompt("Which city is France's capital?", 1);
+let best = agent.search("Which city is France's capital?", 1);
 ```
 
 `Agent::new` fails with `AgentError::ModelMismatch` when the store was embedded
 with another model. Any number of agents can borrow the same store.
 
-Each hit returned by `prompt` holds the score, the insertion index, and references to both the original
+Each hit returned by `search` holds the score, the insertion index, and references to both the original
 text and its payload.
 Scores are cosine similarities, so they stay correct when the embedder's
 `normalize` setting is off. Hits come back by descending score, and entries with
 equal scores keep their insertion order. A `k` larger than the number of
-entries returns every entry, and a `k` of zero returns none. A prompt with no
+entries returns every entry, and a `k` of zero returns none. A query with no
 known words scores every entry `0.0`, so the hits are the first entries in
 insertion order. The store gives read-only access to its embedder, because
 changing the embedder settings after inserting texts would mix vectors built
@@ -231,8 +231,8 @@ fn parse<'a>(
 See the [Turns](https://github.com/veeso/esp-agent/blob/main/docs/src/turns.md) guide and the
 [macro reference](https://github.com/veeso/esp-agent/blob/main/docs/src/reference/turn-macros.md) for the complete example.
 
-A firmware loop can prompt without allocating by keeping one `Scratch` and one
-hits vector, and reusing them for every prompt:
+A firmware loop can search without allocating by keeping one `Scratch` and one
+hits vector, and reusing them for every query:
 
 ```rust
 extern crate alloc;
@@ -242,10 +242,10 @@ use esp_agent::Scratch;
 
 let mut scratch = Scratch::new();
 let mut hits = Vec::with_capacity(3);
-agent.prompt_with("Which city is France's capital?", 3, &mut scratch, &mut hits);
+agent.search_with("Which city is France's capital?", 3, &mut scratch, &mut hits);
 ```
 
-`encode_with`, `embed_with`, `search_into`, and `prompt_with` allocate only when
+`encode_with`, `embed_with`, `search_into`, and `search_with` allocate only when
 a buffer needs to grow. Reserving room for `k` hits covers any search returning
 up to `k` entries. Use `agent.knowledge().text(hit.index)` to borrow the original text
 for a hit.
@@ -337,7 +337,7 @@ The library is split into layer crates, and `esp-agent` re-exports them all:
 | Crate                    | What it holds                                                                    |
 | ------------------------ | -------------------------------------------------------------------------------- |
 | `esp-agent-model`        | `Model`, the WordPiece tokenizer, `Embedder`, and `model!`                       |
-| `esp-agent-retrieval`    | `Index`, `Knowledge`, and `Agent`, the prompt search                             |
+| `esp-agent-retrieval`    | `Index`, `Knowledge`, and `Agent`, the stored-text search                        |
 | `esp-agent-turns`        | `Conversation`, catalogs, vocabularies, `targets!`, `target!`, and `vocabulary!` |
 | `esp-agent`              | The facade: re-exports of the three layers and the crate guide                   |
 | `esp-agent-model-macros` | The build-time helper of `model!`                                                |
@@ -355,7 +355,7 @@ The library is split into layer crates, and `esp-agent` re-exports them all:
 - `crates/esp-agent-model/src/embedder.rs` looks up the token rows, mean-pools them, and optionally L2-normalizes (`normalize`, default `true`). Its settings live in `EmbedderConfig`.
 - `crates/esp-agent-retrieval/src/index.rs` is `Index`, a brute-force in-memory vector index: one contiguous buffer of floats plus a payload per entry, searched by cosine similarity.
 - `crates/esp-agent-retrieval/src/knowledge.rs` is `Knowledge`, the store that pairs an `Embedder` with an `Index` and keeps the original texts.
-- `crates/esp-agent-retrieval/src/agent.rs` is `Agent`, which borrows a `Knowledge` store and answers prompts with the closest stored texts. `crates/esp-agent-retrieval/src/retriever.rs` is the internal search it forwards to.
+- `crates/esp-agent-retrieval/src/agent.rs` is `Agent`, which borrows a `Knowledge` store and searches it for the closest stored texts. `crates/esp-agent-retrieval/src/retriever.rs` is the internal search it forwards to.
 - `crates/esp-agent-turns/src/conversation.rs` is `Conversation`, which runs conversation turns. `crates/esp-agent-turns/src/context.rs` holds its bounded memory and the `TurnHandler` types. `crates/esp-agent-turns/src/catalog.rs` is `TargetCatalog`, the read-only device catalog that `targets!` builds, and the `TargetLookup` trait that it shares with `DynamicTargetCatalog`, the owned catalog that firmware fills at runtime and that lives in `crates/esp-agent-turns/src/catalog/dynamic.rs`. `crates/esp-agent-turns/src/commands.rs` is the `TurnCommands` trait, the switchable `CommandHandler` and its `Vocabulary`, and the matching helpers. `crates/esp-agent-turns/src/runtime_vocabulary.rs` is `RuntimeVocabulary`, the vocabulary that firmware builds from strings at runtime. `crates/esp-agent-turns/src/semantic.rs` ranks the active phrases against a line by meaning and reads the target and values of the winner from the original text. `crates/esp-agent-turns/src/spelling.rs` corrects typing mistakes toward the words of the commands and devices. `crates/esp-agent-patterns` holds the pattern rules that the turn crate and the macros share. `crates/esp-agent-turns-macros/src/catalog.rs` and `commands.rs` compile the static catalog and command declarations, `target.rs` compiles the arguments of `target!`, and `vocabulary.rs` compiles `vocabulary!`.
 - `examples/` holds one firmware crate per example, plus the code they share:
   - `examples/semantic-search` embeds the potion-2M model, indexes sample
@@ -660,7 +660,7 @@ firmware and cover three groups:
 
 - `tokenize`: text normalization and WordPiece encoding.
 - `embed`: turning text into vectors, and mean-pooling token ids.
-- `search`: storing texts and storing texts in a `Knowledge` store, prompting an `Agent`, and searching an `Index`.
+- `search`: storing texts in a `Knowledge` store, searching an `Agent`, and searching an `Index`.
 
 The benchmark recipes download the potion-2M model on first use, like `just test`.
 The numbers come from a computer, so they do not match the chip. Use them to

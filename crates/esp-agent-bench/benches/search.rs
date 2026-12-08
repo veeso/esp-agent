@@ -29,7 +29,7 @@ fn search(c: &mut Criterion) {
         .collect();
 
     // The query is the first stored text without its suffix, so it must be among the hits.
-    let hits = agents[0].prompt(SENTENCE, TOP_K);
+    let hits = agents[0].search(SENTENCE, TOP_K);
     assert_eq!(hits.len(), TOP_K);
     assert!(hits.iter().any(|hit| hit.index == 0));
 
@@ -48,14 +48,14 @@ fn search(c: &mut Criterion) {
         });
     }
     for (agent, len) in agents.iter().zip(SIZES) {
-        group.bench_function(BenchmarkId::new("prompt", len), |bencher| {
-            bencher.iter(|| agent.prompt(black_box(SENTENCE), TOP_K));
+        group.bench_function(BenchmarkId::new("agent_search", len), |bencher| {
+            bencher.iter(|| agent.search(black_box(SENTENCE), TOP_K));
         });
-        group.bench_function(BenchmarkId::new("prompt_with", len), |bencher| {
+        group.bench_function(BenchmarkId::new("agent_search_with", len), |bencher| {
             let mut scratch = Scratch::new();
             let mut hits = Vec::with_capacity(TOP_K);
             bencher.iter(|| {
-                agent.prompt_with(black_box(SENTENCE), TOP_K, &mut scratch, &mut hits);
+                agent.search_with(black_box(SENTENCE), TOP_K, &mut scratch, &mut hits);
                 hits.len()
             });
         });

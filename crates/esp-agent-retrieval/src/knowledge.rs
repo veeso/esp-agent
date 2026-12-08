@@ -9,8 +9,8 @@ use crate::retriever::Retriever;
 ///
 /// A knowledge store embeds every text it is given with its [`Embedder`] and keeps the
 /// vector in an [`Index`] next to the original text. Fill it once, then lend it to an
-/// [`Agent`](crate::Agent), which answers prompts with the stored texts closest in
-/// meaning.
+/// [`Agent`](crate::Agent), which searches it for the stored texts closest in meaning to a
+/// query.
 ///
 /// The embedder is read-only: changing its configuration after inserting texts would mix
 /// vectors built with different settings.
@@ -36,7 +36,7 @@ impl<T> Knowledge<T> {
         }
     }
 
-    /// Returns the embedder that turns texts and prompts into vectors.
+    /// Returns the embedder that turns texts and queries into vectors.
     #[must_use]
     pub const fn embedder(&self) -> &Embedder {
         self.retriever.embedder()

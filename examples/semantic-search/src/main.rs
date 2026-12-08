@@ -80,7 +80,7 @@ fn main() -> ! {
 }
 
 // ANCHOR: search_answer
-/// Prompts `agent` with `query` and prints the [`TOP_K`] closest indexed sentences.
+/// Searches `agent` for `query` and prints the [`TOP_K`] closest indexed sentences.
 fn answer<'a>(
     agent: &Agent<'a, ()>,
     query: &str,
@@ -88,7 +88,7 @@ fn answer<'a>(
     hits: &mut Vec<Hit<'a, ()>>,
 ) {
     let start = Instant::now();
-    agent.prompt_with(query, TOP_K, scratch, hits);
+    agent.search_with(query, TOP_K, scratch, hits);
     let total_us = start.elapsed().as_micros();
 
     println!("{total_us} us");

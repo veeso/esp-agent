@@ -7,7 +7,7 @@ use esp_agent_model::{Embedder, Scratch};
 
 use crate::index::{Hit, Index};
 
-/// A stored text and its associated payload, returned by [`Agent::prompt`](crate::Agent::prompt).
+/// A stored text and its associated payload, returned by [`Agent::search`](crate::Agent::search).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TextHit<'a, T> {
     /// Cosine similarity between the query and the stored text.

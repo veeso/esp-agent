@@ -21,7 +21,7 @@ license.workspace = true
 readme = "README.md"
 repository.workspace = true
 rust-version.workspace = true
-description = "On-device semantic search for esp-agent: vector index, knowledge store, and prompt agent for bare-metal ESP32 chips"
+description = "On-device semantic search for esp-agent: vector index, knowledge store, and search agent for bare-metal ESP32 chips"
 
 [dependencies]
 esp-agent-model = { workspace = true }

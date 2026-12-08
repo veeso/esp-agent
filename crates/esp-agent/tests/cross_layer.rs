@@ -52,7 +52,7 @@ fn agent_and_conversation_use_different_types() {
     let agent = Agent::new(TINY, &knowledge).unwrap();
     let mut conversation = Conversation::new(Embedder::new(TINY));
 
-    assert_eq!(*agent.prompt("hello", 1)[0].payload, "greeting");
+    assert_eq!(*agent.search("hello", 1)[0].payload, "greeting");
     assert_eq!(
         say(&mut conversation, "turn on desk lamp"),
         TurnOutcome::Executed((Action::TurnOn, vec![1]))

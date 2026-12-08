@@ -15,7 +15,7 @@ and a conversation's action type can be chosen independently.
 | ------------------------ | -------------------------------------------------------------------------------- | ------------------------------------------------- |
 | `esp-agent`              | Re-exports of the layers and the crate guide, with turns behind `turns`          | Use the layers through one dependency             |
 | `esp-agent-model`        | `Model`, `Embedder`, the WordPiece tokenizer, `Scratch`, `model!`                | The firmware only embeds text                     |
-| `esp-agent-retrieval`    | `Index`, `Knowledge`, and `Agent` for prompt search                              | Add stored-text search                            |
+| `esp-agent-retrieval`    | `Index`, `Knowledge`, and `Agent` for stored-text search                         | Add stored-text search                            |
 | `esp-agent-turns`        | `Conversation`, catalogs, vocabularies, `targets!`, `target!`, and `vocabulary!` | Add command recognition and conversation context  |
 | `esp-agent-model-macros` | The build-time helper of `model!`                                                | Never: use `model!` through a layer               |
 | `esp-agent-turns-macros` | Build-time helpers for the turn macros and the `TurnCommands` derive             | Never: use the macros through a layer             |

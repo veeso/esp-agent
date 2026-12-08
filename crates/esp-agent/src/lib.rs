@@ -82,11 +82,11 @@
 //! let vector = embedder.embed("Qdrant is a vector search engine written in Rust.");
 //! ```
 //!
-//! # Asking an agent
+//! # Searching stored texts
 //!
 //! A [`Knowledge`] store pairs an [`Embedder`] with an [`Index`]. It holds texts with a
 //! payload each, and any number of [`Agent`]s can borrow it. An agent takes the same
-//! [`Model`] and answers a prompt with the stored texts closest to it:
+//! [`Model`] and returns the stored texts closest in meaning to a query:
 //!
 //! ```rust,ignore
 //! use esp_agent::{Agent, Embedder, Knowledge, Model, model};
@@ -97,13 +97,13 @@
 //! knowledge.insert("Paris is the capital of France.", 1);
 //! knowledge.insert("Water boils at 100 degrees Celsius.", 2);
 //! let agent = Agent::new(POTION, &knowledge).expect("the store is embedded with POTION");
-//! let best = agent.prompt("Which city is France's capital?", 1);
+//! let best = agent.search("Which city is France's capital?", 1);
 //! ```
 //!
 //! [`Agent::new`] returns [`AgentError::ModelMismatch`] when the store was embedded with
 //! another model, since vectors of two models cannot be compared.
 //!
-//! A prompt scores every stored entry by cosine similarity, so scores stay correct when
+//! A search scores every stored entry by cosine similarity, so scores stay correct when
 //! the embedder's `normalize` setting is off. Hits come back by descending score, and
 //! entries with equal scores keep their insertion order. A `k` larger than the number of
 //! entries returns every entry, and a `k` of zero returns none. A query with no known
@@ -237,7 +237,7 @@
 //! let mut scratch = Scratch::new();
 //! let mut hits: Vec<Hit<'_, u32>> = Vec::with_capacity(3);
 //! loop {
-//!     agent.prompt_with(&next_question(), 3, &mut scratch, &mut hits);
+//!     agent.search_with(&next_question(), 3, &mut scratch, &mut hits);
 //!     for hit in &hits {
 //!         let text = agent.knowledge().text(hit.index).unwrap();
 //!     }
@@ -245,7 +245,7 @@
 //! ```
 //!
 //! Once the buffers are warm, [`WordPieceTokenizer::encode_with`], [`Embedder::embed_with`],
-//! [`Index::search_into`], and [`Agent::prompt_with`] reuse their buffers. A call
+//! [`Index::search_into`], and [`Agent::search_with`] reuse their buffers. A call
 //! allocates only if the scratch or hits vector needs to grow. Reserving room for `k`
 //! hits covers any search returning up to `k` entries. Use [`Knowledge::text`] to borrow
 //! the original text at a hit's insertion position.

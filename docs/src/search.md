@@ -31,24 +31,30 @@ for hit in knowledge.index().search(&query, 3) {
 }
 ```
 
-`Agent::prompt(text, k)` does that lookup for you. It embeds the query using the
-store's embedder and returns `TextHit` values with the `score`, `index`, `text`,
-and `payload`. See the [quick start](index.md#quick-start) for an example.
+`Agent::search(text, k)` does that lookup for you. It embeds the query using
+the store's embedder and returns `TextHit` values with the `score`, `index`,
+`text`, and `payload`.
+
+```rust
+for hit in agent.search("Which city is France's capital?", 3) {
+    // hit.score, hit.text, hit.payload
+}
+```
 
 ## Ranking rules
 
 The index ranks entries by descending cosine similarity and keeps insertion
 order when scores tie. A `k` larger than the store returns every entry. A `k`
-of zero returns no hits. A prompt with no known words scores every entry `0.0`,
+of zero returns no hits. A query with no known words scores every entry `0.0`,
 so the first entries inserted appear first.
 
 ## Search without allocating
 
 Keep a `Scratch` for the embedding buffers and a `Vec::with_capacity(k)` for
-the hits. `Agent::prompt_with` fills both, and `Index::search_into` fills the
+the hits. `Agent::search_with` fills both, and `Index::search_into` fills the
 hits vector when you already have a query vector. Calls reuse the buffers and
 allocate only if they need to grow. Use `agent.knowledge().text(hit.index)` to
-borrow the original text for a hit from `prompt_with`.
+borrow the original text for a hit from `search_with`.
 
 ```rust
 extern crate alloc;
@@ -58,7 +64,7 @@ use esp_agent::Scratch;
 
 let mut scratch = Scratch::new();
 let mut hits = Vec::with_capacity(3);
-agent.prompt_with("Which city is France's capital?", 3, &mut scratch, &mut hits);
+agent.search_with("Which city is France's capital?", 3, &mut scratch, &mut hits);
 ```
 
 ## Example with the semantic search console

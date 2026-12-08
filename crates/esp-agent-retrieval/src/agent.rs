@@ -1,4 +1,4 @@
-//! The agent firmware queries with prompts.
+//! The agent firmware uses to search stored texts.
 
 use alloc::vec::Vec;
 use core::fmt;
@@ -32,14 +32,14 @@ impl fmt::Display for AgentError {
 
 impl core::error::Error for AgentError {}
 
-/// An agent that answers prompts with the texts of a [`Knowledge`] store closest in meaning.
+/// An agent that searches a [`Knowledge`] store for the texts closest in meaning to a query.
 ///
 /// An agent holds its [`Model`] and borrows a store, so any number of agents can share
 /// one store without copying it. Build it with [`Agent::new`], which checks that the store
-/// was embedded with the same model, then ask it with [`prompt`](Self::prompt). Hits come
-/// back by descending cosine similarity, and equal scores keep their insertion order. A
-/// prompt with no known words scores every entry `0.0`, so the hits are the first entries
-/// in insertion order.
+/// was embedded with the same model, then search it with [`search`](Self::search) or
+/// [`search_with`](Self::search_with). Hits come back by descending cosine similarity, and
+/// equal scores keep their insertion order. A query with no known words scores every entry
+/// `0.0`, so the hits are the first entries in insertion order.
 ///
 /// Hits borrow the store, not the agent, so they stay valid after the agent is dropped. An
 /// agent is `Copy` whatever its payload, since it only holds a model and a reference.
@@ -66,7 +66,7 @@ impl<T> Clone for Agent<'_, T> {
 impl<T> Copy for Agent<'_, T> {}
 
 impl<'k, T> Agent<'k, T> {
-    /// Creates an agent that answers prompts from `knowledge`.
+    /// Creates an agent that searches `knowledge`.
     ///
     /// # Errors
     ///
@@ -81,34 +81,34 @@ impl<'k, T> Agent<'k, T> {
         }
     }
 
-    /// Returns the `k` stored texts closest to `prompt`, best first.
+    /// Returns the `k` stored texts closest in meaning to `text`, best first.
     ///
-    /// The prompt is embedded with the store's embedder, so it uses the settings that built
+    /// `text` is embedded with the store's embedder, so it uses the settings that built
     /// the stored vectors. Fewer than `k` hits come back when fewer texts are stored, and
     /// none when `k` is zero.
     #[must_use]
-    pub fn prompt(&self, prompt: &str, k: usize) -> Vec<TextHit<'k, T>> {
-        self.knowledge.retriever().search(prompt, k)
+    pub fn search(&self, text: &str, k: usize) -> Vec<TextHit<'k, T>> {
+        self.knowledge.retriever().search(text, k)
     }
 
-    /// Replaces the contents of `hits` with the `k` stored texts closest to `prompt`, best
-    /// first.
+    /// Replaces the contents of `hits` with the `k` stored texts closest in meaning to
+    /// `text`, best first.
     ///
-    /// Like [`prompt`](Self::prompt), but embeds the prompt in the buffers of `scratch` and
+    /// Like [`search`](Self::search), but embeds `text` in the buffers of `scratch` and
     /// fills a vector you keep. With a warm `scratch` and a `hits` that has room for `k`
     /// hits, the call is allocation-free. One `scratch` can serve agents of different
     /// dimensions. Pass a hit's [`index`](Hit::index) to [`Knowledge::text`] to borrow the
     /// original text.
-    pub fn prompt_with(
+    pub fn search_with(
         &self,
-        prompt: &str,
+        text: &str,
         k: usize,
         scratch: &mut Scratch,
         hits: &mut Vec<Hit<'k, T>>,
     ) {
         self.knowledge
             .retriever()
-            .search_with(prompt, k, scratch, hits);
+            .search_with(text, k, scratch, hits);
     }
 
     /// Returns the model the agent was built with.

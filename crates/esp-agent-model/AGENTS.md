@@ -14,7 +14,7 @@ The model layer: opening a static embedding model and querying it.
 
 ## Not here
 
-- Vector indexes, knowledge stores, and prompt search: `esp-agent-retrieval`.
+- Vector indexes, knowledge stores, and stored-text search: `esp-agent-retrieval`.
 - Conversation turns, catalogs, vocabularies, and spelling: `esp-agent-turns`.
 - Model compilation that runs at build time: `esp-agent-pack` (shared with the
   `esp-agent-pack` command) and `esp-agent-model-macros` (the proc macro).
