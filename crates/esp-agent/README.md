@@ -1,0 +1,338 @@
+# esp-agent
+
+![esp-agent logo](https://esp-agent.veeso.dev/logo-150.png)
+
+[![license-mit](https://img.shields.io/crates/l/esp-agent.svg?logo=rust)](https://opensource.org/licenses/Apache-2.0)
+[![latest-version](https://img.shields.io/crates/v/esp-agent.svg?logo=rust)](https://crates.io/crates/esp-agent)
+[![docs](https://docs.rs/esp-agent/badge.svg?logo=rust)](https://docs.rs/esp-agent)
+[![Docs](https://img.shields.io/badge/docs-esp--agent.veeso.dev-blue)](https://esp-agent.veeso.dev)
+
+[![CI](https://github.com/veeso/esp-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/veeso/esp-agent/actions/workflows/ci.yml)
+[![TruffleHog](https://github.com/veeso/esp-agent/actions/workflows/trufflehog.yml/badge.svg)](https://github.com/veeso/esp-agent/actions/workflows/trufflehog.yml)
+[![zizmor](https://github.com/veeso/esp-agent/actions/workflows/zizmor.yml/badge.svg)](https://github.com/veeso/esp-agent/actions/workflows/zizmor.yml)
+[![Coverage](https://coveralls.io/repos/github/veeso/esp-agent/badge.svg?branch=main)](https://coveralls.io/github/veeso/esp-agent?branch=main)
+[![Conventional Commits](https://img.shields.io/badge/Conventional%20Commits-1.0.0-%23FE5196?logo=conventionalcommits&logoColor=white)](https://www.conventionalcommits.org)
+
+A bare-metal (`no_std`, Rust) local agent library for Espressif chips with
+16 MiB of flash: ESP32-S3, ESP32-S31, ESP32-C5, ESP32-C6, and ESP32-P4.
+
+`esp-agent` runs a small agent entirely on the chip, with nothing sent to the
+cloud. It uses static embedding models, so it matches text but does not
+generate it. Today it can:
+
+- search stored texts by meaning;
+- recognize the commands your firmware declares and hand them to it to run;
+- ask a question when a request is ambiguous, and remember what the last
+  request referred to;
+- switch the command language while it runs, including to phrases received from
+  the network.
+
+Each firmware chooses which [static embedding models](#embedding-models) to
+include. The semantic search example embeds `potion-base-2M` and reads
+its 7.2 MiB embedding table (F32, 29,528 tokens x 64 dims) and tokenizer
+vocabulary in place from flash. A reusable `Scratch` retains heap capacity between
+queries. Calls that fit those buffers need no new allocation for scratch data.
+
+Read the [documentation website](https://esp-agent.veeso.dev) for guides
+to choosing a model, searching stored texts, and handling conversation turns.
+
+## Use it as a library
+
+With this repository checked out next to your firmware crate, add the following
+dependency to the firmware manifest. Embedding and search need no feature
+flags. Add `features = ["turns"]` to also hold conversations.
+
+```toml
+[dependencies]
+esp-agent = { path = "../esp-agent/crates/esp-agent" }
+```
+
+Then embed text from your firmware:
+
+```rust
+use esp_agent::{Embedder, Model, model};
+
+static POTION: Model = model!("model");
+
+let mut embedder = Embedder::new(POTION);
+embedder.config_mut().max_length = 128;
+let vector = embedder.embed("Qdrant is a vector search engine written in Rust.");
+```
+
+Then store texts in a `Knowledge` store and ask an agent about them:
+
+```rust
+use esp_agent::{Agent, Embedder, Knowledge, Model, model};
+
+static POTION: Model = model!("model");
+
+let mut knowledge = Knowledge::new(Embedder::new(POTION));
+knowledge.insert("Paris is the capital of France.", 1);
+knowledge.insert("Water boils at 100 degrees Celsius.", 2);
+let agent = Agent::new(POTION, &knowledge).expect("the store is embedded with POTION");
+let best = agent.prompt("Which city is France's capital?", 1);
+```
+
+`Agent::new` fails with `AgentError::ModelMismatch` when the store was embedded
+with another model. Any number of agents can borrow the same store.
+
+Each hit returned by `prompt` holds the score, the insertion index, and references to both the original
+text and its payload.
+Scores are cosine similarities, so they stay correct when the embedder's
+`normalize` setting is off. Hits come back by descending score, and entries with
+equal scores keep their insertion order. A `k` larger than the number of
+entries returns every entry, and a `k` of zero returns none. A prompt with no
+known words scores every entry `0.0`, so the hits are the first entries in
+insertion order. The store gives read-only access to its embedder, because
+changing the embedder settings after inserting texts would mix vectors built
+with different settings.
+
+### Hold a conversation
+
+A `Conversation` runs commands and remembers what a follow-up refers to. It
+needs only an embedder, no knowledge store. Enable the memory with the builder,
+give `Conversation::turn` a `TurnHandler` that knows your devices, and the
+conversation asks which device you mean, keeps the choice, and resolves "it" in
+the next command:
+
+```rust
+use esp_agent::{Conversation, Embedder};
+
+let mut conversation = Conversation::builder(Embedder::new(POTION)).context(2).build();
+let outcome = conversation.turn("Turn on the lamp", 0.20, &mut home);
+```
+
+`context(2)` keeps at most two targets in each list: the choices of a pending
+question and the targets of the last successful command. Without `context`, or
+with zero, the conversation keeps no memory and explicit commands still work. The
+handler parses the original text, resolves targets in its own catalog, and
+dispatches the action. The second argument is the lowest similarity at which a
+line is accepted as a command. A unique exact match qualifies for any finite minimum
+in `0.0..=1.0`. A paraphrase such as "switch on the lamp" or a misspelling such
+as "trun on the lamp" qualifies when its meaning is close enough to a declared
+phrase. Typing mistakes, as in "turn on the lamb", are corrected toward your commands and devices.
+`turn` returns `Executed`, `Failed`, `Clarify`, `NeedTarget`,
+`Unrecognized`, or `Cancelled`, which answers a
+[cancel phrase](https://esp-agent.veeso.dev/turns.html#cancel-phrases) such as
+"never mind".
+
+Each clone of a conversation has its own memory. A firmware can keep an `Agent`
+for search and a `Conversation` for commands side by side: the agent's payload
+type and the conversation's action type are independent.
+
+#### Declare devices and commands
+
+Instead of writing the handler, declare your devices with `targets!` and the
+commands on your action enum with `#[derive(TurnCommands)]`. The ordinary
+adapter then forwards each parsed action to your firmware:
+
+```rust
+use esp_agent::{TargetCatalog, TurnCommands, targets};
+
+static LAMPS: TargetCatalog = targets! {
+    device Desk = 1, "desk lamp" { replies ["desk", "desk one"]; }
+    device Floor = 2, "floor lamp" { replies ["floor", "floor one"]; }
+    choose "lamp" from [Desk, Floor];
+    group ["living room", "living room lights"] = [Desk, Floor];
+};
+
+#[derive(TurnCommands)]
+#[commands(previous = "it")]
+enum Action {
+    #[command("turn on {target}", "turn {target} on")]
+    TurnOn,
+    #[command("turn off {target}", "turn {target} off")]
+    TurnOff,
+    #[command("dim {target} to {level} percent", "dim {target} to {level}%")]
+    SetBrightness { level: Percent },
+}
+
+let mut handler = Action::handler(&LAMPS, |action, ids| home.dispatch(action, ids));
+let outcome = conversation.turn("Dim the lamp to 37%", 0.20, &mut handler);
+```
+
+"Lamp" is a `choose` phrase, so the conversation asks which lamp and `desk one` is a
+reply alias that only answers that question. "Living room lights" is a `group`,
+so one dispatch acts on both lamps. The patterns match the whole line and
+convert each value with its `FromStr`, so "Dim it to 150%" is not a command.
+Both macros check their declarations at build time. The exact matcher borrows
+the input. Field conversions and semantic ranking can allocate.
+
+To change the command language while a conversation runs, declare a vocabulary
+with `vocabulary!`. Build your handler with `CommandHandler::new` and
+select the language with `set_vocabulary`. A `previous` phrase such as "spegnila"
+refers to the last target without naming it, and the conversation keeps its memory
+across the switch:
+
+```rust
+use esp_agent::{CommandHandler, Vocabulary, vocabulary};
+
+static ITALIAN: Vocabulary<Action> = vocabulary! {
+    Action::TurnOn => explicit ["accendi {target}"], previous ["accendila", "accendilo"];
+    Action::TurnOff => explicit ["spegni {target}"], previous ["spegnila", "spegnilo"];
+};
+let mut handler = CommandHandler::new(&LAMPS, Vocabulary::<Action>::derived(), |action, ids| {
+    home.dispatch(action, ids)
+});
+handler.set_vocabulary(ITALIAN);
+```
+
+A language can also arrive at run time, for example from a coordinator on your
+network. Build a `RuntimeVocabulary` from its strings and install it the same
+way. Each phrase is checked as `vocabulary!` checks it, within limits that you
+set, and a bad or oversized phrase returns an error instead of aborting:
+
+```rust
+use esp_agent::RuntimeVocabulary;
+
+let mut german = RuntimeVocabulary::<Action>::new();
+german.insert_explicit("TurnOff", "schalte {target} aus")?;
+german.insert_previous("TurnOff", "ausschalten")?;
+handler.set_vocabulary(german);
+```
+
+To ask for a value that a command lacks, write the handler by hand and call the
+derived parser from `parse`. The conversation owns the question about the target. The
+firmware owns the question about the value, because only it knows the value is
+missing:
+
+```rust
+fn parse<'a>(
+    &self,
+    input: &'a str,
+    embedder: &Embedder,
+    min_similarity: f32,
+) -> Option<Command<'a, Action>> {
+    if let Some(lamp) = self.awaiting_brightness.get()
+        && let Some(level) = parse_level(input)
+    {
+        return Some(Command {
+            action: Action::SetBrightness { level },
+            target: TargetSelector::Explicit(LAMPS.name(lamp)?),
+        });
+    }
+    let command = begin_dim(input).or_else(|| {
+        Vocabulary::<Action>::derived().parse_turn(input, embedder, min_similarity, &LAMPS)
+    })?;
+    self.awaiting_brightness.set(None);
+    Some(command)
+}
+```
+
+See the [Turns](https://github.com/veeso/esp-agent/blob/main/docs/src/turns.md) guide and the
+[macro reference](https://github.com/veeso/esp-agent/blob/main/docs/src/reference/turn-macros.md) for the complete example.
+
+A firmware loop can prompt without allocating by keeping one `Scratch` and one
+hits vector, and reusing them for every prompt:
+
+```rust
+extern crate alloc;
+
+use alloc::vec::Vec;
+use esp_agent::Scratch;
+
+let mut scratch = Scratch::new();
+let mut hits = Vec::with_capacity(3);
+agent.prompt_with("Which city is France's capital?", 3, &mut scratch, &mut hits);
+```
+
+`encode_with`, `embed_with`, `search_into`, and `prompt_with` allocate only when
+a buffer needs to grow. Reserving room for `k` hits covers any search returning
+up to `k` entries. Use `agent.knowledge().text(hit.index)` to borrow the original text
+for a hit.
+
+The library ships no model. `model!` embeds the folder you name, which holds
+`tokenizer.json` and `model.safetensors`, and a relative path is resolved
+against your firmware crate. The embedder is cheap to create because nothing is
+copied, and `config_mut` changes the settings (the truncation length and the
+normalization) while the firmware runs. The default truncation limit is
+`esp_agent::EmbedderConfig::DEFAULT_MAX_LENGTH` (512 tokens). A firmware can
+call `model!` several times to embed several models and build one `Embedder` for each.
+
+To keep the model in its own flash partition instead of the firmware image, pack
+it with `esp-agent-pack` and load it with `Model::from_bytes`. The
+[guide](https://esp-agent.veeso.dev/partitions.html) shows how.
+
+The library does not depend on a HAL and does not configure the linker, so your
+project keeps full control of the chip setup. Your firmware must:
+
+- provide a global allocator, for example with `esp-alloc`;
+- have an application partition large enough for the models it embeds. The
+  7.2 MiB potion-2M model needs, in practice, a chip with 16 MiB of flash.
+
+See [`examples/semantic-search`](https://github.com/veeso/esp-agent/tree/main/examples/semantic-search) for a complete
+firmware that uses the library.
+
+## Supported boards
+
+The library has no HAL dependency and builds for every Espressif target. A chip
+runs a firmware that embeds `potion-base-2M` when it can hold and map the about
+8.2 MB image, which means a board with 16 MiB of flash.
+
+| Chip      | Architecture | Rust target                     |
+| --------- | ------------ | ------------------------------- |
+| ESP32-S3  | Xtensa       | `xtensa-esp32s3-none-elf`       |
+| ESP32-S31 | RISC-V       | `riscv32imafc-unknown-none-elf` |
+| ESP32-C5  | RISC-V       | `riscv32imac-unknown-none-elf`  |
+| ESP32-C6  | RISC-V       | `riscv32imac-unknown-none-elf`  |
+| ESP32-P4  | RISC-V       | `riscv32imafc-unknown-none-elf` |
+
+The ESP32, ESP32-S2, ESP32-C2, ESP32-C3, ESP32-C61, and ESP32-H2 cannot hold the
+example model, because they map or ship too little flash. See
+[Supported Boards](https://esp-agent.veeso.dev/boards.html) for the limit of
+each chip and for porting your own firmware.
+
+## Embedding models
+
+Start with `potion-base-2M` for general English search on a 16 MiB board. If
+your application partition has room, `potion-base-4M` scores higher on
+Minish Lab's [retrieval benchmarks][potion-4m]. For biomedical English text,
+try `pubmedbert-base-embeddings-2M`, which NeuML evaluated on
+[PubMed datasets][pubmedbert-2m].
+
+These models use BERT WordPiece and a single F32 embedding table. Flash sizes
+include the weights and compiled vocabulary, but not the rest of the firmware.
+
+| Model                           | Model data in flash | Parameters | Hugging Face            |
+| ------------------------------- | ------------------: | ---------: | ----------------------- |
+| `potion-base-2M`                |            7.64 MiB |  1,889,792 | [Minish Lab][potion-2m] |
+| `pubmedbert-base-embeddings-2M` |            7.90 MiB |  1,953,408 | [NeuML][pubmedbert-2m]  |
+| `potion-base-4M`                |           14.85 MiB |  3,779,584 | [Minish Lab][potion-4m] |
+
+From your firmware crate directory, download `tokenizer.json` and
+`model.safetensors` from the same model revision into `model/`. For example,
+to use the same Potion 2M revision as this repository's tests:
+
+```sh
+base=https://huggingface.co/minishlab/potion-base-2M/resolve/389b9f64be5aa4ae7a6bc6fe95ef20ce485ae5da
+mkdir -p model &&
+  curl --fail --location "$base/tokenizer.json" -o model/tokenizer.json &&
+  curl --fail --location "$base/model.safetensors" -o model/model.safetensors
+```
+
+Use `static POTION: Model = model!("model");` with `Embedder::new(POTION)` as
+shown in [Use it as a library](#use-it-as-a-library), then rebuild your firmware.
+Check that the resulting image fits the application partition before flashing,
+especially with Potion 4M: 16 MiB of total flash does not guarantee it will fit.
+Rebuild any stored embeddings when you switch models.
+
+[potion-2m]: https://huggingface.co/minishlab/potion-base-2M
+[pubmedbert-2m]: https://huggingface.co/NeuML/pubmedbert-base-embeddings-2M
+[potion-4m]: https://huggingface.co/minishlab/potion-base-4M
+
+## Credits
+
+`esp-agent` started as a fork of
+[`static-models-bm`](https://github.com/qdrant-labs/static-models-bm) by
+[qdrant-labs](https://github.com/qdrant-labs), created by
+[AstraBert](https://github.com/AstraBert). The tokenizer, the embedder, and the
+idea of running static embedding models on bare metal all come from that work.
+Huge thanks and the utmost respect to AstraBert for it.
+
+AstraBert is also the author of
+[`statembed`](https://github.com/AstraBert/statembed), the reference that the
+tokenizer and pooling are validated against.
+
+## License
+
+`esp-agent` is licensed under the [Apache License 2.0](LICENSE).
