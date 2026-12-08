@@ -2,6 +2,57 @@
 
 All notable changes to this project are documented in this file.
 
+## 0.6.0
+
+Released on 2026-12-08
+
+### Breaking changes
+
+- split esp-agent into model, retrieval, and turns crates (#53)
+
+> Agent is retrieval-only. AgentBuilder and the conversation
+> methods on Agent are removed. Conversation configures and handles turns.
+> The esp-agent-macros crate is replaced by esp-agent-model-macros and
+> esp-agent-turns-macros. Conversation, the catalogs, the vocabularies, and the
+> turn macros are re-exported by esp-agent only with the `turns` feature.
+
+- upgrade the esp crates to esp-hal 1.3 and Rust 1.100 (#56)
+
+> the minimum supported Rust version of every crate is now 1.100.
+
+### Changed
+
+- Breaking: split esp-agent into model, retrieval, and turns crates (#53)
+
+> Keep esp-agent as the firmware facade. Give each layer its own
+> documentation and let Conversation handle commands with only an embedder.
+> The facade re-exports esp-agent-turns only with the `turns` feature, off by
+> default, so firmware that only embeds and searches text does not compile the
+> turn crates. docs.rs builds with every feature and labels the gated items.
+
+### Build
+
+- Breaking: upgrade the esp crates to esp-hal 1.3 and Rust 1.100 (#56)
+
+> Bump esp-hal to 1.3, esp-alloc to 0.12, esp-backtrace to 0.21, and
+> esp-bootloader-esp-idf to 0.7. They need Rust 1.100, so the esp toolchain,
+> the host toolchain, and the workspace rust-version move to 1.100.
+>
+> Replace the deprecated esp-println with esp-log. The new output module of
+> example-common owns the transmit side of UART0 and USB Serial/JTAG and backs
+> both the print! and println! macros and the logger. esp-backtrace reports
+> panics through log. Replace the deprecated esp-storage with
+> esp_hal::flash::Flash in the partition example.
+>
+> esp-bootloader-esp-idf now renders linkall.x with a ROM region that covers
+> the whole flash window, so the local RISC-V linker script copies are gone.
+> The reclaimed RAM of the ESP32-S3 shrank to 65552 bytes, so the heap adds
+> a small region in main RAM to keep its size.
+>
+> Allow the 0BSD license of xarxa-driver, a new esp-hal dependency, drop the
+> unused workspace readme field, and bump the stale dprint/check and
+> taiki-e/install-action pins.
+
 ## 0.5.0
 
 Released on 2026-12-04
