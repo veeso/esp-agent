@@ -35,7 +35,7 @@
 //!
 //! ```toml
 //! [dependencies]
-//! esp-agent = { version = "0.5", features = ["turns"] }
+//! esp-agent = { version = "0.6", features = ["turns"] }
 //! ```
 //!
 //! # Embedding a model
