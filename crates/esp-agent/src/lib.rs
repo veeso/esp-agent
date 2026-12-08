@@ -238,6 +238,7 @@
 //! the original text at a hit's insertion position.
 #![no_std]
 #![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://esp-agent.veeso.dev/logo-200.png")]
 
 #[doc(inline)]
 pub use esp_agent_model::{

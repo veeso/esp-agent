@@ -3,6 +3,7 @@
 //! The benchmarks run on a regular computer with the potion-2M model of the example
 //! firmware. Their numbers do not match the chip, but they show whether a change makes
 //! the library faster or slower.
+#![doc(html_logo_url = "https://esp-agent.veeso.dev/logo-200.png")]
 
 pub mod report;
 

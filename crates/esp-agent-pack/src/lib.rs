@@ -3,6 +3,7 @@
 //! This crate is an internal part of `esp-agent`, except for the `esp-agent-pack` command
 //! it installs. The command turns a model folder into one file that firmware loads with
 //! `Model::from_bytes`.
+#![doc(html_logo_url = "https://esp-agent.veeso.dev/logo-200.png")]
 
 mod compile;
 mod image;

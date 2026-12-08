@@ -1,4 +1,5 @@
 //! Compile-time turn declarations for `esp-agent-turns`.
+#![doc(html_logo_url = "https://esp-agent.veeso.dev/logo-200.png")]
 
 mod catalog;
 mod commands;

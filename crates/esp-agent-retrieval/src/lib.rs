@@ -37,6 +37,7 @@
 //! `prompt_with` embeds the prompt in a [`Scratch`](esp_agent_model::Scratch). Once the
 //! buffers are warm, a call allocates only if they need to grow.
 #![no_std]
+#![doc(html_logo_url = "https://esp-agent.veeso.dev/logo-200.png")]
 
 extern crate alloc;
 

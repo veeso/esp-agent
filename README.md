@@ -1,5 +1,7 @@
 # esp-agent
 
+![esp-agent logo](https://esp-agent.veeso.dev/logo-150.png)
+
 [![license-mit](https://img.shields.io/crates/l/esp-agent.svg?logo=rust)](https://opensource.org/licenses/Apache-2.0)
 [![latest-version](https://img.shields.io/crates/v/esp-agent.svg?logo=rust)](https://crates.io/crates/esp-agent)
 [![docs](https://docs.rs/esp-agent/badge.svg?logo=rust)](https://docs.rs/esp-agent)
