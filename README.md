@@ -51,35 +51,35 @@ to choosing a model, searching stored texts, and handling conversation turns.
 
 ## Use it as a library
 
-With this repository checked out next to your firmware crate, add the following
+Add the following
 dependency to the firmware manifest. Embedding and search, through the default
 `search` feature, need no extra settings. Add `features = ["turns"]` to also
 hold conversations.
 
 ```toml
 [dependencies]
-esp-agent = { path = "../esp-agent/crates/esp-agent" }
+esp-agent = "0.7"
 ```
 
 To embed text only, leave search out:
 
 ```toml
 [dependencies]
-esp-agent = { path = "../esp-agent/crates/esp-agent", default-features = false }
+esp-agent = { version = "0.7", default-features = false }
 ```
 
 To classify text or route requests without search, use the `classifier` feature instead:
 
 ```toml
 [dependencies]
-esp-agent = { path = "../esp-agent/crates/esp-agent", default-features = false, features = ["classifier"] }
+esp-agent = { version = "0.7", default-features = false, features = ["classifier"] }
 ```
 
 To recognize commands without search, disable default features and enable `turns`:
 
 ```toml
 [dependencies]
-esp-agent = { path = "../esp-agent/crates/esp-agent", default-features = false, features = ["turns"] }
+esp-agent = { version = "0.7", default-features = false, features = ["turns"] }
 ```
 
 The [configuration guide](https://esp-agent.veeso.dev/crates.html#choosing-a-configuration)

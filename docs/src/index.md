@@ -35,7 +35,7 @@ You can also [depend on the layer crates directly](crates.md#depending-on-layers
 
 ## Quick start
 
-With this repository checked out next to your firmware crate, add the following
+Add the following
 dependency to the firmware manifest. Embedding and search, through the default
 `search` feature, need no extra settings. Add `features = ["turns"]` to also
 hold conversations. [Choosing a configuration](crates.md#choosing-a-configuration)
@@ -43,7 +43,7 @@ lists the other settings.
 
 ```toml
 [dependencies]
-esp-agent = { path = "../esp-agent/crates/esp-agent" }
+esp-agent = "0.7"
 ```
 
 [Download a model](models.md#download-a-model) into `model/` in your firmware

@@ -11,12 +11,12 @@ Read the [documentation website](https://esp-agent.veeso.dev) for guides.
 
 ## Usage
 
-With this repository checked out next to your firmware crate, add the following
+Add the following
 dependency to the firmware manifest. No library feature flags are required.
 
 ```toml
 [dependencies]
-esp-agent-model = { path = "../esp-agent/crates/esp-agent-model" }
+esp-agent-model = "0.7"
 ```
 
 ```rust

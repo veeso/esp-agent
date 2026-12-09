@@ -8,7 +8,7 @@ Search is behind the `search` [feature flag](crates.md#feature-flags) of
 
 ```toml
 [dependencies]
-esp-agent = { path = "../esp-agent/crates/esp-agent" }
+esp-agent = "0.7"
 ```
 
 ## What it is good for
