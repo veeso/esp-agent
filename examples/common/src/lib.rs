@@ -8,10 +8,13 @@
 
 extern crate alloc;
 
+pub mod baseline;
 pub mod board;
 pub mod console;
 #[cfg(feature = "search")]
 pub mod corpus;
+#[cfg(feature = "measure")]
+pub mod measure;
 pub mod output;
 #[cfg(feature = "search")]
 pub mod results;

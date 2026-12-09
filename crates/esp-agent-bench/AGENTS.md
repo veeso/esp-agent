@@ -10,6 +10,10 @@ Unpublished criterion benchmarks that run on regular computers.
 - `benches/`: one file per group (`tokenize`, `embed`, `search`).
 - `src/report.rs` and `src/bin/bench_report.rs`: render the criterion results
   as Markdown.
+- `src/quality.rs` and `src/bin/baseline_report.rs`: score the frozen baseline
+  cases of `examples/common/src/baseline.rs` and print the host baseline. The
+  crate includes that file, `corpus.rs`, `console.rs`, and the home of
+  `examples/home-assistant` by path.
 
 ## Not here
 
@@ -17,7 +21,7 @@ Unpublished criterion benchmarks that run on regular computers.
 
 ## Dependencies
 
-- Allowed: `esp-agent`, `criterion`, `serde`, and `serde_json`.
+- Allowed: `esp-agent` (with its `turns` feature), `criterion`, `serde`, and `serde_json`.
 - The crate is `publish = false`; never publish it.
 
 ## `no_std`
@@ -31,7 +35,7 @@ This crate uses `std`. The chip Clippy recipes exclude it.
 
 ## Tests
 
-`just test_bench` tests the report renderer. `just bench_smoke` runs every
+`just test_bench` tests the report renderer and the baseline pass rules. `just bench_smoke` runs every
 benchmark once.
 
 ## Checks
@@ -42,6 +46,7 @@ just test_bench
 just bench_smoke
 just bench_all
 just bench <group>
+just baseline_report
 ```
 
 Everything else: see the root `AGENTS.md`.

@@ -1,3 +1,4 @@
+import "./just/baseline.just"
 import "./just/bench.just"
 import "./just/build.just"
 import "./just/changelog.just"
