@@ -382,6 +382,8 @@ The library is split into layer crates, and `esp-agent` re-exports them all:
     console that prints the search time and ranked matches.
   - `examples/home-assistant` drives two simulated lamps through `Conversation::turn`.
     Its catalog, vocabulary, and brightness question live in `src/home.rs`.
+  - `examples/baseline` runs the frozen baseline workload once and prints its
+    board measurements.
   - `examples/partition-model` is the ESP32-S3 search console that reads its
     model from a flash partition.
   - `examples/common` holds what the examples share: the serial and chip setup
@@ -430,6 +432,23 @@ and writes an LCOV report to `lcov.info`, the file CI uploads to
 rustup component add llvm-tools-preview --toolchain 1.100
 just coverage
 ```
+
+## Quality and resource baseline
+
+The [baseline](https://esp-agent.veeso.dev/baseline.html) freezes one labeled
+workload of search and command cases, measures it on a computer and on an
+ESP32-S3 reference board, and publishes the budgets and results. It qualifies
+only the configuration it lists: other chips, models, or settings need their
+own run. Reproduce it with:
+
+```sh
+just baseline_host
+just baseline_s3
+```
+
+`just baseline_host` runs the benchmarks and prints the host report.
+`just baseline_s3` builds and flashes the `baseline` firmware, which prints the
+board measurements.
 
 ## Requirements
 
@@ -639,6 +658,9 @@ just bench_all
 just bench tokenize
 just bench_smoke
 just bench_report
+just baseline_host
+just baseline_report
+just baseline_s3
 just clippy_bench "-- -D warnings"
 just size_s3
 just deny
@@ -650,7 +672,7 @@ just changelog 0.1.0
 ```
 
 For recipes with chip variants, the unsuffixed recipe runs every chip: `_s3`, `_s31`, `_c5`, `_c6`, and then `_p4`.
-`build_host`, `test`, `coverage`, `test_bench`, `clippy_bench`, and the `bench` recipes run on
+`build_host`, `test`, `coverage`, `test_bench`, `clippy_bench`, the `bench` recipes, `baseline_host`, and `baseline_report` run on
 your computer with the standard Rust toolchain.
 
 ### Build the documentation website
@@ -699,7 +721,8 @@ just bench_report
 `just bench_all` runs every group, and `just bench <group>` runs one of
 `tokenize`, `embed`, or `search`. `just bench_smoke` runs every benchmark once
 without measuring, to check that they work. `just bench_report` prints the
-results of the last run as a Markdown table. The HTML report is in
+results of the last run as a Markdown table. `just baseline_report` adds the
+quality cases and allocation counts to that table. The HTML report is in
 `target/criterion/report/index.html`.
 
 ### Enable the Git hooks

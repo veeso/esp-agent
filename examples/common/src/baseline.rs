@@ -1,0 +1,267 @@
+//! The frozen labeled workload of the quality and resource baseline.
+//!
+//! The host report and the `baseline` firmware both run these cases against the potion-2M
+//! model, so their results compare directly. A label is the human truth: changing a case
+//! changes the baseline, so do it only in a release that republishes the results.
+//!
+//! This file imports nothing from `esp_agent` or `esp_hal`, so the host benchmarks include it
+//! by path.
+
+/// The kinds of case the baseline covers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaseKind {
+    /// A query whose best text is known.
+    Ranking,
+    /// A command line that must run its action.
+    Command,
+    /// An input that two answers fit, so the library must ask or tie.
+    Ambiguous,
+    /// An input the corpus or the vocabulary does not support.
+    Unsupported,
+}
+
+impl CaseKind {
+    /// Every kind, in the order of the report.
+    pub const ALL: [Self; 4] = [
+        Self::Ranking,
+        Self::Command,
+        Self::Ambiguous,
+        Self::Unsupported,
+    ];
+
+    /// The name the report prints.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Ranking => "ranking",
+            Self::Command => "command",
+            Self::Ambiguous => "ambiguous",
+            Self::Unsupported => "unsupported",
+        }
+    }
+}
+
+/// What a search case expects of the ranked hits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchExpect {
+    /// The text at this corpus index ranks first.
+    Top(usize),
+    /// No hit reaches [`MIN_SEARCH_SCORE`].
+    NoMatch,
+    /// The two corpus indexes rank first and second, in either order.
+    Tie(usize, usize),
+}
+
+/// One query against the corpus.
+#[derive(Debug, Clone, Copy)]
+pub struct SearchCase {
+    /// Unique name of the case.
+    pub label: &'static str,
+    /// What the case covers.
+    pub kind: CaseKind,
+    /// The query text.
+    pub query: &'static str,
+    /// The expected outcome.
+    pub expect: SearchExpect,
+}
+
+/// One conversation with the simulated home.
+#[derive(Debug, Clone, Copy)]
+pub struct TurnCase {
+    /// Unique name of the case.
+    pub label: &'static str,
+    /// What the case covers.
+    pub kind: CaseKind,
+    /// The lines the user submits, in order.
+    pub lines: &'static [&'static str],
+    /// The exact reply to the last line.
+    pub reply: &'static str,
+}
+
+/// The lowest score at which a search hit counts as a match.
+pub const MIN_SEARCH_SCORE: f32 = 0.20;
+
+/// Hugging Face revision of the reference model, potion-base-2M.
+pub const MODEL_REVISION: &str = "389b9f64be5aa4ae7a6bc6fe95ef20ce485ae5da";
+
+/// SHA-256 of the reference `model.safetensors`.
+pub const MODEL_SHA256: &str = "f95ffde02ad06f63ae38eb9d400038cd5ccaf8411ec3cb650c6025113f96cbb8";
+
+/// SHA-256 of the reference `tokenizer.json`.
+pub const TOKENIZER_SHA256: &str =
+    "e67e803f624fb4d67dea1c730d06e1067e1b14d830e2c2202569e3ef0f70bb50";
+
+const UNKNOWN: &str = "Sorry, I did not understand. Try \"Turn on the lamp\".";
+const WHICH: &str = "Which lamp, the desk lamp or the floor lamp?";
+
+// ANCHOR: search_cases
+/// The search cases. Indexes refer to `CORPUS` of the `corpus` module.
+pub const SEARCH_CASES: [SearchCase; 12] = [
+    SearchCase {
+        label: "capital-of-france",
+        kind: CaseKind::Ranking,
+        query: "Which city is the capital of France?",
+        expect: SearchExpect::Top(5),
+    },
+    SearchCase {
+        label: "exact-auburn-fox",
+        kind: CaseKind::Ranking,
+        query: "A fast auburn fox leaps above a sleepy hound.",
+        expect: SearchExpect::Top(1),
+    },
+    SearchCase {
+        label: "boiling-water",
+        kind: CaseKind::Ranking,
+        query: "At what temperature does water boil?",
+        expect: SearchExpect::Top(6),
+    },
+    SearchCase {
+        label: "wifi-chip",
+        kind: CaseKind::Ranking,
+        query: "Which chip has Wi-Fi and Bluetooth?",
+        expect: SearchExpect::Top(4),
+    },
+    SearchCase {
+        label: "revenue-growth",
+        kind: CaseKind::Ranking,
+        query: "How much did revenue grow this year?",
+        expect: SearchExpect::Top(2),
+    },
+    SearchCase {
+        label: "vector-engine",
+        kind: CaseKind::Ranking,
+        query: "Which engine searches vectors?",
+        expect: SearchExpect::Top(3),
+    },
+    SearchCase {
+        label: "memory-safety",
+        kind: CaseKind::Ranking,
+        query: "Which language is memory safe without a garbage collector?",
+        expect: SearchExpect::Top(7),
+    },
+    SearchCase {
+        label: "empty",
+        kind: CaseKind::Unsupported,
+        query: "",
+        expect: SearchExpect::NoMatch,
+    },
+    SearchCase {
+        label: "unknown-runes",
+        kind: CaseKind::Unsupported,
+        query: "ᚠᚢᚦ ᚨᚱᚲ",
+        expect: SearchExpect::NoMatch,
+    },
+    SearchCase {
+        label: "off-topic",
+        kind: CaseKind::Unsupported,
+        query: "reform clubhouse",
+        expect: SearchExpect::NoMatch,
+    },
+    SearchCase {
+        label: "two-foxes",
+        kind: CaseKind::Ambiguous,
+        query: "fox",
+        expect: SearchExpect::Tie(0, 1),
+    },
+    SearchCase {
+        label: "two-rust-texts",
+        kind: CaseKind::Ambiguous,
+        query: "Tell me about Rust",
+        expect: SearchExpect::Tie(3, 7),
+    },
+];
+// ANCHOR_END: search_cases
+
+// ANCHOR: turn_cases
+/// The turn cases, run against the simulated home of the `home-assistant` example.
+pub const TURN_CASES: [TurnCase; 12] = [
+    TurnCase {
+        label: "typo-turn-on-desk",
+        kind: CaseKind::Command,
+        lines: &["tuna on the desk lamp"],
+        reply: "The desk lamp is on.",
+    },
+    TurnCase {
+        label: "paraphrase-put-on",
+        kind: CaseKind::Command,
+        lines: &["put the desk lamp on"],
+        reply: "The desk lamp is on.",
+    },
+    TurnCase {
+        label: "typo-turn-off-floor",
+        kind: CaseKind::Command,
+        lines: &["trun off the flor lamp"],
+        reply: "The floor lamp is off.",
+    },
+    TurnCase {
+        label: "dim-desk-30",
+        kind: CaseKind::Command,
+        lines: &["dim the desk lamb to 30%"],
+        reply: "The desk lamp is at 30 percent.",
+    },
+    TurnCase {
+        label: "set-floor-40",
+        kind: CaseKind::Command,
+        lines: &["set the floor lamp to 40 percent"],
+        reply: "The floor lamp is at 40 percent.",
+    },
+    TurnCase {
+        label: "group-on",
+        kind: CaseKind::Command,
+        lines: &["Turn on the living room lights"],
+        reply: "The living room lights are on.",
+    },
+    TurnCase {
+        label: "which-lamp",
+        kind: CaseKind::Ambiguous,
+        lines: &["Turn on the lamb"],
+        reply: WHICH,
+    },
+    TurnCase {
+        label: "on-or-off",
+        kind: CaseKind::Ambiguous,
+        lines: &["turn of the desk lamp"],
+        reply: UNKNOWN,
+    },
+    TurnCase {
+        label: "clarified-dim",
+        kind: CaseKind::Ambiguous,
+        lines: &["Dim the lamp to 37%", "The desk one"],
+        reply: "The desk lamp is at 37 percent.",
+    },
+    TurnCase {
+        label: "weather",
+        kind: CaseKind::Unsupported,
+        lines: &["what is the weather"],
+        reply: UNKNOWN,
+    },
+    TurnCase {
+        label: "unknown-lamp",
+        kind: CaseKind::Unsupported,
+        lines: &["turn on the attic lamp"],
+        reply: "Please give the full command and name a lamp.",
+    },
+    TurnCase {
+        label: "out-of-range",
+        kind: CaseKind::Unsupported,
+        lines: &["dim desk lamp to 150%"],
+        reply: UNKNOWN,
+    },
+];
+// ANCHOR_END: turn_cases
+
+/// Tells whether the ranked `(corpus index, score)` hits meet `expect`.
+pub fn search_passes(expect: SearchExpect, ranked: &[(usize, f32)]) -> bool {
+    match expect {
+        SearchExpect::Top(index) => ranked.first().is_some_and(|hit| hit.0 == index),
+        SearchExpect::NoMatch => ranked.first().is_none_or(|hit| hit.1 < MIN_SEARCH_SCORE),
+        SearchExpect::Tie(first, second) => match ranked {
+            [a, b, ..] => (a.0 == first && b.0 == second) || (a.0 == second && b.0 == first),
+            _ => false,
+        },
+    }
+}
+
+/// Tells whether the last reply of a conversation is the one the case expects.
+pub fn turn_passes(case: &TurnCase, last_reply: Option<&str>) -> bool {
+    last_reply == Some(case.reply)
+}

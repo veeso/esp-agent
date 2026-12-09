@@ -118,6 +118,9 @@ rustup component add llvm-tools-preview --toolchain 1.100
 just coverage
 ```
 
+To compare releases, the [Quality and Resource Baseline](baseline.md) freezes
+one labeled workload and publishes its host and board measurements.
+
 ## Credits
 
 `esp-agent` started as a fork of

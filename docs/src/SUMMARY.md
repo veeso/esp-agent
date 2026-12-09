@@ -10,6 +10,7 @@
 - [Search](search.md)
 - [Turns](turns.md)
 - [Switching Languages](languages.md)
+- [Quality and Resource Baseline](baseline.md)
 
 # Reference
 

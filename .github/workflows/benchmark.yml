@@ -21,7 +21,7 @@ jobs:
   benchmark:
     name: Benchmark (regular computer)
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     env:
       # Use the standard toolchain instead of the ESP toolchain in rust-toolchain.toml.
       # Keep it equal to `host_toolchain` in just/build.just.
@@ -62,7 +62,7 @@ jobs:
             echo
             echo "Commit \`$HEAD_SHA\` on a shared GitHub runner: compare trends, not single numbers."
             echo
-            just bench_report
+            just baseline_report
             echo
             echo "Full criterion report: the criterion-report artifact of [this run]($RUN_URL)."
           } > bench-comment.md

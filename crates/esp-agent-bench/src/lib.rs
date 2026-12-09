@@ -3,8 +3,29 @@
 //! The benchmarks run on a regular computer with the potion-2M model of the example
 //! firmware. Their numbers do not match the chip, but they show whether a change makes
 //! the library faster or slower.
+//!
+//! The quality baseline runs the labeled cases of the example firmware: this crate includes
+//! `examples/common/src/baseline.rs`, `corpus.rs`, and `console.rs`, and the simulated home of
+//! `examples/home-assistant/src/home.rs`, by path, so the host and the board run one workload.
 #![doc(html_logo_url = "https://esp-agent.veeso.dev/logo-200.png")]
 
+extern crate alloc;
+
+#[path = "../../../examples/common/src/baseline.rs"]
+pub mod baseline;
+#[doc(hidden)]
+#[path = "../../../examples/common/src/console.rs"]
+pub mod console;
+#[path = "../../../examples/common/src/corpus.rs"]
+pub mod corpus;
+#[doc(hidden)]
+#[expect(
+    clippy::new_without_default,
+    reason = "the firmware example is included as it is, and `Home` is not a library type"
+)]
+#[path = "../../../examples/home-assistant/src/home.rs"]
+pub mod home;
+pub mod quality;
 pub mod report;
 
 use std::time::Duration;
