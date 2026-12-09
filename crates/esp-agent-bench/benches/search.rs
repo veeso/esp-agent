@@ -3,7 +3,7 @@ use std::hint::black_box;
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use esp_agent::model::{Embedder, Scratch, cosine_similarity};
 use esp_agent::search::{Agent, Knowledge};
-use esp_agent_bench::{CORPUS_SENTENCES, POTION, SENTENCE, corpus};
+use esp_agent_bench::{CORPUS_SENTENCES, MODELS, SENTENCE, corpus};
 
 /// Number of stored texts that the search benchmarks cover. 8 is the corpus of the example
 /// firmware.
@@ -19,52 +19,61 @@ fn knowledge(embedder: Embedder, len: usize) -> Knowledge<usize> {
 }
 
 fn search(c: &mut Criterion) {
-    let embedder = Embedder::new(POTION);
-    let a = embedder.embed(SENTENCE);
-    let b = embedder.embed(CORPUS_SENTENCES[1]);
-    let query = embedder.embed(SENTENCE);
-    let knowledges: Vec<_> = SIZES.iter().map(|&len| knowledge(embedder, len)).collect();
-    let agents: Vec<_> = knowledges
-        .iter()
-        .map(|knowledge| Agent::new(POTION, knowledge).expect("the corpus is embedded with POTION"))
-        .collect();
+    for bench in &MODELS {
+        let name = bench.spec.name;
+        let model = bench.model;
+        let embedder = Embedder::new(model);
+        let a = embedder.embed(SENTENCE);
+        let b = embedder.embed(CORPUS_SENTENCES[1]);
+        let query = embedder.embed(SENTENCE);
+        let knowledges: Vec<_> = SIZES.iter().map(|&len| knowledge(embedder, len)).collect();
+        let agents: Vec<_> = knowledges
+            .iter()
+            .map(|knowledge| {
+                Agent::new(model, knowledge).expect("the corpus is embedded with the model")
+            })
+            .collect();
 
-    // The query is the first stored text without its suffix, so it must be among the hits.
-    let hits = agents[0].search(SENTENCE, TOP_K);
-    assert_eq!(hits.len(), TOP_K);
-    assert!(hits.iter().any(|hit| hit.index == 0));
+        // The query is the first stored text without its suffix, so it must be among the hits.
+        let hits = agents[0].search(SENTENCE, TOP_K);
+        assert_eq!(hits.len(), TOP_K, "{name}");
+        assert!(hits.iter().any(|hit| hit.index == 0), "{name}");
 
-    let mut group = c.benchmark_group("search");
-    group.bench_function("cosine_similarity/dim64", |bencher| {
-        bencher.iter(|| cosine_similarity(black_box(&a), black_box(&b)));
-    });
-    for len in [8, 1024] {
-        group.bench_function(BenchmarkId::new("insert", len), |bencher| {
-            let texts = corpus(len);
-            bencher.iter(|| {
-                let mut knowledge = Knowledge::with_capacity(embedder, len);
-                knowledge.extend(texts.iter().zip(0..));
-                knowledge
+        let mut group = c.benchmark_group(format!("search/{name}"));
+        group.bench_function(
+            format!("cosine_similarity/dim{dim}", dim = model.dim()),
+            |bencher| {
+                bencher.iter(|| cosine_similarity(black_box(&a), black_box(&b)));
+            },
+        );
+        for len in [8, 1024] {
+            group.bench_function(BenchmarkId::new("insert", len), |bencher| {
+                let texts = corpus(len);
+                bencher.iter(|| {
+                    let mut knowledge = Knowledge::with_capacity(embedder, len);
+                    knowledge.extend(texts.iter().zip(0..));
+                    knowledge
+                });
             });
-        });
-    }
-    for (agent, len) in agents.iter().zip(SIZES) {
-        group.bench_function(BenchmarkId::new("agent_search", len), |bencher| {
-            bencher.iter(|| agent.search(black_box(SENTENCE), TOP_K));
-        });
-        group.bench_function(BenchmarkId::new("agent_search_with", len), |bencher| {
-            let mut scratch = Scratch::new();
-            let mut hits = Vec::with_capacity(TOP_K);
-            bencher.iter(|| {
-                agent.search_with(black_box(SENTENCE), TOP_K, &mut scratch, &mut hits);
-                hits.len()
+        }
+        for (agent, len) in agents.iter().zip(SIZES) {
+            group.bench_function(BenchmarkId::new("agent_search", len), |bencher| {
+                bencher.iter(|| agent.search(black_box(SENTENCE), TOP_K));
             });
-        });
-        group.bench_function(BenchmarkId::new("index_search", len), |bencher| {
-            bencher.iter(|| agent.knowledge().index().search(black_box(&query), TOP_K));
-        });
+            group.bench_function(BenchmarkId::new("agent_search_with", len), |bencher| {
+                let mut scratch = Scratch::new();
+                let mut hits = Vec::with_capacity(TOP_K);
+                bencher.iter(|| {
+                    agent.search_with(black_box(SENTENCE), TOP_K, &mut scratch, &mut hits);
+                    hits.len()
+                });
+            });
+            group.bench_function(BenchmarkId::new("index_search", len), |bencher| {
+                bencher.iter(|| agent.knowledge().index().search(black_box(&query), TOP_K));
+            });
+        }
+        group.finish();
     }
-    group.finish();
 }
 
 criterion_group! {

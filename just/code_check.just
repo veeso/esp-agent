@@ -79,7 +79,7 @@ clippy_features args="": (clippy_features_host args) (clippy_features_s3 args) (
 
 # Run Clippy for the benchmarks on this computer with the standard Rust toolchain.
 [group('code-check')]
-clippy_bench args="": download_test_model
+clippy_bench args="": download_bench_models
   {{ host_cargo }} clippy --locked --package esp-agent-bench --all-targets --target host-tuple {{ args }}
 
 # Run Clippy for the model packer on this computer with the standard Rust toolchain.
@@ -129,7 +129,7 @@ coverage output="lcov.info" args="": download_test_model
 
 # Run the benchmark report tests on this computer with the standard Rust toolchain.
 [group('code-check')]
-test_bench args="": download_test_model
+test_bench args="": download_bench_models
   {{ host_cargo }} test --locked --package esp-agent-bench --lib --bins --target host-tuple {{ args }}
 
 # Check advisories, licenses, bans, and dependency sources.

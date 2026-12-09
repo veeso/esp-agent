@@ -1,6 +1,6 @@
 //! The frozen labeled workload of the quality and resource baseline.
 //!
-//! The host report and the `baseline` firmware both run these cases against the potion-2M
+//! The host report and the `baseline` firmware both run these cases against every supported
 //! model, so their results compare directly. A label is the human truth: changing a case
 //! changes the baseline, so do it only in a release that republishes the results.
 //!
@@ -80,15 +80,54 @@ pub struct TurnCase {
 /// The lowest score at which a search hit counts as a match.
 pub const MIN_SEARCH_SCORE: f32 = 0.20;
 
-/// Hugging Face revision of the reference model, potion-base-2M.
-pub const MODEL_REVISION: &str = "389b9f64be5aa4ae7a6bc6fe95ef20ce485ae5da";
+/// A supported embedding model, pinned to one Hugging Face revision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModelSpec {
+    /// Short name of the model, used in reports and benchmark ids.
+    pub name: &'static str,
+    /// Hugging Face repository the model comes from.
+    pub repository: &'static str,
+    /// Hugging Face revision of the repository.
+    pub revision: &'static str,
+    /// SHA-256 of `model.safetensors`.
+    pub model_sha256: &'static str,
+    /// SHA-256 of `tokenizer.json`.
+    pub tokenizer_sha256: &'static str,
+}
 
-/// SHA-256 of the reference `model.safetensors`.
-pub const MODEL_SHA256: &str = "f95ffde02ad06f63ae38eb9d400038cd5ccaf8411ec3cb650c6025113f96cbb8";
+/// The reference model: every budget of the baseline qualifies it only.
+pub const POTION_BASE_2M: ModelSpec = ModelSpec {
+    name: "potion-base-2M",
+    repository: "minishlab/potion-base-2M",
+    revision: "389b9f64be5aa4ae7a6bc6fe95ef20ce485ae5da",
+    model_sha256: "f95ffde02ad06f63ae38eb9d400038cd5ccaf8411ec3cb650c6025113f96cbb8",
+    tokenizer_sha256: "e67e803f624fb4d67dea1c730d06e1067e1b14d830e2c2202569e3ef0f70bb50",
+};
 
-/// SHA-256 of the reference `tokenizer.json`.
-pub const TOKENIZER_SHA256: &str =
-    "e67e803f624fb4d67dea1c730d06e1067e1b14d830e2c2202569e3ef0f70bb50";
+/// The PubMedBERT static embedding model with 2M parameters.
+pub const PUBMEDBERT_BASE_EMBEDDINGS_2M: ModelSpec = ModelSpec {
+    name: "pubmedbert-base-embeddings-2M",
+    repository: "NeuML/pubmedbert-base-embeddings-2M",
+    revision: "175c20e200ec8780103bb998e1018df0b704a64b",
+    model_sha256: "0f5f1fd6dbb25e22edc1bd1cf8ffa5089690a33cb29ab49896eed80ef687d110",
+    tokenizer_sha256: "9355eae89d401cee6b1f7c9acaf4791191e3b22c918e5f616b6baea13b66e748",
+};
+
+/// The potion static embedding model with 4M parameters.
+pub const POTION_BASE_4M: ModelSpec = ModelSpec {
+    name: "potion-base-4M",
+    repository: "minishlab/potion-base-4M",
+    revision: "9b3cff412d30be9ae8603fe10224c224f3401869",
+    model_sha256: "8a7140edd17ffab30ddcff1135eda127df57abfae856203dbd7b3d061295c31a",
+    tokenizer_sha256: "e67e803f624fb4d67dea1c730d06e1067e1b14d830e2c2202569e3ef0f70bb50",
+};
+
+/// Every supported model, the reference potion-base-2M first.
+pub const MODELS: [ModelSpec; 3] = [
+    POTION_BASE_2M,
+    PUBMEDBERT_BASE_EMBEDDINGS_2M,
+    POTION_BASE_4M,
+];
 
 const UNKNOWN: &str = "Sorry, I did not understand. Try \"Turn on the lamp\".";
 const WHICH: &str = "Which lamp, the desk lamp or the floor lamp?";

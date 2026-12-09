@@ -124,7 +124,6 @@ fn format_hits(ranked: &[(usize, f32)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::POTION;
     use crate::baseline::*;
 
     #[test]
@@ -238,25 +237,62 @@ mod tests {
 
     #[test]
     fn every_fixture_yields_one_result_in_order() {
-        let search: Vec<_> = run_search(POTION)
-            .iter()
-            .map(|result| result.label)
-            .collect();
-        let turns: Vec<_> = run_turns(POTION)
-            .iter()
-            .map(|result| result.label)
-            .collect();
-        assert!(
-            search
+        for bench in &crate::MODELS {
+            let name = bench.spec.name;
+            let search: Vec<_> = run_search(bench.model)
                 .iter()
-                .copied()
-                .eq(SEARCH_CASES.iter().map(|case| case.label))
-        );
-        assert!(
-            turns
+                .map(|result| result.label)
+                .collect();
+            let turns: Vec<_> = run_turns(bench.model)
                 .iter()
-                .copied()
-                .eq(TURN_CASES.iter().map(|case| case.label))
+                .map(|result| result.label)
+                .collect();
+            assert!(
+                search
+                    .iter()
+                    .copied()
+                    .eq(SEARCH_CASES.iter().map(|case| case.label)),
+                "{name}"
+            );
+            assert!(
+                turns
+                    .iter()
+                    .copied()
+                    .eq(TURN_CASES.iter().map(|case| case.label)),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn each_model_embeds_from_its_own_folder() {
+        // Shapes derived from the published parameter counts, not from the files.
+        let shapes: Vec<_> = crate::MODELS
+            .iter()
+            .map(|m| (m.spec.name, m.model.dim(), m.model.vocab_size()))
+            .collect();
+        assert_eq!(
+            shapes,
+            [
+                ("potion-base-2M", 64, 29_528),
+                ("pubmedbert-base-embeddings-2M", 64, 30_522),
+                ("potion-base-4M", 128, 29_528),
+            ]
         );
+    }
+
+    #[test]
+    fn registry_starts_with_the_pinned_reference_and_matches_the_bench_models() {
+        assert_eq!(crate::MODELS[0].spec, POTION_BASE_2M);
+        assert_eq!(
+            POTION_BASE_2M.revision,
+            "389b9f64be5aa4ae7a6bc6fe95ef20ce485ae5da"
+        );
+        assert_eq!(MODELS, crate::MODELS.each_ref().map(|bench| bench.spec));
+        for spec in MODELS {
+            assert_eq!(spec.revision.len(), 40, "{name}", name = spec.name);
+            assert_eq!(spec.model_sha256.len(), 64, "{name}", name = spec.name);
+            assert_eq!(spec.tokenizer_sha256.len(), 64, "{name}", name = spec.name);
+        }
     }
 }

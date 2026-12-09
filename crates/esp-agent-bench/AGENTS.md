@@ -6,7 +6,8 @@ Guidance for coding agents working in `crates/esp-agent-bench`.
 
 Unpublished criterion benchmarks that run on regular computers.
 
-- `src/lib.rs`: the shared model and inputs.
+- `src/lib.rs`: `MODELS`, one `BenchModel` per supported model (the order of
+  `MODELS` in `examples/common/src/baseline.rs`), and the shared inputs.
 - `benches/`: one file per group (`tokenize`, `embed`, `search`).
 - `src/report.rs` and `src/bin/bench_report.rs`: render the criterion results
   as Markdown.
@@ -32,6 +33,9 @@ This crate uses `std`. The chip Clippy recipes exclude it.
 
 - Benchmark the public API only, through the `esp-agent` facade.
 - Add a new group as a new file in `benches/` with its `[[bench]]` entry.
+- Benchmarks loop over every model in `MODELS`, with ids of the form
+  `<group>/<model>/<benchmark>`. A new benchmark must do the same.
+  The reports group results by the model in the second segment.
 
 ## Tests
 
