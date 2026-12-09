@@ -26,10 +26,21 @@ pub enum Action { #[command("turn on {target}")] TurnOn }
 pub fn conversation(model: Model) -> Conversation<Action> { Conversation::new(Embedder::new(model)) }
 "#;
 
+const CLASSIFIER: &str = r#"
+use esp_agent::{ClassifiedResult, SemanticClassifier};
+pub fn route(embedder: &Embedder, query: &str) -> Vec<ClassifiedResult<u8>> {
+    let mut classifier = SemanticClassifier::new(embedder);
+    classifier.add_examples(1, &["motor noise"]).unwrap();
+    classifier.classify(query, 1)
+}
+"#;
+
 const MINIMAL: &str = ", default-features = false";
 const DEFAULT: &str = "";
 const TURNS_ONLY: &str = r#", default-features = false, features = ["turns"]"#;
-const COMBINED: &str = r#", features = ["turns"]"#;
+const CLASSIFIER_ONLY: &str = r#", default-features = false, features = ["classifier"]"#;
+const SEARCH_AND_TURNS: &str = r#", features = ["turns"]"#;
+const ALL_FEATURES: &str = r#", features = ["classifier", "turns"]"#;
 
 /// One feature set of the facade and the crates it must and must not compile.
 struct Case {
@@ -40,13 +51,14 @@ struct Case {
     absent: &'static [&'static str],
 }
 
-const CASES: [Case; 4] = [
+const CASES: [Case; 6] = [
     Case {
         name: "minimal",
         attributes: MINIMAL,
         sources: &[MODEL],
         present: &["esp-agent-model"],
         absent: &[
+            "esp-agent-classifier",
             "esp-agent-retrieval",
             "esp-agent-turns",
             "esp-agent-patterns",
@@ -58,20 +70,53 @@ const CASES: [Case; 4] = [
         attributes: DEFAULT,
         sources: &[MODEL, SEARCH],
         present: &["esp-agent-model", "esp-agent-retrieval"],
-        absent: &["esp-agent-turns", "esp-agent-patterns", "esp-agent-pack"],
+        absent: &[
+            "esp-agent-classifier",
+            "esp-agent-turns",
+            "esp-agent-patterns",
+            "esp-agent-pack",
+        ],
     },
     Case {
         name: "turns-only",
         attributes: TURNS_ONLY,
         sources: &[MODEL, TURNS],
         present: &["esp-agent-model", "esp-agent-turns", "esp-agent-patterns"],
-        absent: &["esp-agent-retrieval", "esp-agent-pack"],
+        absent: &[
+            "esp-agent-classifier",
+            "esp-agent-retrieval",
+            "esp-agent-pack",
+        ],
     },
     Case {
-        name: "combined",
-        attributes: COMBINED,
+        name: "classifier-only",
+        attributes: CLASSIFIER_ONLY,
+        sources: &[MODEL, CLASSIFIER],
+        present: &["esp-agent-model", "esp-agent-classifier"],
+        absent: &[
+            "esp-agent-retrieval",
+            "esp-agent-turns",
+            "esp-agent-patterns",
+            "esp-agent-pack",
+        ],
+    },
+    Case {
+        name: "search-and-turns",
+        attributes: SEARCH_AND_TURNS,
         sources: &[MODEL, SEARCH, TURNS],
         present: &["esp-agent-model", "esp-agent-retrieval", "esp-agent-turns"],
+        absent: &["esp-agent-classifier", "esp-agent-pack"],
+    },
+    Case {
+        name: "all-features",
+        attributes: ALL_FEATURES,
+        sources: &[MODEL, SEARCH, TURNS, CLASSIFIER],
+        present: &[
+            "esp-agent-model",
+            "esp-agent-retrieval",
+            "esp-agent-turns",
+            "esp-agent-classifier",
+        ],
         absent: &["esp-agent-pack"],
     },
 ];

@@ -9,31 +9,36 @@
 //! can retrieve relevant instructions, resolve incomplete requests, and present
 //! structured responses within its resource budget.
 //!
-//! Today you can turn text into vectors, search stored texts by meaning, and recognize
-//! declared commands with context for follow-ups. The [semantic search console] and
-//! [home assistant] show these capabilities in example firmware.
+//! Today you can turn text into vectors, search stored texts by meaning, classify text and
+//! route requests to labels, and recognize declared commands with context for follow-ups.
+//! The [semantic search console], [technical fault console], and [home assistant] show
+//! these capabilities in example firmware.
 //!
 //! The model layer builds on [`static-models-bm`](https://github.com/qdrant-labs/static-models-bm)
 //! by [AstraBert](https://github.com/AstraBert) at [qdrant-labs](https://github.com/qdrant-labs).
 //!
 //! [semantic search console]: https://esp-agent.veeso.dev/search.html#example-with-the-semantic-search-console
+//! [technical fault console]: https://esp-agent.veeso.dev/classification.html#classify-a-technical-fault
 //! [home assistant]: https://esp-agent.veeso.dev/turns.html#example-with-the-home-assistant
 //!
 //! # Crates
 //!
-//! `esp-agent` re-exports three layer crates, so firmware needs only this dependency:
+//! `esp-agent` re-exports four layer crates, so firmware needs only this dependency:
 //!
 //! * [`esp-agent-model`](esp_agent_model) opens a model and embeds text: [`Model`],
 //!   [`Embedder`], [`WordPieceTokenizer`], [`Scratch`], and [`model!`].
 //! * [`esp-agent-retrieval`](esp_agent_retrieval) searches stored texts: [`Knowledge`],
 //!   [`Index`], and [`Agent`]. It is re-exported with the `search` feature, which is on
 //!   by default.
+//! * [`esp-agent-classifier`](#classifying-and-routing-text) ranks firmware-defined labels by
+//!   meaning: `SemanticClassifier`, `ClassifierLimits`, and `ClassifierError`. It is
+//!   re-exported only with the `classifier` feature.
 //! * [`esp-agent-turns`](esp_agent_turns) holds conversations: [`Conversation`], the
 //!   catalogs, the vocabularies, and the turn macros. It is re-exported only with the
 //!   `turns` feature.
 //!
-//! Retrieval and turns both build on the model crate. Firmware can use either one
-//! independently or combine them, with a different type for search payloads and
+//! Retrieval, turns, and the classifier all build on the model crate. Firmware can use any
+//! of them independently or combine them, with a different type for search payloads and
 //! command actions. To use a subset of the facade, pick one of the feature sets below,
 //! or depend directly on the layer crates you need.
 //!
@@ -43,16 +48,22 @@
 //! |----------|--------------------------------------------------------------------------------|---------|
 //! | `search` | Re-export `esp-agent-retrieval`: knowledge stores, indexes, and search agents. | ✔       |
 //! | `turns`  | Re-export `esp-agent-turns`: conversations, catalogs, and vocabularies.        |         |
+//! | `classifier` | Re-export `esp-agent-classifier`: classification and routing by meaning.   |         |
 //!
-//! The model layer is always available. These are the four configurations and their
-//! Cargo settings:
+//! The model layer is always available. With a checkout next to your firmware project,
+//! add this entry under `[dependencies]` for classifier-only firmware.
 //!
-//! | Configuration | Cargo setting                                                                     | Exposes                  |
-//! |---------------|-----------------------------------------------------------------------------------|--------------------------|
-//! | default       | `esp-agent = "0.6"`                                                               | model and search         |
-//! | minimal       | `esp-agent = { version = "0.6", default-features = false }`                       | model                    |
-//! | turns only    | `esp-agent = { version = "0.6", default-features = false, features = ["turns"] }` | model and turns          |
-//! | combined      | `esp-agent = { version = "0.6", features = ["turns"] }`                           | model, search, and turns |
+//! ```toml
+//! esp-agent = { path = "../esp-agent/crates/esp-agent", default-features = false, features = ["classifier"] }
+//! ```
+//!
+//! | Configuration   | Default features | Additional features   | Exposes                              |
+//! |-----------------|------------------|-----------------------|--------------------------------------|
+//! | default         | enabled          |                       | model and search                     |
+//! | minimal         | disabled         |                       | model                                |
+//! | turns only      | disabled         | `turns`               | model and turns                      |
+//! | classifier only | disabled         | `classifier`          | model and classifier                 |
+//! | combined        | enabled          | `classifier`, `turns` | model, search, turns, and classifier |
 //!
 //! A layer whose feature is off is not compiled.
 //!
@@ -117,6 +128,49 @@
 //! entries returns every entry, and a `k` of zero returns none. A query with no known
 //! words scores every entry `0.0`, so the hits are the first entries in insertion order.
 //! An [`Index`] stores vectors you computed yourself in the same way.
+//!
+//! # Classifying and routing text
+//!
+//! This section needs the `classifier` feature.
+//!
+//! A `SemanticClassifier` ranks labels you define by how close their example phrases are
+//! in meaning to a query. It needs no document store and no conversation. The same
+//! classifier sorts a message into a category or routes a request to diagnostics, a manual
+//! lookup, or device control:
+//!
+//! ```rust,ignore
+//! use esp_agent::{Embedder, SemanticClassifier};
+//!
+//! #[derive(Clone, PartialEq, Eq)]
+//! enum Fault {
+//!     Mechanical,
+//!     Electrical,
+//! }
+//!
+//! let embedder = Embedder::new(POTION);
+//! let mut classifier = SemanticClassifier::new(&embedder);
+//! classifier.add_examples(Fault::Mechanical, &["motor noise", "bearing vibration"])?;
+//! classifier.add_examples(Fault::Electrical, &["short circuit", "voltage drop"])?;
+//! let ranked = classifier.classify("The bearing is making a strange noise", 2);
+//! // ranked[0].label is the candidate route, not a safety decision.
+//! ```
+//!
+//! A label scores as its best example and appears once. Results come back by descending
+//! cosine similarity, and labels with equal scores keep the order in which they were first
+//! added. A `top_k` of zero, or a classifier with no labels, returns no results.
+//! `SemanticClassifier::similarity` compares two texts, and
+//! `SemanticClassifier::add_prototype` stores a vector you computed elsewhere.
+//!
+//! `ClassifierLimits` bound the classifier: 16 labels and 64 examples by default. An
+//! addition that would exceed a limit returns a `ClassifierError` and stores nothing. Each
+//! cached example costs `dim * 4 + 4` bytes, which is 260 bytes with potion-2M and about
+//! 16.3 KiB for the 64 default examples. Classification is prototype-based and does not
+//! guarantee zero-shot generalization, and a score is a similarity, not a safety decision.
+//!
+#![cfg_attr(
+    feature = "classifier",
+    doc = "See [`SemanticClassifier`], [`ClassifierLimits`], and [`ClassifierError`] for the classifier API."
+)]
 //!
 //! # Holding a conversation
 //!
@@ -264,6 +318,12 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://esp-agent.veeso.dev/logo-200.png")]
 
+#[cfg(feature = "classifier")]
+#[cfg_attr(docsrs, doc(cfg(feature = "classifier")))]
+#[doc(inline)]
+pub use esp_agent_classifier::{
+    ClassifiedResult, ClassifierError, ClassifierLimits, SemanticClassifier,
+};
 #[doc(inline)]
 pub use esp_agent_model::{
     Embedder, EmbedderConfig, Model, ModelError, Scratch, WordPieceTokenizer, cosine_similarity,

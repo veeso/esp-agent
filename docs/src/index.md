@@ -21,13 +21,16 @@ controls which actions it makes available.
 - `Embedder` turns text into vectors on the device. See [Embed a model](models.md#embed-it).
 - `Agent::search` ranks texts in a `Knowledge` store by meaning and returns
   their associated payloads. Try the [semantic search console](search.md#example-with-the-semantic-search-console).
+- `SemanticClassifier::classify` ranks labels you define by meaning, to
+  classify text or route a request. See [Classification and Routing](classification.md).
 - `Conversation::turn` recognizes declared commands and hands typed actions to
   firmware. The [home assistant example](turns.md#example-with-the-home-assistant)
   clarifies which lamp to control and resolves “it” in a follow-up.
 
-The `esp-agent` facade exposes embeddings, and search through its default
-`search` feature. Enable the `turns` feature to add conversations, turn off
-default features to leave search out, or [choose another configuration](crates.md#choosing-a-configuration).
+The `esp-agent` facade exposes embeddings and enables search by default.
+Enable `turns` for conversations or `classifier` for classification and routing.
+To leave search out, set `default-features = false` on the `esp-agent` dependency.
+See [Choosing a configuration](crates.md#choosing-a-configuration) for feature combinations.
 You can also [depend on the layer crates directly](crates.md#depending-on-layers-directly).
 
 ## Quick start

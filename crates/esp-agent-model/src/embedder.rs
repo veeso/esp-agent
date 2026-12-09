@@ -224,10 +224,33 @@ impl Embedder {
 /// divisor of `1e-12`. For finite inputs, the result is `0.0` when either vector
 /// is all zeros.
 pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
-    let dot: f32 = a.iter().zip(b).map(|(x, y)| x * y).sum();
-    let na = libm::sqrtf(a.iter().map(|x| x * x).sum());
-    let nb = libm::sqrtf(b.iter().map(|x| x * x).sum());
-    dot / (na * nb).max(NORM_EPSILON)
+    let norm_a_squared: f32 = a.iter().map(|x| x * x).sum();
+    let norm_b_squared: f32 = b.iter().map(|x| x * x).sum();
+    if norm_a_squared.is_normal() && norm_b_squared.is_normal() {
+        let dot: f32 = a.iter().zip(b).map(|(x, y)| x * y).sum();
+        let divisor = libm::sqrtf(norm_a_squared) * libm::sqrtf(norm_b_squared);
+        return (dot / divisor.max(NORM_EPSILON)).clamp(-1.0, 1.0);
+    }
+
+    // Unknown text embeds to an all-zero vector. Distinguish it from underflow.
+    if (norm_a_squared == 0.0 && norm_b_squared.is_finite() && a.iter().all(|&x| x == 0.0))
+        || (norm_b_squared == 0.0 && norm_a_squared.is_finite() && b.iter().all(|&x| x == 0.0))
+    {
+        return 0.0;
+    }
+
+    // Squaring tiny or large components can lose the direction in single precision.
+    cosine_similarity_wide(a, b)
+}
+
+#[cold]
+fn cosine_similarity_wide(a: &[f32], b: &[f32]) -> f32 {
+    let a = a.iter().copied().map(f64::from);
+    let b = b.iter().copied().map(f64::from);
+    let dot: f64 = a.clone().zip(b.clone()).map(|(x, y)| x * y).sum();
+    let na = libm::sqrt(a.map(|x| x * x).sum());
+    let nb = libm::sqrt(b.map(|x| x * x).sum());
+    (dot / (na * nb).max(f64::from(NORM_EPSILON))).clamp(-1.0, 1.0) as f32
 }
 
 #[cfg(test)]
@@ -419,6 +442,12 @@ mod tests {
     fn cosine_similarity_uses_a_minimum_divisor_for_tiny_norm_products() {
         let similarity = cosine_similarity(&[1e-7], &[1e-7]);
         assert!((similarity - 0.01).abs() < 1e-6);
+    }
+
+    #[test]
+    fn cosine_similarity_handles_underflowing_squared_norms() {
+        let similarity = cosine_similarity(&[1e-25], &[1e15]);
+        assert!((similarity - 1.0).abs() < 1e-6);
     }
 
     #[test]

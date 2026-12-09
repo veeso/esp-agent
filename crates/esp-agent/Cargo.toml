@@ -19,11 +19,13 @@ rust-version.workspace = true
 description = "Bare-metal no_std local agent for ESP32 chips (S3, S31, C5, C6, P4): on-device semantic search and command recognition with static embedding models"
 
 [features]
+classifier = ["dep:esp-agent-classifier"]
 default = ["search"]
 search = ["dep:esp-agent-retrieval"]
 turns = ["dep:esp-agent-turns"]
 
 [dependencies]
+esp-agent-classifier = { workspace = true, optional = true }
 esp-agent-model = { workspace = true }
 esp-agent-retrieval = { workspace = true, optional = true }
 esp-agent-turns = { workspace = true, optional = true }
@@ -32,6 +34,10 @@ esp-agent-turns = { workspace = true, optional = true }
 esp-agent-pack = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
+
+[[test]]
+name = "classifier"
+required-features = ["classifier"]
 
 [[test]]
 name = "cross_layer"

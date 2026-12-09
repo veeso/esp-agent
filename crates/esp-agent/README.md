@@ -27,6 +27,8 @@ structured responses within resource budgets set by firmware.
 
 - Turn text into vectors with a static embedding model. See the [model guide](https://esp-agent.veeso.dev/models.html#embed-it).
 - Find relevant stored texts by meaning. Try the [semantic search console](https://esp-agent.veeso.dev/search.html#example-with-the-semantic-search-console).
+- Classify text and route requests to firmware-defined labels, with no document store. See
+  the [technical fault example](https://esp-agent.veeso.dev/classification.html#classify-a-technical-fault).
 - Recognize declared commands and pass typed actions to firmware. The
   [home assistant example](https://esp-agent.veeso.dev/turns.html#example-with-the-home-assistant)
   shows how to clarify which lamp the user means and resolve “it” in a follow-up.
@@ -65,7 +67,14 @@ To embed text only, leave search out:
 esp-agent = { path = "../esp-agent/crates/esp-agent", default-features = false }
 ```
 
-To recognize commands without search, add the `turns` feature to that setting:
+To classify text or route requests without search, use the `classifier` feature instead:
+
+```toml
+[dependencies]
+esp-agent = { path = "../esp-agent/crates/esp-agent", default-features = false, features = ["classifier"] }
+```
+
+To recognize commands without search, disable default features and enable `turns`:
 
 ```toml
 [dependencies]
@@ -114,6 +123,37 @@ known words scores every entry `0.0`, so the hits are the first entries in
 insertion order. The store gives read-only access to its embedder, because
 changing the embedder settings after inserting texts would mix vectors built
 with different settings.
+
+### Classify and route text
+
+A `SemanticClassifier` ranks labels you define by how close their example
+phrases are in meaning to a query. It needs the `classifier` feature, and no
+document store or conversation.
+
+```rust
+use esp_agent::{Embedder, SemanticClassifier};
+
+#[derive(Clone, PartialEq, Eq)]
+enum Fault {
+    Mechanical,
+    Electrical,
+}
+
+let embedder = Embedder::new(POTION);
+let mut classifier = SemanticClassifier::new(&embedder);
+classifier.add_examples(Fault::Mechanical, &["motor noise", "bearing vibration"])?;
+classifier.add_examples(Fault::Electrical, &["short circuit", "voltage drop"])?;
+let ranked = classifier.classify("The bearing is making a strange noise", 2);
+// Inspect ranked[0].label and ranked[0].score to choose a route.
+```
+
+`add_examples` embeds each example once and caches its vector. A cached example
+has a payload of `dim * 4 + 4` bytes on a 32-bit chip. With potion-2M, that
+is 260 bytes per example or about 16.3 KiB for 64 examples. A label scores
+as its best example, and labels with equal scores keep their insertion order. Classification is
+prototype-based, so it does not guarantee zero-shot generalization. See
+the [technical fault console](https://esp-agent.veeso.dev/classification.html#classify-a-technical-fault),
+which you can run on an ESP32-S3 with `just run_classification`.
 
 ### Hold a conversation
 
