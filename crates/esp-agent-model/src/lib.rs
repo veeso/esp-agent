@@ -98,7 +98,7 @@ mod test_util;
 /// The table stays in flash and is read in place.
 ///
 /// ```rust,ignore
-/// use esp_agent::{Model, model};
+/// use esp_agent::model::{Model, model};
 /// // With a direct esp-agent-model dependency, use this import instead:
 /// // use esp_agent_model::{Model, model};
 ///

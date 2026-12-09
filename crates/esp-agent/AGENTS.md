@@ -6,9 +6,11 @@ Guidance for coding agents working in `crates/esp-agent`.
 
 The facade that firmware depends on.
 
-- `src/lib.rs`: re-exports of `esp-agent-model`, `esp-agent-classifier`,
-  `esp-agent-retrieval`, and `esp-agent-turns`, the hidden re-export of the turns crate's `_private` module
-  that the derive needs, and the crate-level guide.
+- `src/lib.rs`: the crate-level guide and the `pub mod` declarations. One file per
+  module re-exports its layer: `src/model.rs` (`esp-agent-model`), `src/classifier.rs`
+  (`esp-agent-classifier`), `src/search.rs` (`esp-agent-retrieval`), and `src/turns.rs`
+  (`esp-agent-turns`). `src/turns.rs` also holds the hidden re-export of the turns
+  crate's `_private` module that the derive needs.
 - Features: `search` (default) re-exports `esp-agent-retrieval`, `turns`
   re-exports `esp-agent-turns`, and `classifier` re-exports
   `esp-agent-classifier`. The model layer is always re-exported.
@@ -38,8 +40,9 @@ The facade that firmware depends on.
 ## API rules
 
 - Re-export every public item of the layers with `#[doc(inline)]`, so the docs
-  of `esp-agent` read as one crate and `esp_agent::X` is the same type as the
-  layer's `X`.
+  of `esp-agent` read as one crate and `esp_agent::<module>::X` is the same type as
+  the layer's `X`.
+- The crate root holds only modules: never re-export an item at the top level.
 - Keep the guide in `src/lib.rs` in step with the book, and keep every
   intra-doc link resolving.
 - The crate's `readme` is the root `README.md`.
@@ -56,7 +59,7 @@ The facade that firmware depends on.
 - `diagnostic.rs` builds downstream crates that depend only on `esp-agent`.
 - `features.rs` builds a downstream crate for each feature set (minimal,
   default, turns-only, classifier-only, and combined) and pins the layers each one compiles and
-  exposes.
+  exposes. It also checks that only capability modules are exported at the crate root.
 
 ## Checks
 

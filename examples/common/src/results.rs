@@ -2,7 +2,7 @@
 
 use core::fmt::Arguments;
 
-use esp_agent::Hit;
+use esp_agent::search::Hit;
 
 /// Sends each ranked hit to the console as one formatted line, with the text it points at
 /// in `texts`.

@@ -68,7 +68,7 @@ borrow the original text for a hit from `search_with`.
 extern crate alloc;
 
 use alloc::vec::Vec;
-use esp_agent::Scratch;
+use esp_agent::model::Scratch;
 
 let mut scratch = Scratch::new();
 let mut hits = Vec::with_capacity(3);

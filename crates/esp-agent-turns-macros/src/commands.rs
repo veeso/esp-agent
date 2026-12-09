@@ -699,8 +699,8 @@ fn message(error: &PatternError<'_>, pattern: &str, variant: &Ident) -> String {
 /// Returns the path of the turns library from the point of view of the crate being compiled.
 ///
 /// A crate that depends on `esp-agent-turns` names it directly. A firmware that depends only
-/// on the `esp-agent` facade reaches the same items through it, because the facade
-/// re-exports the turns crate's `_private` module.
+/// on the `esp-agent` facade reaches the same items through its `turns` module, which
+/// re-exports the turns crate's items and its `_private` module.
 fn library_path() -> TokenStream {
     let ident = |name: &str| {
         let name = format_ident!("{name}", span = Span::call_site());
@@ -715,7 +715,10 @@ fn library_path() -> TokenStream {
         Ok(FoundCrate::Itself) => quote!(::esp_agent_turns),
         Ok(FoundCrate::Name(name)) => ident(&name),
         Err(_) => match crate_name("esp-agent") {
-            Ok(FoundCrate::Name(name)) => ident(&name),
+            Ok(FoundCrate::Name(name)) => {
+                let facade = ident(&name);
+                quote!(#facade::turns)
+            }
             _ => quote!(::esp_agent_turns),
         },
     }

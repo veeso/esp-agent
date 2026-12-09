@@ -13,17 +13,17 @@ meaning. Retrieval, turns, and the classifier depend on the model layer and
 can be used independently or together. An agent's search payload and a
 conversation's action type can be chosen independently.
 
-| Crate                    | What it holds                                                                                                                           | Depend on it directly when                             |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| `esp-agent`              | Re-exports of the layers and the crate guide, with search behind `search`, turns behind `turns`, and classification behind `classifier` | Use the layers through one dependency                  |
-| `esp-agent-model`        | `Model`, `Embedder`, the WordPiece tokenizer, `Scratch`, `model!`                                                                       | The firmware only embeds text                          |
-| `esp-agent-classifier`   | `SemanticClassifier`, `ClassifiedResult`, and `ClassifierLimits` for classification and routing                                         | Add classification and routing without search or turns |
-| `esp-agent-retrieval`    | `Index`, `Knowledge`, and `Agent` for stored-text search                                                                                | Add stored-text search                                 |
-| `esp-agent-turns`        | `Conversation`, catalogs, vocabularies, `targets!`, `target!`, and `vocabulary!`                                                        | Add command recognition and conversation context       |
-| `esp-agent-model-macros` | The build-time helper of `model!`                                                                                                       | Never: use `model!` through a layer                    |
-| `esp-agent-turns-macros` | Build-time helpers for the turn macros and the `TurnCommands` derive                                                                    | Never: use the macros through a layer                  |
-| `esp-agent-patterns`     | The command pattern rules shared by the turn crates                                                                                     | Never: it is internal                                  |
-| `esp-agent-pack`         | The model compiler and the `esp-agent-pack` command                                                                                     | Install it to pack a [model image](partitions.md)      |
+| Crate                    | What it holds                                                                                                                                                           | Depend on it directly when                             |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `esp-agent`              | The `model`, `search`, `classifier`, and `turns` modules and the crate guide, with search behind `search`, turns behind `turns`, and classification behind `classifier` | Use the layers through one dependency                  |
+| `esp-agent-model`        | `Model`, `Embedder`, the WordPiece tokenizer, `Scratch`, `model!`                                                                                                       | The firmware only embeds text                          |
+| `esp-agent-classifier`   | `SemanticClassifier`, `ClassifiedResult`, and `ClassifierLimits` for classification and routing                                                                         | Add classification and routing without search or turns |
+| `esp-agent-retrieval`    | `Index`, `Knowledge`, and `Agent` for stored-text search                                                                                                                | Add stored-text search                                 |
+| `esp-agent-turns`        | `Conversation`, catalogs, vocabularies, `targets!`, `target!`, and `vocabulary!`                                                                                        | Add command recognition and conversation context       |
+| `esp-agent-model-macros` | The build-time helper of `model!`                                                                                                                                       | Never: use `model!` through a layer                    |
+| `esp-agent-turns-macros` | Build-time helpers for the turn macros and the `TurnCommands` derive                                                                                                    | Never: use the macros through a layer                  |
+| `esp-agent-patterns`     | The command pattern rules shared by the turn crates                                                                                                                     | Never: it is internal                                  |
+| `esp-agent-pack`         | The model compiler and the `esp-agent-pack` command                                                                                                                     | Install it to pack a [model image](partitions.md)      |
 
 Firmware owns the action handler. It checks the requested action, target,
 and arguments against application policy and device state before using its
@@ -32,11 +32,11 @@ serves as input to recognition. Authorization is a firmware decision.
 
 ## Feature flags
 
-| Feature      | What it enables                                                                             | Default |
-| ------------ | ------------------------------------------------------------------------------------------- | ------- |
-| `classifier` | Re-exports `esp-agent-classifier`: `SemanticClassifier`, `ClassifiedResult`, and its limits |         |
-| `search`     | Re-exports `esp-agent-retrieval`: `Knowledge`, `Index`, `Agent`, and their search methods   | Yes     |
-| `turns`      | Re-exports `esp-agent-turns`: `Conversation`, catalogs, vocabularies, and the turn macros   |         |
+| Feature      | What it enables                                                                   | Default |
+| ------------ | --------------------------------------------------------------------------------- | ------- |
+| `classifier` | The `classifier` module: `SemanticClassifier`, `ClassifiedResult`, and its limits |         |
+| `search`     | The `search` module: `Knowledge`, `Index`, `Agent`, and their search methods      | Yes     |
+| `turns`      | The `turns` module: `Conversation`, catalogs, vocabularies, and the turn macros   |         |
 
 ## Choosing a configuration
 

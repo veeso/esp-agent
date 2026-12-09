@@ -1,7 +1,8 @@
 use std::hint::black_box;
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use esp_agent::{Agent, Embedder, Knowledge, Scratch, cosine_similarity};
+use esp_agent::model::{Embedder, Scratch, cosine_similarity};
+use esp_agent::search::{Agent, Knowledge};
 use esp_agent_bench::{CORPUS_SENTENCES, POTION, SENTENCE, corpus};
 
 /// Number of stored texts that the search benchmarks cover. 8 is the corpus of the example

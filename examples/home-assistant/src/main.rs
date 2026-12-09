@@ -7,7 +7,8 @@
 )]
 #![deny(clippy::large_stack_frames)]
 
-use esp_agent::{Conversation, Embedder, Model};
+use esp_agent::model::{Embedder, Model};
+use esp_agent::turns::Conversation;
 use esp_backtrace as _;
 use esp_hal::main;
 use example_common::board::{self, PROMPT};
@@ -27,7 +28,7 @@ esp_bootloader_esp_idf::esp_app_desc!();
 
 /// The potion-2M static embedding model, embedded in the firmware image and read in place
 /// from flash. The path is relative to this crate.
-static POTION: Model = esp_agent::model!("../common/model");
+static POTION: Model = esp_agent::model::model!("../common/model");
 
 /// How many lamps the conversation remembers or offers in one question.
 const CONTEXT_TARGETS: usize = 2;

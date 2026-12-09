@@ -1,7 +1,7 @@
 use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use esp_agent::Embedder;
+use esp_agent::model::Embedder;
 use esp_agent_bench::{POTION, SENTENCE, paragraph};
 
 fn embed(c: &mut Criterion) {

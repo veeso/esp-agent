@@ -36,7 +36,7 @@ mkdir -p model &&
 
 ## Embed it
 
-With `Model` and `model` imported from `esp_agent`, embed the directory and
+With `Model` and `model` imported from `esp_agent::model`, embed the directory and
 rebuild your firmware. The path is relative to your firmware crate.
 
 ```rust

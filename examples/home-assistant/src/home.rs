@@ -7,9 +7,10 @@ use alloc::vec::Vec;
 use core::fmt::Write as _;
 use core::str::FromStr;
 
-use esp_agent::{
-    Command, Conversation, Embedder, TargetCatalog, TargetId, TargetLookup, TargetMatch,
-    TargetSelector, TurnCommands, TurnHandler, TurnOutcome, Vocabulary, targets,
+use esp_agent::model::Embedder;
+use esp_agent::turns::{
+    Command, Conversation, TargetCatalog, TargetId, TargetLookup, TargetMatch, TargetSelector,
+    TurnCommands, TurnHandler, TurnOutcome, Vocabulary, targets,
 };
 
 use crate::console::SubmittedLine;

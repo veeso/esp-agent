@@ -1,6 +1,7 @@
 //! Checks classification and routing with the potion-2M model of the example firmware.
 
-use esp_agent::{ClassifierError, Embedder, Model, SemanticClassifier, model};
+use esp_agent::classifier::{ClassifierError, SemanticClassifier};
+use esp_agent::model::{Embedder, Model, model};
 
 static POTION: Model = model!("../../examples/common/model");
 

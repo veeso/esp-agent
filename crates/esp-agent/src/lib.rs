@@ -23,19 +23,22 @@
 //!
 //! # Crates
 //!
-//! `esp-agent` re-exports four layer crates, so firmware needs only this dependency:
+//! `esp-agent` exposes each layer crate as a module named after its capability, so firmware
+//! needs only this dependency. The crate root holds only these modules:
 //!
-//! * [`esp-agent-model`](esp_agent_model) opens a model and embeds text: [`Model`],
-//!   [`Embedder`], [`WordPieceTokenizer`], [`Scratch`], and [`model!`].
-//! * [`esp-agent-retrieval`](esp_agent_retrieval) searches stored texts: [`Knowledge`],
-//!   [`Index`], and [`Agent`]. It is re-exported with the `search` feature, which is on
-//!   by default.
-//! * [`esp-agent-classifier`](#classifying-and-routing-text) ranks firmware-defined labels by
-//!   meaning: `SemanticClassifier`, `ClassifierLimits`, and `ClassifierError`. It is
-//!   re-exported only with the `classifier` feature.
-//! * [`esp-agent-turns`](esp_agent_turns) holds conversations: [`Conversation`], the
-//!   catalogs, the vocabularies, and the turn macros. It is re-exported only with the
-//!   `turns` feature.
+//! * [`model`] re-exports [`esp-agent-model`](esp_agent_model), which opens a model and embeds
+//!   text: [`Model`](model::Model), [`Embedder`](model::Embedder),
+//!   [`WordPieceTokenizer`](model::WordPieceTokenizer), [`Scratch`](model::Scratch), and
+//!   [`model!`](model::model!).
+//! * `search` re-exports [`esp-agent-retrieval`](esp_agent_retrieval), which searches stored
+//!   texts: [`Knowledge`](search::Knowledge), [`Index`](search::Index), and
+//!   [`Agent`](search::Agent). It exists with the `search` feature, which is on by default.
+//! * `classifier` re-exports `esp-agent-classifier`, which ranks firmware-defined labels by
+//!   meaning with `SemanticClassifier`, `ClassifierLimits`, and `ClassifierError`. It exists
+//!   only with the `classifier` feature.
+//! * `turns` re-exports [`esp-agent-turns`](esp_agent_turns), which holds conversations:
+//!   [`Conversation`](turns::Conversation), the catalogs, the vocabularies, and the turn
+//!   macros. It exists only with the `turns` feature.
 //!
 //! Retrieval, turns, and the classifier all build on the model crate. Firmware can use any
 //! of them independently or combine them, with a different type for search payloads and
@@ -44,11 +47,11 @@
 //!
 //! # Feature flags
 //!
-//! | name     | description                                                                    | default |
-//! |----------|--------------------------------------------------------------------------------|---------|
-//! | `search` | Re-export `esp-agent-retrieval`: knowledge stores, indexes, and search agents. | ✔       |
-//! | `turns`  | Re-export `esp-agent-turns`: conversations, catalogs, and vocabularies.        |         |
-//! | `classifier` | Re-export `esp-agent-classifier`: classification and routing by meaning.   |         |
+//! | name         | description                                                                      | default |
+//! |--------------|----------------------------------------------------------------------------------|---------|
+//! | `search`     | Enable the `search` module: knowledge stores, indexes, and search agents.        | ✔       |
+//! | `turns`      | Enable the `turns` module: conversations, catalogs, and vocabularies.            |         |
+//! | `classifier` | Enable the `classifier` module: classification and routing by meaning.           |         |
 //!
 //! The model layer is always available. With a checkout next to your firmware project,
 //! add this entry under `[dependencies]` for classifier-only firmware.
@@ -69,7 +72,7 @@
 //!
 //! # Embedding a model
 //!
-//! The library ships no model. The firmware embeds its own with [`model!`], which takes
+//! The library ships no model. The firmware embeds its own with [`model!`](model::model!), which takes
 //! a folder that holds `tokenizer.json` (a WordPiece tokenizer with the `##` continuation
 //! prefix) and `model.safetensors` (one `f32` matrix with a row for every token). A
 //! relative path is resolved against the crate that calls the macro, which is the firmware.
@@ -78,19 +81,19 @@
 //!
 //! The table is included as-is and stays in flash, where it is read in place. The
 //! vocabulary is compiled into a sorted binary blob that is also read in place.
-//! [`model!`] embeds the model in the app image, so the application partition must be
-//! large enough to hold every model: potion-2M takes about 7.2 MiB. [`Model::from_bytes`]
+//! [`model!`](model::model!) embeds the model in the app image, so the application partition must be
+//! large enough to hold every model: potion-2M takes about 7.2 MiB. [`Model::from_bytes`](model::Model::from_bytes)
 //! loads a packed image from elsewhere, such as a flash partition of its own, as the
-//! [guide](https://esp-agent.veeso.dev/partitions.html) explains. A [`Scratch`] retains
+//! [guide](https://esp-agent.veeso.dev/partitions.html) explains. A [`Scratch`](model::Scratch) retains
 //! heap capacity for use across embedding and search calls.
 //!
 //! # Embedding text
 //!
-//! An [`Embedder`] pairs a [`Model`] with an [`EmbedderConfig`] that can change at run
+//! An [`Embedder`](model::Embedder) pairs a [`Model`](model::Model) with an [`EmbedderConfig`](model::EmbedderConfig) that can change at run
 //! time:
 //!
 //! ```rust,ignore
-//! use esp_agent::{Embedder, Model, model};
+//! use esp_agent::model::{Embedder, Model, model};
 //!
 //! static POTION: Model = model!("model");
 //!
@@ -103,12 +106,13 @@
 //!
 //! This section needs the `search` feature, which is on by default.
 //!
-//! A [`Knowledge`] store pairs an [`Embedder`] with an [`Index`]. It holds texts with a
-//! payload each, and any number of [`Agent`]s can borrow it. An agent takes the same
-//! [`Model`] and returns the stored texts closest in meaning to a query:
+//! A [`Knowledge`](search::Knowledge) store pairs an [`Embedder`](model::Embedder) with an [`Index`](search::Index). It holds texts with a
+//! payload each, and any number of [`Agent`](search::Agent)s can borrow it. An agent takes the same
+//! [`Model`](model::Model) and returns the stored texts closest in meaning to a query:
 //!
 //! ```rust,ignore
-//! use esp_agent::{Agent, Embedder, Knowledge, Model, model};
+//! use esp_agent::model::{Embedder, Model, model};
+//! use esp_agent::search::{Agent, Knowledge};
 //!
 //! static POTION: Model = model!("model");
 //!
@@ -119,7 +123,7 @@
 //! let best = agent.search("Which city is France's capital?", 1);
 //! ```
 //!
-//! [`Agent::new`] returns [`AgentError::ModelMismatch`] when the store was embedded with
+//! [`Agent::new`](search::Agent::new) returns [`AgentError::ModelMismatch`](search::AgentError::ModelMismatch) when the store was embedded with
 //! another model, since vectors of two models cannot be compared.
 //!
 //! A search scores every stored entry by cosine similarity, so scores stay correct when
@@ -127,7 +131,7 @@
 //! entries with equal scores keep their insertion order. A `k` larger than the number of
 //! entries returns every entry, and a `k` of zero returns none. A query with no known
 //! words scores every entry `0.0`, so the hits are the first entries in insertion order.
-//! An [`Index`] stores vectors you computed yourself in the same way.
+//! An [`Index`](search::Index) stores vectors you computed yourself in the same way.
 //!
 //! # Classifying and routing text
 //!
@@ -139,7 +143,8 @@
 //! lookup, or device control:
 //!
 //! ```rust,ignore
-//! use esp_agent::{Embedder, SemanticClassifier};
+//! use esp_agent::classifier::SemanticClassifier;
+//! use esp_agent::model::Embedder;
 //!
 //! #[derive(Clone, PartialEq, Eq)]
 //! enum Fault {
@@ -169,25 +174,26 @@
 //!
 #![cfg_attr(
     feature = "classifier",
-    doc = "See [`SemanticClassifier`], [`ClassifierLimits`], and [`ClassifierError`] for the classifier API."
+    doc = "See [`SemanticClassifier`](classifier::SemanticClassifier), [`ClassifierLimits`](classifier::ClassifierLimits), and [`ClassifierError`](classifier::ClassifierError) for the classifier API."
 )]
 //!
 //! # Holding a conversation
 //!
 //! This section and the next one need the `turns` feature.
 //!
-//! A [`Conversation`] dispatches recognized commands to a firmware-provided
-//! [`TurnHandler`]. It owns an [`Embedder`] for ranking paraphrases of the commands.
-//! [`Conversation::builder`] with [`context`](ConversationBuilder::context) gives it a
+//! A [`Conversation`](turns::Conversation) dispatches recognized commands to a firmware-provided
+//! [`TurnHandler`](turns::TurnHandler). It owns an [`Embedder`](model::Embedder) for ranking paraphrases of the commands.
+//! [`Conversation::builder`](turns::Conversation::builder) with [`context`](turns::ConversationBuilder::context) gives it a
 //! bounded memory. The handler parses commands and resolves targets in its catalog.
 //! The firmware must validate and authorize the action before carrying it out. The
 //! conversation can ask which target the user means, resolve the answer, and let a later
 //! command refer to a single remembered target. The second argument of
-//! [`turn`](Conversation::turn) sets the minimum similarity for accepting a command.
+//! [`turn`](turns::Conversation::turn) sets the minimum similarity for accepting a command.
 //! An exact command scores `1.0`.
 //!
 //! ```rust,ignore
-//! use esp_agent::{Conversation, Embedder, TurnOutcome};
+//! use esp_agent::model::Embedder;
+//! use esp_agent::turns::{Conversation, TurnOutcome};
 //!
 //! let mut conversation = Conversation::builder(Embedder::new(POTION)).context(2).build();
 //! match conversation.turn("Turn on the lamp", 0.20, &mut home) {
@@ -201,14 +207,14 @@
 //!
 //! # Declaring devices and commands
 //!
-//! A handler can be written by hand, or declared. [`targets!`] builds a [`TargetCatalog`]
+//! A handler can be written by hand, or declared. [`targets!`](turns::targets!) builds a [`TargetCatalog`](turns::TargetCatalog)
 //! of devices, the phrases that name them, and the replies that pick one out of a
 //! question. `#[derive(TurnCommands)]` turns `#[command("..")]` patterns on an action enum
-//! into [`TurnCommands::parse_command`]. [`TurnCommands::handler`] joins the two with a
+//! into [`TurnCommands::parse_command`](turns::TurnCommands::parse_command). [`TurnCommands::handler`](turns::TurnCommands::handler) joins the two with a
 //! callback that runs the action on the firmware's devices:
 //!
 //! ```rust,ignore
-//! use esp_agent::{TargetCatalog, TurnCommands, targets};
+//! use esp_agent::turns::{TargetCatalog, TurnCommands, targets};
 //!
 //! static LAMPS: TargetCatalog = targets! {
 //!     device Desk = 1, "desk lamp" { replies ["desk", "desk one"]; }
@@ -233,19 +239,19 @@
 //! ```
 //!
 //! Devices that firmware learns after startup, from a scan or a coordinator, go into a
-//! [`DynamicTargetCatalog`] instead. Build each entry with [`target!`], insert it, and pass
-//! the catalog to [`TurnCommands::handler`] exactly like a `targets!` catalog. The handler
-//! accepts any [`TargetLookup`].
+//! [`DynamicTargetCatalog`](turns::DynamicTargetCatalog) instead. Build each entry with [`target!`](turns::target!), insert it, and pass
+//! the catalog to [`TurnCommands::handler`](turns::TurnCommands::handler) exactly like a `targets!` catalog. The handler
+//! accepts any [`TargetLookup`](turns::TargetLookup).
 //!
-//! A device with a language setting can switch its commands at run time. [`vocabulary!`]
+//! A device with a language setting can switch its commands at run time. [`vocabulary!`](turns::vocabulary!)
 //! declares the phrases of one language, including `previous` phrases such as the Italian
 //! "spegnila" that refer to the last target without naming it. Build the handler with
-//! [`CommandHandler::new`] and select the language between turns with
-//! [`CommandHandler::set_vocabulary`]. With turn memory enabled, the conversation remembers
+//! [`CommandHandler::new`](turns::CommandHandler::new) and select the language between turns with
+//! [`CommandHandler::set_vocabulary`](turns::CommandHandler::set_vocabulary). With turn memory enabled, the conversation remembers
 //! the desk lamp from the first successful turn and keeps it across the switch:
 //!
 //! ```rust,ignore
-//! use esp_agent::{CommandHandler, TurnOutcome, Vocabulary, vocabulary};
+//! use esp_agent::turns::{CommandHandler, TurnOutcome, Vocabulary, vocabulary};
 //!
 //! static ITALIAN: Vocabulary<Action> = vocabulary! {
 //!     Action::TurnOn => explicit ["accendi {target}"], previous ["accendila", "accendilo"];
@@ -263,13 +269,13 @@
 //! ```
 //!
 //! The phrases of a language can also arrive at run time, for example from a coordinator.
-//! A [`RuntimeVocabulary`] is built from strings, checks each one with the rules of
-//! [`vocabulary!`] within [`VocabularyLimits`], and returns a [`VocabularyError`] instead of
-//! aborting. `#[derive(TurnCommands)]` implements [`NamedActions`], so phrases name the
+//! A [`RuntimeVocabulary`](turns::RuntimeVocabulary) is built from strings, checks each one with the rules of
+//! [`vocabulary!`](turns::vocabulary!) within [`VocabularyLimits`](turns::VocabularyLimits), and returns a [`VocabularyError`](turns::VocabularyError) instead of
+//! aborting. `#[derive(TurnCommands)]` implements [`NamedActions`](turns::NamedActions), so phrases name the
 //! variants directly:
 //!
 //! ```rust,ignore
-//! use esp_agent::RuntimeVocabulary;
+//! use esp_agent::turns::RuntimeVocabulary;
 //!
 //! let mut german = RuntimeVocabulary::<Action>::new();
 //! german.insert_explicit("TurnOff", "schalte {target} aus")?;
@@ -277,8 +283,8 @@
 //! handler.set_vocabulary(german);
 //! ```
 //!
-//! The macros and the handler are independent. A handwritten [`TurnHandler`] can call
-//! [`Vocabulary::parse_turn`] or [`TurnCommands::parse_command`] from its `parse`, try input of its
+//! The macros and the handler are independent. A handwritten [`TurnHandler`](turns::TurnHandler) can call
+//! [`Vocabulary::parse_turn`](turns::Vocabulary::parse_turn) or [`TurnCommands::parse_command`](turns::TurnCommands::parse_command) from its `parse`, try input of its
 //! own after it, and use a catalog for the two lookups. That is the way to ask a question the
 //! conversation does not manage, such as the value a command is missing. The firmware example in
 //! the repository asks "To what brightness?" this way. Generated exact matchers borrow the input.
@@ -288,13 +294,14 @@
 //! # Reusing buffers
 //!
 //! The one-call methods allocate fresh buffers on every call. A firmware loop can keep a
-//! [`Scratch`] and a hits vector alive instead:
+//! [`Scratch`](model::Scratch) and a hits vector alive instead:
 //!
 //! ```rust,ignore
 //! extern crate alloc;
 //!
 //! use alloc::vec::Vec;
-//! use esp_agent::{Hit, Scratch};
+//! use esp_agent::model::Scratch;
+//! use esp_agent::search::Hit;
 //!
 //! let mut scratch = Scratch::new();
 //! let mut hits: Vec<Hit<'_, u32>> = Vec::with_capacity(3);
@@ -306,13 +313,13 @@
 //! }
 //! ```
 //!
-//! Once the buffers are warm, [`WordPieceTokenizer::encode_with`], [`Embedder::embed_with`],
-//! [`Index::search_into`], and [`Agent::search_with`] reuse their buffers. A call
+//! Once the buffers are warm, [`WordPieceTokenizer::encode_with`](model::WordPieceTokenizer::encode_with), [`Embedder::embed_with`](model::Embedder::embed_with),
+//! [`Index::search_into`](search::Index::search_into), and [`Agent::search_with`](search::Agent::search_with) reuse their buffers. A call
 //! allocates only if the scratch or hits vector needs to grow. Reserving room for `k`
-//! hits covers any search returning up to `k` entries. Use [`Knowledge::text`] to borrow
+//! hits covers any search returning up to `k` entries. Use [`Knowledge::text`](search::Knowledge::text) to borrow
 //! the original text at a hit's insertion position.
 //!
-//! [`Index::search_into`], [`Agent::search_with`], and [`Knowledge::text`] need the
+//! [`Index::search_into`](search::Index::search_into), [`Agent::search_with`](search::Agent::search_with), and [`Knowledge::text`](search::Knowledge::text) need the
 //! `search` feature, while the tokenizer and embedder calls work in every configuration.
 #![no_std]
 #![cfg_attr(docsrs, feature(doc_cfg))]
@@ -320,30 +327,11 @@
 
 #[cfg(feature = "classifier")]
 #[cfg_attr(docsrs, doc(cfg(feature = "classifier")))]
-#[doc(inline)]
-pub use esp_agent_classifier::{
-    ClassifiedResult, ClassifierError, ClassifierLimits, SemanticClassifier,
-};
-#[doc(inline)]
-pub use esp_agent_model::{
-    Embedder, EmbedderConfig, Model, ModelError, Scratch, WordPieceTokenizer, cosine_similarity,
-    model, normalize,
-};
+pub mod classifier;
+pub mod model;
 #[cfg(feature = "search")]
 #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
-#[doc(inline)]
-pub use esp_agent_retrieval::{Agent, AgentError, Hit, Index, Knowledge, TextHit};
-/// Support items for the turn macros and `#[derive(TurnCommands)]`, which name this crate
-/// when the firmware depends only on it. Not part of the public API.
-#[cfg(feature = "turns")]
-#[doc(hidden)]
-pub use esp_agent_turns::_private;
+pub mod search;
 #[cfg(feature = "turns")]
 #[cfg_attr(docsrs, doc(cfg(feature = "turns")))]
-#[doc(inline)]
-pub use esp_agent_turns::{
-    ActionSpec, ActiveVocabulary, CatalogError, Command, CommandHandler, Conversation,
-    ConversationBuilder, DynamicTarget, DynamicTargetCatalog, NamedActions, RuntimeVocabulary,
-    TargetCatalog, TargetId, TargetLookup, TargetMatch, TargetSelector, TurnCommands, TurnHandler,
-    TurnOutcome, Vocabulary, VocabularyError, VocabularyLimits, target, targets, vocabulary,
-};
+pub mod turns;

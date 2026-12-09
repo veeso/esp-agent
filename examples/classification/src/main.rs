@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 
-use esp_agent::{Embedder, Model, model};
+use esp_agent::model::{Embedder, Model, model};
 use esp_backtrace as _;
 use esp_hal::main;
 use example_common::board::{self, PROMPT};

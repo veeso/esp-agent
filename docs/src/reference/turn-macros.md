@@ -112,7 +112,7 @@ already declares `extern crate alloc` at its crate root.
 
 ```rust,ignore
 use alloc::vec::Vec;
-use esp_agent::{DynamicTargetCatalog, TurnCommands, target};
+use esp_agent::turns::{DynamicTargetCatalog, TurnCommands, target};
 
 let mut catalog = DynamicTargetCatalog::new();
 let mut lamp_ids = Vec::new();
@@ -252,7 +252,7 @@ variants by name.
 ```
 
 If the manifest lists both `esp-agent` and `esp-agent-turns` and enables only
-one, set `#[commands(crate = ::esp_agent)]` or
+one, set `#[commands(crate = ::esp_agent::turns)]` or
 `#[commands(crate = ::esp_agent_turns)]` on the enum to select the enabled
 dependency. Use its local name if the dependency is renamed in Cargo.toml.
 

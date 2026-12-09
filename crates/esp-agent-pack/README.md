@@ -23,7 +23,7 @@ Write the image to a flash partition, map the partition in the firmware, and
 load the bytes:
 
 ```rust
-use esp_agent::Model;
+use esp_agent::model::Model;
 
 let model = Model::from_bytes(partition_bytes).expect("the partition holds a model image");
 ```

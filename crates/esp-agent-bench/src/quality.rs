@@ -5,7 +5,9 @@
 
 use std::fmt::Write as _;
 
-use esp_agent::{Agent, Conversation, Embedder, Knowledge, Model, Scratch};
+use esp_agent::model::{Embedder, Model, Scratch};
+use esp_agent::search::{Agent, Knowledge};
+use esp_agent::turns::Conversation;
 
 use crate::baseline::{CaseKind, SEARCH_CASES, TURN_CASES, search_passes, turn_passes};
 use crate::console::SubmittedLine;
