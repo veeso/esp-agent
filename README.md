@@ -27,6 +27,8 @@ structured responses within resource budgets set by firmware.
 
 - Turn text into vectors with a static embedding model. See the [model guide](https://esp-agent.veeso.dev/models.html#embed-it).
 - Find relevant stored texts by meaning. Try the [semantic search console](https://esp-agent.veeso.dev/search.html#example-with-the-semantic-search-console).
+- Classify text and route requests to firmware-defined labels, with no document store. See
+  the [technical fault example](https://esp-agent.veeso.dev/classification.html#classify-a-technical-fault).
 - Recognize declared commands and pass typed actions to firmware. The
   [home assistant example](https://esp-agent.veeso.dev/turns.html#example-with-the-home-assistant)
   shows how to clarify which lamp the user means and resolve “it” in a follow-up.
@@ -65,7 +67,14 @@ To embed text only, leave search out:
 esp-agent = { path = "../esp-agent/crates/esp-agent", default-features = false }
 ```
 
-To recognize commands without search, add the `turns` feature to that setting:
+To classify text or route requests without search, use the `classifier` feature instead:
+
+```toml
+[dependencies]
+esp-agent = { path = "../esp-agent/crates/esp-agent", default-features = false, features = ["classifier"] }
+```
+
+To recognize commands without search, disable default features and enable `turns`:
 
 ```toml
 [dependencies]
@@ -114,6 +123,37 @@ known words scores every entry `0.0`, so the hits are the first entries in
 insertion order. The store gives read-only access to its embedder, because
 changing the embedder settings after inserting texts would mix vectors built
 with different settings.
+
+### Classify and route text
+
+A `SemanticClassifier` ranks labels you define by how close their example
+phrases are in meaning to a query. It needs the `classifier` feature, and no
+document store or conversation.
+
+```rust
+use esp_agent::{Embedder, SemanticClassifier};
+
+#[derive(Clone, PartialEq, Eq)]
+enum Fault {
+    Mechanical,
+    Electrical,
+}
+
+let embedder = Embedder::new(POTION);
+let mut classifier = SemanticClassifier::new(&embedder);
+classifier.add_examples(Fault::Mechanical, &["motor noise", "bearing vibration"])?;
+classifier.add_examples(Fault::Electrical, &["short circuit", "voltage drop"])?;
+let ranked = classifier.classify("The bearing is making a strange noise", 2);
+// Inspect ranked[0].label and ranked[0].score to choose a route.
+```
+
+`add_examples` embeds each example once and caches its vector. A cached example
+has a payload of `dim * 4 + 4` bytes on a 32-bit chip. With potion-2M, that
+is 260 bytes per example or about 16.3 KiB for 64 examples. A label scores
+as its best example, and labels with equal scores keep their insertion order. Classification is
+prototype-based, so it does not guarantee zero-shot generalization. See
+the [technical fault console](https://esp-agent.veeso.dev/classification.html#classify-a-technical-fault),
+which you can run on an ESP32-S3 with `just run_classification`.
 
 ### Hold a conversation
 
@@ -353,16 +393,17 @@ Rebuild any stored embeddings when you switch models.
 
 The library is split into layer crates, and `esp-agent` re-exports them all:
 
-| Crate                    | What it holds                                                                    |
-| ------------------------ | -------------------------------------------------------------------------------- |
-| `esp-agent-model`        | `Model`, the WordPiece tokenizer, `Embedder`, and `model!`                       |
-| `esp-agent-retrieval`    | `Index`, `Knowledge`, and `Agent`, the stored-text search                        |
-| `esp-agent-turns`        | `Conversation`, catalogs, vocabularies, `targets!`, `target!`, and `vocabulary!` |
-| `esp-agent`              | The facade: re-exports of the three layers and the crate guide                   |
-| `esp-agent-model-macros` | The build-time helper of `model!`                                                |
-| `esp-agent-turns-macros` | Build-time helpers for the turn macros and the `TurnCommands` derive             |
-| `esp-agent-patterns`     | The command pattern rules the turn crates share                                  |
-| `esp-agent-pack`         | The model compiler and the `esp-agent-pack` command                              |
+| Crate                    | What it holds                                                                                   |
+| ------------------------ | ----------------------------------------------------------------------------------------------- |
+| `esp-agent-model`        | `Model`, the WordPiece tokenizer, `Embedder`, and `model!`                                      |
+| `esp-agent-classifier`   | `SemanticClassifier`, `ClassifiedResult`, and `ClassifierLimits` for classification and routing |
+| `esp-agent-retrieval`    | `Index`, `Knowledge`, and `Agent`, the stored-text search                                       |
+| `esp-agent-turns`        | `Conversation`, catalogs, vocabularies, `targets!`, `target!`, and `vocabulary!`                |
+| `esp-agent`              | The facade: re-exports of the four layers and the crate guide                                   |
+| `esp-agent-model-macros` | The build-time helper of `model!`                                                               |
+| `esp-agent-turns-macros` | Build-time helpers for the turn macros and the `TurnCommands` derive                            |
+| `esp-agent-patterns`     | The command pattern rules the turn crates share                                                 |
+| `esp-agent-pack`         | The model compiler and the `esp-agent-pack` command                                             |
 
 - `crates/esp-agent-model/src/lib.rs` defines the public `model!` macro. Its
   `compile_model!` helper in `crates/esp-agent-model-macros/` turns
@@ -372,6 +413,7 @@ The library is split into layer crates, and `esp-agent` re-exports them all:
 - `crates/esp-agent-model/src/model.rs` is the `Model` value that `model!` produces.
 - `crates/esp-agent-model/src/tokenizer.rs` is a `no_std` BERT WordPiece tokenizer: normalize (clean text, CJK spacing, accent stripping, lowercase), split on whitespace and punctuation, then greedy longest-match WordPiece.
 - `crates/esp-agent-model/src/embedder.rs` looks up the token rows, mean-pools them, and optionally L2-normalizes (`normalize`, default `true`). Its settings live in `EmbedderConfig`.
+- `crates/esp-agent-classifier/src/classifier.rs` is `SemanticClassifier`, which embeds the examples of each label once and ranks labels for a query by their best example.
 - `crates/esp-agent-retrieval/src/index.rs` is `Index`, a brute-force in-memory vector index: one contiguous buffer of floats plus a payload per entry, searched by cosine similarity.
 - `crates/esp-agent-retrieval/src/knowledge.rs` is `Knowledge`, the store that pairs an `Embedder` with an `Index` and keeps the original texts.
 - `crates/esp-agent-retrieval/src/agent.rs` is `Agent`, which borrows a `Knowledge` store and searches it for the closest stored texts. `crates/esp-agent-retrieval/src/retriever.rs` is the internal search it forwards to.
@@ -380,6 +422,7 @@ The library is split into layer crates, and `esp-agent` re-exports them all:
   - `examples/semantic-search` embeds the potion-2M model, indexes sample
     sentences in a `Knowledge` store, and runs an interactive serial search
     console that prints the search time and ranked matches.
+  - `examples/classification` ranks mechanical and electrical faults entered at the serial prompt.
   - `examples/home-assistant` drives two simulated lamps through `Conversation::turn`.
     Its catalog, vocabulary, and brightness question live in `src/home.rs`.
   - `examples/baseline` runs the frozen baseline workload once and prints its
@@ -492,9 +535,10 @@ cargo install mdbook-mermaid --version 0.17.1 --locked
 
 ## Run the example
 
-The build and run recipes target the example firmware crates `semantic-search`
-and `home-assistant`, and for the ESP32-S3 also `partition-model`. Select exactly
-one chip per build. Every command goes through a `just` recipe:
+The build and run recipes target the example firmware crates `semantic-search`,
+`classification`, `home-assistant`, and `baseline`, and for the ESP32-S3 also
+`partition-model`. Select exactly one chip per build. Every command goes
+through a `just` recipe:
 recipes with the suffix `_s3`, `_s31`, `_c5`, `_c6`, or `_p4` run for one chip.
 
 ### ESP32-S3
@@ -565,6 +609,7 @@ The run recipes take the demo as their first argument. Without it they flash
 `semantic-search`:
 
 ```bash
+just run_classification
 just run_s3 home-assistant
 just run_s31 home-assistant
 just run_s3 semantic-search

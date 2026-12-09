@@ -6,27 +6,29 @@ Guidance for coding agents working in `crates/esp-agent`.
 
 The facade that firmware depends on.
 
-- `src/lib.rs`: re-exports of `esp-agent-model`, `esp-agent-retrieval`, and
-  `esp-agent-turns`, the hidden re-export of the turns crate's `_private` module
+- `src/lib.rs`: re-exports of `esp-agent-model`, `esp-agent-classifier`,
+  `esp-agent-retrieval`, and `esp-agent-turns`, the hidden re-export of the turns crate's `_private` module
   that the derive needs, and the crate-level guide.
-- Features: `search` (default) re-exports `esp-agent-retrieval`, and `turns`
-  re-exports `esp-agent-turns`. The model layer is always re-exported.
+- Features: `search` (default) re-exports `esp-agent-retrieval`, `turns`
+  re-exports `esp-agent-turns`, and `classifier` re-exports
+  `esp-agent-classifier`. The model layer is always re-exported.
 - `tests/`: the tests that span layers or include example firmware code:
-  `cross_layer.rs`, `home_assistant.rs`, `typos.rs`, `potion.rs`,
-  `diagnostic.rs`, and `features.rs`.
+  `classifier.rs`, `cross_layer.rs`, `home_assistant.rs`, `typos.rs`,
+  `potion.rs`, `diagnostic.rs`, and `features.rs`.
 
 ## Not here
 
 - Any logic. Model and embedding code goes to `esp-agent-model`, search to
-  `esp-agent-retrieval`, and turns to `esp-agent-turns`.
+  `esp-agent-retrieval`, turns to `esp-agent-turns`, and classification to
+  `esp-agent-classifier`.
 - A new capability that fits no layer, such as generative text: a new crate,
   which the facade may then re-export behind an opt-in feature of the same
   name.
 
 ## Dependencies
 
-- Allowed: the layer crates `esp-agent-model`, `esp-agent-retrieval`, and
-  `esp-agent-turns`.
+- Allowed: the layer crates `esp-agent-model`, `esp-agent-classifier`,
+  `esp-agent-retrieval`, and `esp-agent-turns`.
 - Never: `esp-hal` or any chip crate, and no cargo features that select chips.
 
 ## `no_std`
@@ -49,11 +51,11 @@ The facade that firmware depends on.
 - `home_assistant.rs`, `typos.rs`, and `potion.rs` include example firmware
   code, which imports `esp_agent::`, so they live here. `typos.rs` and
   `potion.rs` embed the potion-2M model from `just download_test_model`.
-- `potion.rs` needs `search`, and `cross_layer.rs` needs `search` and `turns`;
+- `classifier.rs` needs `classifier`, `potion.rs` needs `search`, and `cross_layer.rs` needs `search` and `turns`;
   declare such needs with `required-features` in `Cargo.toml`.
 - `diagnostic.rs` builds downstream crates that depend only on `esp-agent`.
 - `features.rs` builds a downstream crate for each feature set (minimal,
-  default, turns-only, and combined) and pins the layers each one compiles and
+  default, turns-only, classifier-only, and combined) and pins the layers each one compiles and
   exposes.
 
 ## Checks

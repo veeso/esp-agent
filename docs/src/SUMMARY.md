@@ -8,6 +8,7 @@
 - [Available Models](models.md)
 - [Model in a Flash Partition](partitions.md)
 - [Search](search.md)
+- [Classification and Routing](classification.md)
 - [Turns](turns.md)
 - [Switching Languages](languages.md)
 - [Quality and Resource Baseline](baseline.md)

@@ -1,0 +1,35 @@
+[package]
+name = "esp-agent-classifier"
+version.workspace = true
+categories = [
+  "artificial-intelligence",
+  "embedded",
+  "no-std",
+  "text-processing",
+]
+edition.workspace = true
+exclude = ["/tests"]
+homepage.workspace = true
+keywords = [
+  "bare-metal",
+  "classification",
+  "embeddings",
+  "esp32",
+  "routing",
+]
+license.workspace = true
+readme = "README.md"
+repository.workspace = true
+rust-version.workspace = true
+description = "Semantic classification and routing for esp-agent: rank firmware-defined labels by meaning on bare-metal ESP32 chips"
+
+[dependencies]
+esp-agent-model = { workspace = true }
+
+[lints.clippy]
+missing_errors_doc = "warn"
+missing_panics_doc = "warn"
+
+[lints.rust]
+missing_debug_implementations = "warn"
+missing_docs = "warn"

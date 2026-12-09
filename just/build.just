@@ -1,5 +1,5 @@
 # Example firmware crates that run on every supported chip.
-example_packages := "--package baseline --package home-assistant --package semantic-search"
+example_packages := "--package baseline --package classification --package home-assistant --package semantic-search"
 
 # Example firmware crate that only runs on the ESP32-S3.
 s3_only_package := "partition-model"
@@ -13,10 +13,10 @@ s31_target := "--target riscv32imafc-unknown-none-elf"
 p4_target := s31_target
 
 # Cargo flags that select each RISC-V chip: its target and the example chip feature.
-c5_flags := c5_target + " --no-default-features --features baseline/esp32c5 --features home-assistant/esp32c5 --features semantic-search/esp32c5"
-c6_flags := c6_target + " --no-default-features --features baseline/esp32c6 --features home-assistant/esp32c6 --features semantic-search/esp32c6"
-p4_flags := p4_target + " --no-default-features --features baseline/esp32p4 --features home-assistant/esp32p4 --features semantic-search/esp32p4"
-s31_flags := s31_target + " --no-default-features --features baseline/esp32s31 --features home-assistant/esp32s31 --features semantic-search/esp32s31"
+c5_flags := c5_target + " --no-default-features --features baseline/esp32c5 --features classification/esp32c5 --features home-assistant/esp32c5 --features semantic-search/esp32c5"
+c6_flags := c6_target + " --no-default-features --features baseline/esp32c6 --features classification/esp32c6 --features home-assistant/esp32c6 --features semantic-search/esp32c6"
+p4_flags := p4_target + " --no-default-features --features baseline/esp32p4 --features classification/esp32p4 --features home-assistant/esp32p4 --features semantic-search/esp32p4"
+s31_flags := s31_target + " --no-default-features --features baseline/esp32s31 --features classification/esp32s31 --features home-assistant/esp32s31 --features semantic-search/esp32s31"
 
 # Cargo flag that sets the `espflash` runner of a chip whose target has no runner of its own in .cargo/config.toml.
 c5_runner := "--config 'target.riscv32imac-unknown-none-elf.runner=\"espflash flash --monitor --chip esp32c5\"'"
@@ -30,7 +30,7 @@ host_toolchain := "1.100"
 host_cargo := "cargo +" + host_toolchain
 
 # Library packages that build and test on regular computers.
-host_packages := "--package esp-agent --package esp-agent-model --package esp-agent-model-macros --package esp-agent-pack --package esp-agent-patterns --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros"
+host_packages := "--package esp-agent --package esp-agent-classifier --package esp-agent-model --package esp-agent-model-macros --package esp-agent-pack --package esp-agent-patterns --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros"
 
 # Folder the example firmware and the tests embed the model from.
 example_model_dir := "examples/common/model"
@@ -105,25 +105,29 @@ build_p4 args="": download_test_model
 [group('build')]
 build args="": (build_s3 args) (build_s31 args) (build_c5 args) (build_c6 args) (build_p4 args)
 
-# Flash semantic-search (default) or home-assistant to the ESP32-S3 and open the serial monitor. Cargo flags are optional.
+# Flash an example (semantic-search by default) to the ESP32-S3 and open the serial monitor. Cargo flags are optional.
 [group('build')]
 run_s3 scenario="" args="": download_test_model (_run "" scenario args)
 
-# Flash semantic-search (default) or home-assistant to the ESP32-S31 and open the serial monitor. Cargo flags are optional.
+# Flash an example (semantic-search by default) to the ESP32-S31 and open the serial monitor. Cargo flags are optional.
 [group('build')]
-run_s31 scenario="" args="": download_test_model (_run s31_flags scenario args)
+run_s31 scenario="" args="": download_test_model (_run (s31_target + " --no-default-features --features esp32s31") scenario args)
 
-# Flash semantic-search (default) or home-assistant to the ESP32-C5 and open the serial monitor. Cargo flags are optional.
+# Flash an example (semantic-search by default) to the ESP32-C5 and open the serial monitor. Cargo flags are optional.
 [group('build')]
-run_c5 scenario="" args="": download_test_model (_run (c5_flags + " " + c5_runner) scenario args)
+run_c5 scenario="" args="": download_test_model (_run (c5_target + " --no-default-features --features esp32c5" + " " + c5_runner) scenario args)
 
-# Flash semantic-search (default) or home-assistant to the ESP32-C6 and open the serial monitor. Cargo flags are optional.
+# Flash an example (semantic-search by default) to the ESP32-C6 and open the serial monitor. Cargo flags are optional.
 [group('build')]
-run_c6 scenario="" args="": download_test_model (_run (c6_flags + " " + c6_runner) scenario args)
+run_c6 scenario="" args="": download_test_model (_run (c6_target + " --no-default-features --features esp32c6" + " " + c6_runner) scenario args)
 
-# Flash semantic-search (default) or home-assistant to the ESP32-P4 and open the serial monitor. Cargo flags are optional.
+# Flash an example (semantic-search by default) to the ESP32-P4 and open the serial monitor. Cargo flags are optional.
 [group('build')]
-run_p4 scenario="" args="": download_test_model (_run (p4_flags + " " + p4_runner) scenario args)
+run_p4 scenario="" args="": download_test_model (_run (p4_target + " --no-default-features --features esp32p4" + " " + p4_runner) scenario args)
+
+# Flash the technical fault classification console to an ESP32-S3 and open the serial monitor.
+[group('build')]
+run_classification args="": (run_s3 "classification" args)
 
 # Offset of the `model` partition in examples/partition-model/partitions.csv; keep them equal.
 s3_model_offset := "0x310000"
@@ -159,7 +163,7 @@ size_s3: download_test_model
 # Run one example firmware: a known scenario selects its package, Cargo flags are passed through.
 [private]
 _run chip_flags scenario args:
-  cargo run --locked --release {{ chip_flags }} {{ if scenario == "" { "--package semantic-search" } else if scenario =~ '^(baseline|semantic-search|home-assistant)$' { "--package " + scenario } else if scenario =~ '^-' { scenario } else { error("unknown scenario '" + scenario + "': use semantic-search, home-assistant, or baseline") } }} {{ args }}
+  cargo run --locked --release {{ chip_flags }} {{ if scenario == "" { "--package semantic-search" } else if scenario =~ '^(baseline|classification|semantic-search|home-assistant)$' { "--package " + scenario } else if scenario =~ '^-' { scenario } else { error("unknown scenario '" + scenario + "': use semantic-search, home-assistant, classification, or baseline") } }} {{ args }}
 
 # Open the serial monitor without flashing.
 [group('build')]
