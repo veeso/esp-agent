@@ -2,10 +2,10 @@
 
 use std::path::Path;
 
-use esp_agent::{
-    Agent, AgentError, Embedder, EmbedderConfig, Knowledge, Model, Scratch, WordPieceTokenizer,
-    cosine_similarity, model,
+use esp_agent::model::{
+    Embedder, EmbedderConfig, Model, Scratch, WordPieceTokenizer, cosine_similarity, model,
 };
+use esp_agent::search::{Agent, AgentError, Knowledge};
 
 #[path = "../../../examples/common/src/corpus.rs"]
 mod corpus;

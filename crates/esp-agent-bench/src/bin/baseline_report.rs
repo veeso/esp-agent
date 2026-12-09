@@ -6,7 +6,9 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use esp_agent::{Agent, Conversation, Embedder, Knowledge, Scratch};
+use esp_agent::model::{Embedder, Scratch};
+use esp_agent::search::{Agent, Knowledge};
+use esp_agent::turns::Conversation;
 use esp_agent_bench::baseline::{MODEL_REVISION, MODEL_SHA256, TOKENIZER_SHA256};
 use esp_agent_bench::console::SubmittedLine;
 use esp_agent_bench::corpus::{CORPUS, TOP_K};

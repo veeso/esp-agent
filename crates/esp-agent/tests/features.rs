@@ -8,26 +8,35 @@ use std::process::{Command, Output};
 use serde_json::Value;
 
 const MODEL: &str = r#"
-use esp_agent::{Embedder, Model};
-pub use esp_agent::model;
+pub use esp_agent::model::{
+    Embedder, EmbedderConfig, Model, ModelError, Scratch, WordPieceTokenizer, cosine_similarity,
+    model, normalize,
+};
 pub fn embed(model: Model, text: &str) -> Vec<f32> { Embedder::new(model).embed(text) }
 "#;
 
 const SEARCH: &str = r#"
-use esp_agent::{Agent, Knowledge};
+pub use esp_agent::search::{Agent, AgentError, Hit, Index, Knowledge, TextHit};
 pub fn store(model: Model) -> Knowledge<u32> { Knowledge::new(Embedder::new(model)) }
 pub fn best(agent: &Agent<'_, u32>, query: &str) -> usize { agent.search(query, 1).len() }
 "#;
 
 const TURNS: &str = r#"
-use esp_agent::{Conversation, TurnCommands};
+pub use esp_agent::turns::{
+    ActionSpec, ActiveVocabulary, CatalogError, Command, CommandHandler, Conversation,
+    ConversationBuilder, DynamicTarget, DynamicTargetCatalog, NamedActions, RuntimeVocabulary,
+    TargetCatalog, TargetId, TargetLookup, TargetMatch, TargetSelector, TurnCommands, TurnHandler,
+    TurnOutcome, Vocabulary, VocabularyError, VocabularyLimits, target, targets, vocabulary,
+};
 #[derive(Clone, Debug, PartialEq, Eq, TurnCommands)]
 pub enum Action { #[command("turn on {target}")] TurnOn }
 pub fn conversation(model: Model) -> Conversation<Action> { Conversation::new(Embedder::new(model)) }
 "#;
 
 const CLASSIFIER: &str = r#"
-use esp_agent::{ClassifiedResult, SemanticClassifier};
+pub use esp_agent::classifier::{
+    ClassifiedResult, ClassifierError, ClassifierLimits, SemanticClassifier,
+};
 pub fn route(embedder: &Embedder, query: &str) -> Vec<ClassifiedResult<u8>> {
     let mut classifier = SemanticClassifier::new(embedder);
     classifier.add_examples(1, &["motor noise"]).unwrap();
@@ -157,22 +166,18 @@ fn feature_sets_compile_only_their_layers() {
 }
 
 #[test]
-fn search_items_are_absent_without_the_search_feature() {
+fn search_module_is_absent_without_the_search_feature() {
     let suite = tempfile::tempdir().unwrap();
     let target = suite.path().join("target");
     for (name, attributes) in [("minimal", MINIMAL), ("turns-only", TURNS_ONLY)] {
         let root = suite.path().join(name);
-        write_consumer(
-            &root,
-            attributes,
-            "pub use esp_agent::{Agent, Knowledge};\n",
-        );
+        write_consumer(&root, attributes, "pub use esp_agent::search;\n");
         let output = check(&root, &target, true);
         let stdout = String::from_utf8(output.stdout).unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
             !output.status.success(),
-            "{name}: search items must not resolve\n{stdout}\n{stderr}"
+            "{name}: the search module must not resolve\n{stdout}\n{stderr}"
         );
         let unresolved = stdout
             .lines()
@@ -180,15 +185,96 @@ fn search_items_are_absent_without_the_search_feature() {
             .filter_map(|event| event.get("message").cloned())
             .any(|diagnostic| {
                 diagnostic["level"] == "error"
-                    && diagnostic["message"].as_str().is_some_and(|message| {
-                        message.contains("esp_agent::Agent")
-                            && message.contains("esp_agent::Knowledge")
-                    })
+                    && diagnostic["message"] == "unresolved import `esp_agent::search`"
             });
         assert!(
             unresolved,
-            "{name}: missing the unresolved import error for Agent and Knowledge\n{stdout}\n{stderr}"
+            "{name}: missing the unresolved import error for the search module\n{stdout}\n{stderr}"
         );
+    }
+    suite.close().expect("remove feature test directory");
+}
+
+#[test]
+fn items_are_not_exported_at_the_top_level() {
+    const ROOT_ITEMS: &[&str] = &[
+        "ActionSpec",
+        "ActiveVocabulary",
+        "Agent",
+        "AgentError",
+        "CatalogError",
+        "ClassifiedResult",
+        "ClassifierError",
+        "ClassifierLimits",
+        "Command",
+        "CommandHandler",
+        "Conversation",
+        "ConversationBuilder",
+        "DynamicTarget",
+        "DynamicTargetCatalog",
+        "Embedder",
+        "EmbedderConfig",
+        "Hit",
+        "Index",
+        "Knowledge",
+        "Model",
+        "ModelError",
+        "NamedActions",
+        "RuntimeVocabulary",
+        "Scratch",
+        "SemanticClassifier",
+        "TargetCatalog",
+        "TargetId",
+        "TargetLookup",
+        "TargetMatch",
+        "TargetSelector",
+        "TextHit",
+        "TurnCommands",
+        "TurnHandler",
+        "TurnOutcome",
+        "Vocabulary",
+        "VocabularyError",
+        "VocabularyLimits",
+        "WordPieceTokenizer",
+        "_private",
+        "cosine_similarity",
+        "normalize",
+    ];
+    const ROOT_MACROS: &[&str] = &["model", "target", "targets", "vocabulary"];
+    let suite = tempfile::tempdir().unwrap();
+    let target = suite.path().join("target");
+    let root = suite.path().join("root-items");
+    let mut source = String::new();
+    for item in ROOT_ITEMS {
+        source.push_str(&format!("pub use esp_agent::{item};\n"));
+    }
+    source.push_str("pub fn probe() {\n");
+    for name in ROOT_MACROS {
+        source.push_str(&format!("esp_agent::{name}!();\n"));
+    }
+    source.push_str("}\n");
+    write_consumer(&root, ALL_FEATURES, &source);
+    let output = check(&root, &target, true);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success(),
+        "root items must not resolve\n{stdout}\n{stderr}"
+    );
+    let errors: Vec<String> = stdout
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter_map(|event| event.get("message").cloned())
+        .filter(|diagnostic| diagnostic["level"] == "error")
+        .filter_map(|diagnostic| diagnostic["message"].as_str().map(str::to_owned))
+        .collect();
+    for item in ROOT_ITEMS {
+        let expected = format!("unresolved import `esp_agent::{item}`");
+        assert!(errors.contains(&expected), "missing {expected}\n{errors:?}");
+    }
+    for name in ROOT_MACROS {
+        let expected = format!("cannot find `{name}` in `esp_agent`");
+        assert!(errors.contains(&expected), "missing {expected}\n{errors:?}");
     }
     suite.close().expect("remove feature test directory");
 }

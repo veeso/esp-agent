@@ -9,7 +9,8 @@
 
 use alloc::vec::Vec;
 
-use esp_agent::{Agent, Embedder, Hit, Knowledge, Model, Scratch};
+use esp_agent::model::{Embedder, Model, Scratch};
+use esp_agent::search::{Agent, Hit, Knowledge};
 use esp_backtrace as _;
 use esp_hal::main;
 use esp_hal::time::Instant;
@@ -27,7 +28,7 @@ esp_bootloader_esp_idf::esp_app_desc!();
 
 /// The potion-2M static embedding model, embedded in the firmware image and read in place
 /// from flash. The path is relative to this crate.
-static POTION: Model = esp_agent::model!("../common/model");
+static POTION: Model = esp_agent::model::model!("../common/model");
 
 #[allow(
     clippy::large_stack_frames,

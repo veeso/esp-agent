@@ -24,7 +24,8 @@ crates:
 - `crates/esp-agent-turns` holds conversations and recognizes commands, with
   `crates/esp-agent-turns-macros` for the turn macros;
 - `crates/esp-agent` is the facade that other ESP firmware projects depend on:
-  it re-exports the four layers and holds the crate-level guide;
+  it re-exports the four layers as the `model`, `classifier`, `search`, and
+  `turns` modules and holds the crate-level guide;
 - `crates/esp-agent-pack` is the `std` model compiler that the model macros
   share with the `esp-agent-pack` command, which writes model images;
 - `crates/esp-agent-patterns` holds the `no_std` command pattern rules that the
@@ -76,8 +77,9 @@ keep building for the host target as well as for every supported chip.
 
 ## Source layout
 
-- `crates/esp-agent/src/lib.rs` is the facade: re-exports of the layer crates and
-  the crate-level guide, with no logic of its own. Its `tests/` hold the tests
+- `crates/esp-agent/src/lib.rs` is the facade: the crate-level guide and the module
+  declarations, with no logic of its own. `src/model.rs`, `src/classifier.rs`,
+  `src/search.rs`, and `src/turns.rs` re-export their layer. Its `tests/` hold the tests
   that span layers or include example code (`classifier.rs`, `cross_layer.rs`,
   `home_assistant.rs`, `typos.rs`, `potion.rs`, `diagnostic.rs`, and
   `features.rs`).
@@ -162,14 +164,20 @@ crate of its layer:
 - indexes, knowledge stores, and stored-text search: `esp-agent-retrieval`;
 - turns, memory, catalogs, vocabularies, command parsing, and spelling:
   `esp-agent-turns`, with `esp-agent-turns-macros` and `esp-agent-patterns`;
-- re-exports and the crate-level guide only: `esp-agent`;
+- re-exports, grouped by capability into modules, and the crate-level guide only:
+  `esp-agent`;
 - a new capability that fits no layer, such as generative text: a new
   `no_std` crate, never the facade. Give it an opt-in facade feature of the
   same name over an optional dependency, like `search` and `turns`, that
   enables only the crates it needs. Add the crate to the publish order and
   `host_packages`, and the feature to the `_clippy_features` feature sets, the
   doc recipes, `crates/esp-agent/tests/features.rs`, and the feature tables of
-  the facade guide and `docs/src/crates.md`.
+  the facade guide and `docs/src/crates.md`. The facade exposes the new crate as a
+  module with the same name as the feature, in its own `src/<feature>.rs`.
+
+The facade exports only capability modules at its top level. Each module
+re-exports its layer's items and takes its feature's name where one exists.
+Never add a `pub use` to the facade's crate root.
 
 Lower layers never depend on higher ones, and `esp-agent-retrieval` and
 `esp-agent-turns` never depend on each other. The facade only re-exports and

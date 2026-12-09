@@ -8,7 +8,8 @@ mod console;
 #[path = "../../../examples/home-assistant/src/home.rs"]
 mod home;
 
-use esp_agent::{Conversation, Embedder, Model, model};
+use esp_agent::model::{Embedder, Model, model};
+use esp_agent::turns::Conversation;
 
 static POTION: Model = model!("../../examples/common/model");
 

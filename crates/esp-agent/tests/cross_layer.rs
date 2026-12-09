@@ -1,10 +1,9 @@
 //! Checks that the facade's items are the layer crates' items, and that search and
 //! conversation work side by side with their own payload and action types.
 
-use esp_agent::{
-    Agent, Conversation, Embedder, Knowledge, Model, TargetCatalog, TargetId, TurnCommands,
-    TurnOutcome, model, targets,
-};
+use esp_agent::model::{Embedder, Model, model};
+use esp_agent::search::{Agent, Knowledge};
+use esp_agent::turns::{Conversation, TargetCatalog, TargetId, TurnCommands, TurnOutcome, targets};
 
 static TINY: Model = model!("../esp-agent-model/tests/fixtures/tiny-2d");
 

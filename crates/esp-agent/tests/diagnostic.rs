@@ -103,7 +103,8 @@ fn assert_diagnostic_at(
 }
 
 fn invalid_header_points_at_the_folder_literal(root: &Path, target: &Path) {
-    let source = "use esp_agent::{Model, model};\nstatic MODEL: Model = model!(\"broken\");\n";
+    let source =
+        "use esp_agent::model::{Model, model};\nstatic MODEL: Model = model!(\"broken\");\n";
     write_consumer(root, source);
     let folder = root.join("broken");
     fs::create_dir(&folder).unwrap();
@@ -131,7 +132,7 @@ fn invalid_header_points_at_the_folder_literal(root: &Path, target: &Path) {
 }
 
 fn vocabulary_previous_target_error_points_at_the_phrase_literal(root: &Path, target: &Path) {
-    let source = r#"use esp_agent::{Vocabulary, vocabulary};
+    let source = r#"use esp_agent::turns::{Vocabulary, vocabulary};
 enum Action { TurnOff }
 static ITALIAN: Vocabulary<Action> = vocabulary! {
     Action::TurnOff => previous ["spegni {target}"];
@@ -160,7 +161,7 @@ fn vocabulary_compiles_through_a_reexport_without_a_direct_dependency(root: &Pat
     .unwrap();
     fs::write(
         root.join("sdk/src/lib.rs"),
-        "#![no_std]\npub use esp_agent::{Vocabulary, vocabulary};\n",
+        "#![no_std]\npub use esp_agent::turns::{Vocabulary, vocabulary};\n",
     )
     .unwrap();
     fs::write(
@@ -200,6 +201,11 @@ fn derive_with_an_optional_dependency(root: &Path, target: &Path, enabled: &str,
     } else {
         ""
     };
+    let api = if enabled == "esp-agent" {
+        "api::turns"
+    } else {
+        "api"
+    };
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(
         root.join("Cargo.toml"),
@@ -218,14 +224,16 @@ alternate = {{ package = "{disabled}", path = {disabled_path}, optional = true }
     .unwrap();
     fs::write(
         root.join("src/lib.rs"),
-        r#"#![no_std]
-#[derive(api::TurnCommands)]
-#[commands(crate = ::api)]
-pub enum Action {
-    #[command("turn on {target}")]
+        format!(
+            r#"#![no_std]
+#[derive({api}::TurnCommands)]
+#[commands(crate = ::{api})]
+pub enum Action {{
+    #[command("turn on {{target}}")]
     TurnOn,
-}
-"#,
+}}
+"#
+        ),
     )
     .unwrap();
     let output = check_consumer(root, target);

@@ -37,7 +37,7 @@ use crate::semantic::{
 /// cancel a pending question, which [`CANCEL`](Self::CANCEL) holds.
 ///
 /// If the manifest lists both the facade and the turns crate and enables only one, set
-/// `#[commands(crate = ::esp_agent)]` or `#[commands(crate = ::esp_agent_turns)]` on the
+/// `#[commands(crate = ::esp_agent::turns)]` or `#[commands(crate = ::esp_agent_turns)]` on the
 /// enum to select the enabled dependency. Use its local name for a renamed dependency.
 ///
 /// The derive also implements [`NamedActions`](crate::NamedActions), so that a

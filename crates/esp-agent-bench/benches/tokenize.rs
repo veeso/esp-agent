@@ -1,7 +1,7 @@
 use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use esp_agent::{Embedder, EmbedderConfig, normalize};
+use esp_agent::model::{Embedder, EmbedderConfig, normalize};
 use esp_agent_bench::{ACCENTED, CJK, POTION, SENTENCE, UNKNOWN_WORDS, paragraph};
 
 fn tokenize(c: &mut Criterion) {

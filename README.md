@@ -33,9 +33,10 @@ structured responses within resource budgets set by firmware.
   [home assistant example](https://esp-agent.veeso.dev/turns.html#example-with-the-home-assistant)
   shows how to clarify which lamp the user means and resolve “it” in a follow-up.
 
-The `esp-agent` facade always re-exports the model crate, and the retrieval
-crate through its default `search` feature. Enable `turns` to add
-conversations, or turn off default features to leave search out. You can
+The `esp-agent` facade always exposes the model layer as its `model` module,
+and stored-text search as its `search` module through the default `search`
+feature. Enable `turns` to add the `turns` module for conversations, or turn
+off default features to leave search out. You can
 also depend directly on the layers you need. Retrieval and conversations share the model layer and can be
 used independently or together. See the [crate guide](https://esp-agent.veeso.dev/crates.html).
 
@@ -87,7 +88,7 @@ lists every setting.
 Then embed text from your firmware:
 
 ```rust
-use esp_agent::{Embedder, Model, model};
+use esp_agent::model::{Embedder, Model, model};
 
 static POTION: Model = model!("model");
 
@@ -99,7 +100,8 @@ let vector = embedder.embed("Qdrant is a vector search engine written in Rust.")
 Then store texts in a `Knowledge` store and search them through an agent:
 
 ```rust
-use esp_agent::{Agent, Embedder, Knowledge, Model, model};
+use esp_agent::model::{Embedder, Model, model};
+use esp_agent::search::{Agent, Knowledge};
 
 static POTION: Model = model!("model");
 
@@ -131,7 +133,8 @@ phrases are in meaning to a query. It needs the `classifier` feature, and no
 document store or conversation.
 
 ```rust
-use esp_agent::{Embedder, SemanticClassifier};
+use esp_agent::classifier::SemanticClassifier;
+use esp_agent::model::Embedder;
 
 #[derive(Clone, PartialEq, Eq)]
 enum Fault {
@@ -164,7 +167,8 @@ The conversation can then ask which device you mean, keep the choice, and
 resolve "it" in the next command.
 
 ```rust
-use esp_agent::{Conversation, Embedder};
+use esp_agent::model::Embedder;
+use esp_agent::turns::Conversation;
 
 let mut conversation = Conversation::builder(Embedder::new(POTION)).context(2).build();
 let outcome = conversation.turn("Turn on the lamp", 0.20, &mut home);
@@ -195,7 +199,7 @@ commands on your action enum with `#[derive(TurnCommands)]`. The ordinary
 adapter then forwards each parsed action to your firmware:
 
 ```rust
-use esp_agent::{TargetCatalog, TurnCommands, targets};
+use esp_agent::turns::{TargetCatalog, TurnCommands, targets};
 
 static LAMPS: TargetCatalog = targets! {
     device Desk = 1, "desk lamp" { replies ["desk", "desk one"]; }
@@ -233,7 +237,7 @@ refers to the last target without naming it, and the conversation keeps its memo
 across the switch:
 
 ```rust
-use esp_agent::{CommandHandler, Vocabulary, vocabulary};
+use esp_agent::turns::{CommandHandler, Vocabulary, vocabulary};
 
 static ITALIAN: Vocabulary<Action> = vocabulary! {
     Action::TurnOn => explicit ["accendi {target}"], previous ["accendila", "accendilo"];
@@ -251,7 +255,7 @@ way. Each phrase is checked as `vocabulary!` checks it, within limits that you
 set, and a bad or oversized phrase returns an error instead of aborting:
 
 ```rust
-use esp_agent::RuntimeVocabulary;
+use esp_agent::turns::RuntimeVocabulary;
 
 let mut german = RuntimeVocabulary::<Action>::new();
 german.insert_explicit("TurnOff", "schalte {target} aus")?;
@@ -297,7 +301,7 @@ hits vector, and reusing them for every query:
 extern crate alloc;
 
 use alloc::vec::Vec;
-use esp_agent::Scratch;
+use esp_agent::model::Scratch;
 
 let mut scratch = Scratch::new();
 let mut hits = Vec::with_capacity(3);
@@ -314,7 +318,7 @@ The library ships no model. `model!` embeds the folder you name, which holds
 against your firmware crate. The embedder is cheap to create because nothing is
 copied, and `config_mut` changes the settings (the truncation length and the
 normalization) while the firmware runs. The default truncation limit is
-`esp_agent::EmbedderConfig::DEFAULT_MAX_LENGTH` (512 tokens). A firmware can
+`esp_agent::model::EmbedderConfig::DEFAULT_MAX_LENGTH` (512 tokens). A firmware can
 call `model!` several times to embed several models and build one `Embedder` for each.
 
 To keep the model in its own flash partition instead of the firmware image, pack
@@ -399,7 +403,7 @@ The library is split into layer crates, and `esp-agent` re-exports them all:
 | `esp-agent-classifier`   | `SemanticClassifier`, `ClassifiedResult`, and `ClassifierLimits` for classification and routing |
 | `esp-agent-retrieval`    | `Index`, `Knowledge`, and `Agent`, the stored-text search                                       |
 | `esp-agent-turns`        | `Conversation`, catalogs, vocabularies, `targets!`, `target!`, and `vocabulary!`                |
-| `esp-agent`              | The facade: re-exports of the four layers and the crate guide                                   |
+| `esp-agent`              | The facade: the `model`, `classifier`, `search`, and `turns` modules and the crate guide        |
 | `esp-agent-model-macros` | The build-time helper of `model!`                                                               |
 | `esp-agent-turns-macros` | Build-time helpers for the turn macros and the `TurnCommands` derive                            |
 | `esp-agent-patterns`     | The command pattern rules the turn crates share                                                 |

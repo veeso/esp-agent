@@ -50,7 +50,7 @@ esp-agent = { path = "../esp-agent/crates/esp-agent" }
 crate. Embed it with `model!` and create an `Embedder` to turn text into a vector.
 
 ```rust
-use esp_agent::{Embedder, Model, model};
+use esp_agent::model::{Embedder, Model, model};
 
 static POTION: Model = model!("model");
 
@@ -63,7 +63,8 @@ To search text, insert it with a payload into a `Knowledge` store and query
 that store through an agent. See [Search](search.md) for ranking and buffer reuse.
 
 ```rust
-use esp_agent::{Agent, Embedder, Knowledge, Model, model};
+use esp_agent::model::{Embedder, Model, model};
+use esp_agent::search::{Agent, Knowledge};
 
 static POTION: Model = model!("model");
 
@@ -81,7 +82,8 @@ The [Turns](turns.md) guide shows a complete handler, and the
 writing one.
 
 ```rust
-use esp_agent::{Conversation, Embedder};
+use esp_agent::model::Embedder;
+use esp_agent::turns::Conversation;
 
 let mut conversation = Conversation::builder(Embedder::new(POTION)).context(2).build();
 let outcome = conversation.turn("Turn on the lamp", 0.20, &mut home);

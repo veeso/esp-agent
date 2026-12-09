@@ -45,8 +45,8 @@ supported chip.
 - Every public item has canonical rustdoc.
 - Generated code names the items in `_private` and the crate root, through
   `crate` inside this crate, `::esp_agent_turns` for dependents, or
-  `::esp_agent` for firmware that depends only on the facade, which re-exports
-  `_private`. Keep `_private` `#[doc(hidden)]` and in step with the paths that
+  `::esp_agent::turns` for firmware that depends only on the facade, whose `turns`
+  module re-exports `_private`. Keep `_private` `#[doc(hidden)]` and in step with the paths that
   `esp-agent-turns-macros` emits.
 - `Embedder` is re-exported because handlers and generated code name it.
 - Keep exact matchers borrowing the input, and keep the allocation contracts in

@@ -31,7 +31,7 @@ pub mod report;
 use std::time::Duration;
 
 use criterion::Criterion;
-use esp_agent::{Model, model};
+use esp_agent::model::{Model, model};
 
 /// The potion-2M model of the example firmware.
 pub static POTION: Model = model!("../../examples/common/model");

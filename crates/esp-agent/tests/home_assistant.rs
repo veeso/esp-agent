@@ -9,13 +9,14 @@ mod console;
 #[path = "../../../examples/home-assistant/src/home.rs"]
 mod home;
 
-use esp_agent::{Conversation, Embedder, Model, model};
+use esp_agent::model::{Embedder, Model, model};
+use esp_agent::turns::Conversation;
 
 static TINY: Model = model!("../esp-agent-model/tests/fixtures/tiny-2d");
 
 #[test]
 fn parsing_short_dim_commands_does_not_allocate() {
-    use esp_agent::TurnHandler;
+    use esp_agent::turns::TurnHandler;
 
     let home = home::Home::new();
     let embedder = Embedder::new(TINY);
@@ -44,7 +45,7 @@ fn say(
 
 #[test]
 fn brightness_question_allocates_only_the_returned_reply() {
-    use esp_agent::{TurnHandler, TurnOutcome};
+    use esp_agent::turns::{TurnHandler, TurnOutcome};
 
     let mut home = home::Home::new();
     let done = home

@@ -1,7 +1,8 @@
 //! Example phrases for classifying technical fault reports.
 
 // ANCHOR: faults
-use esp_agent::{ClassifierError, Embedder, SemanticClassifier};
+use esp_agent::classifier::{ClassifierError, SemanticClassifier};
+use esp_agent::model::Embedder;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Fault {

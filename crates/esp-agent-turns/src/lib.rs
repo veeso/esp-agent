@@ -98,7 +98,7 @@ pub use runtime_vocabulary::{
 /// except `device`, whose body is braced:
 ///
 /// ```rust,ignore
-/// use esp_agent::{TargetCatalog, targets};
+/// use esp_agent::turns::{TargetCatalog, targets};
 /// // With a direct esp-agent-turns dependency, use this import instead:
 /// // use esp_agent_turns::{TargetCatalog, targets};
 ///
@@ -141,7 +141,7 @@ macro_rules! targets {
 /// `replies` can come in any order. `replies` is optional, and a trailing comma is allowed.
 ///
 /// ```rust,ignore
-/// use esp_agent::{DynamicTargetCatalog, target};
+/// use esp_agent::turns::{DynamicTargetCatalog, target};
 /// // With a direct esp-agent-turns dependency, use this import instead:
 /// // use esp_agent_turns::{DynamicTargetCatalog, target};
 ///
@@ -205,7 +205,7 @@ macro_rules! target {
 /// move the enum or field type into a caller-scope type alias and use the alias here.
 ///
 /// ```rust,ignore
-/// use esp_agent::{CommandHandler, Vocabulary, vocabulary};
+/// use esp_agent::turns::{CommandHandler, Vocabulary, vocabulary};
 /// // With a direct esp-agent-turns dependency, use this import instead:
 /// // use esp_agent_turns::{CommandHandler, Vocabulary, vocabulary};
 ///

@@ -10,7 +10,8 @@
 use alloc::vec::Vec;
 use core::fmt::Display;
 
-use esp_agent::{Agent, Embedder, Hit, Knowledge, Model, Scratch};
+use esp_agent::model::{Embedder, Model, Scratch};
+use esp_agent::search::{Agent, Hit, Knowledge};
 use esp_backtrace as _;
 use esp_bootloader_esp_idf::partitions::{PARTITION_TABLE_MAX_LEN, read_partition_table};
 use esp_hal::flash::{Config as FlashConfig, Flash};
