@@ -43,20 +43,20 @@ serves as input to recognition. Authorization is a firmware decision.
 The model layer is always available. A layer whose feature is off is not
 compiled. Pick the setting that matches what the firmware does:
 
-| Configuration   | Cargo setting                                                                                                 | Exposes                              |
-| --------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
-| default         | `esp-agent = { path = "../esp-agent/crates/esp-agent" }`                                                      | model and search                     |
-| minimal         | `esp-agent = { path = "../esp-agent/crates/esp-agent", default-features = false }`                            | model                                |
-| turns only      | `esp-agent = { path = "../esp-agent/crates/esp-agent", default-features = false, features = ["turns"] }`      | model and turns                      |
-| classifier only | `esp-agent = { path = "../esp-agent/crates/esp-agent", default-features = false, features = ["classifier"] }` | model and classifier                 |
-| combined        | `esp-agent = { path = "../esp-agent/crates/esp-agent", features = ["classifier", "turns"] }`                  | model, search, turns, and classifier |
+| Configuration   | Cargo setting                                                                          | Exposes                              |
+| --------------- | -------------------------------------------------------------------------------------- | ------------------------------------ |
+| default         | `esp-agent = "0.7"`                                                                    | model and search                     |
+| minimal         | `esp-agent = { version = "0.7", default-features = false }`                            | model                                |
+| turns only      | `esp-agent = { version = "0.7", default-features = false, features = ["turns"] }`      | model and turns                      |
+| classifier only | `esp-agent = { version = "0.7", default-features = false, features = ["classifier"] }` | model and classifier                 |
+| combined        | `esp-agent = { version = "0.7", features = ["classifier", "turns"] }`                  | model, search, turns, and classifier |
 
 A firmware that only recognizes commands, like the
 [home assistant](turns.md#example-with-the-home-assistant), leaves search out:
 
 ```toml
 [dependencies]
-esp-agent = { path = "../esp-agent/crates/esp-agent", default-features = false, features = ["turns"] }
+esp-agent = { version = "0.7", default-features = false, features = ["turns"] }
 ```
 
 ## Measuring the footprint
@@ -76,13 +76,13 @@ firmware's image.
 
 ## Depending on layers directly
 
-With this repository checked out next to your firmware crate, add the following
+Add the following
 dependencies to the firmware manifest. No library feature flags are required.
 
 ```toml
 [dependencies]
-esp-agent-model = { path = "../esp-agent/crates/esp-agent-model" }
-esp-agent-turns = { path = "../esp-agent/crates/esp-agent-turns" }
+esp-agent-model = "0.7"
+esp-agent-turns = "0.7"
 ```
 
 ```rust

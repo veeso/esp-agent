@@ -53,11 +53,10 @@
 //! | `turns`      | Enable the `turns` module: conversations, catalogs, and vocabularies.            |         |
 //! | `classifier` | Enable the `classifier` module: classification and routing by meaning.           |         |
 //!
-//! The model layer is always available. With a checkout next to your firmware project,
-//! add this entry under `[dependencies]` for classifier-only firmware.
+//! The model layer is always available. Add this entry under `[dependencies]` for classifier-only firmware.
 //!
 //! ```toml
-//! esp-agent = { path = "../esp-agent/crates/esp-agent", default-features = false, features = ["classifier"] }
+//! esp-agent = { version = "0.7", default-features = false, features = ["classifier"] }
 //! ```
 //!
 //! | Configuration   | Default features | Additional features   | Exposes                              |

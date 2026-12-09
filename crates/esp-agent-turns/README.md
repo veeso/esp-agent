@@ -15,13 +15,13 @@ directly when firmware needs commands but no knowledge search. Read the
 
 ## Usage
 
-With this repository checked out next to your firmware crate, add the following
+Add the following
 dependencies to the firmware manifest. No library feature flags are required.
 
 ```toml
 [dependencies]
-esp-agent-model = { path = "../esp-agent/crates/esp-agent-model" }
-esp-agent-turns = { path = "../esp-agent/crates/esp-agent-turns" }
+esp-agent-model = "0.7"
+esp-agent-turns = "0.7"
 ```
 
 Declare the devices and the commands, then run each line through a

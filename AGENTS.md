@@ -335,6 +335,12 @@ passed or silently replace the repository command with a weaker check.
   public API or the firmware examples. Add a new page, and list it in
   `docs/src/SUMMARY.md`, when a feature has no page yet.
 - Run `just book` after editing `docs/` to confirm the website still builds.
+- Never show `path` dependencies on `esp-agent` crates in documentation: the
+  READMEs, the `docs/` website, and rustdoc. Every dependency snippet imports
+  the crates from crates.io with the current workspace version, such as
+  `esp-agent = "0.7"` or `esp-agent = { version = "0.7", default-features =
+  false }`, and keep it equal to `workspace.package.version` when that changes.
+  Never write prose that assumes a checkout next to the firmware crate.
 - Write task-oriented documentation with runnable examples.
 - Never write migration guides in `docs/`, or compare the current behavior with
   earlier versions. Describe only how the library works now. Breaking changes

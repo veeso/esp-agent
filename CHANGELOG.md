@@ -2,6 +2,49 @@
 
 All notable changes to this project are documented in this file.
 
+## 0.7.0
+
+Released on 2026-12-09
+
+### Breaking changes
+
+- **retrieval:** rename the agent methods from prompt to search (#78)
+
+> Agent::prompt and Agent::prompt_with are renamed to Agent::search and Agent::search_with.
+
+- **esp-agent:** make search a default facade feature (#79)
+
+> `default-features = false` on esp-agent now leaves out
+> `Agent`, `Knowledge`, `Index`, and the other search items. Add
+> `features = ["search"]` to keep them.
+
+- **esp-agent:** group the facade exports into capability modules (#104)
+
+> esp_agent no longer exports items at its crate root. Import them from esp_agent::model, esp_agent::classifier, esp_agent::search, or esp_agent::turns, and use #[commands(crate = ::esp_agent::turns)] to point the derive at the facade.
+
+### Added
+
+- Breaking: **esp-agent:** make search a default facade feature (#79)
+
+> Stored-text search now sits behind the search feature of esp-agent, which is
+> on by default. Firmware that only embeds text or recognizes commands can turn
+> default features off and leave the retrieval crate out. A downstream test pins
+> the crates each feature set compiles, new recipes lint every set on the host
+> and on each chip, and just size_s3 measures the firmware image with and
+> without search. The book, READMEs, and crate guide show the Cargo settings of
+> each configuration.
+
+- **classifier:** classify text and route it to firmware-defined labels (#102)
+
+> Add the no_std esp-agent-classifier crate, re-exported by esp-agent behind the opt-in classifier feature. SemanticClassifier embeds the examples of each label once, ranks labels by their best example with ties in first-insertion order, compares two texts, accepts precomputed prototypes, and bounds labels and examples with typed errors. It depends only on esp-agent-model, so classification builds without search or turns. The README, the crate guide, and a new book page show classification-only routing and the memory cost of cached examples.
+
+### Changed
+
+- Breaking: **retrieval:** rename the agent methods from prompt to search (#78)
+- Breaking: **esp-agent:** group the facade exports into capability modules (#104)
+
+> The facade exported every item at its crate root. Each capability now lives in a module named after it: model, classifier, search, and turns. The crate root holds only these modules. The macros follow their capability: model! is in model, and targets!, target!, vocabulary!, and the TurnCommands derive are in turns. The derive names esp_agent::turns when firmware depends only on the facade. Samples in the book, the READMEs, and the rustdoc use the new paths, and the agent guides forbid top-level exports.
+
 ## 0.6.0
 
 Released on 2026-12-08

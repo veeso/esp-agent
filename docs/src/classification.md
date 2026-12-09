@@ -14,7 +14,7 @@ of `esp-agent`. It is off by default and needs neither search nor turns:
 
 ```toml
 [dependencies]
-esp-agent = { path = "../esp-agent/crates/esp-agent", default-features = false, features = ["classifier"] }
+esp-agent = { version = "0.7", default-features = false, features = ["classifier"] }
 ```
 
 ## Classify a technical fault
