@@ -6,8 +6,10 @@ request to diagnostics, a manual lookup, or device control. It needs no
 document store, no conversation, and no training.
 
 The result is a candidate, not a decision. A score says how close the query is
-to a label's examples. Firmware still checks the request against its own policy
-and device state before it acts.
+to a label's examples. When firmware needs a decision, `decide` applies a policy
+to the ranking: the query matches one label, is ambiguous between close labels,
+or is unknown. Firmware still checks the request against its own policy and
+device state before it acts.
 
 Classification is behind the `classifier` [feature flag](crates.md#feature-flags)
 of `esp-agent`. It is off by default and needs neither search nor turns:
@@ -66,6 +68,57 @@ examples you wrote and has no trained head, so it does not promise to
 generalize to phrasings that are far from every example. Add the phrases your
 operators actually use, and measure the results on your own data.
 
+## Match, clarify, or reject a request
+
+In `routes.rs`, give each route a few example phrases. `add_examples` embeds
+them once and keeps only their vectors. `POLICY` holds the thresholds the
+firmware applies.
+
+```rust
+{{#include ../../examples/matcher/src/routes.rs:routes}}
+```
+
+At startup, the firmware creates an embedder from its embedded model
+(`POTION`) and passes it to the `routes` module to build the classifier.
+
+```rust
+{{#include ../../examples/matcher/src/main.rs:classifier_setup}}
+```
+
+For each request entered at the serial prompt, the firmware decides and prints
+the outcome.
+
+```rust
+{{#include ../../examples/matcher/src/main.rs:decide}}
+```
+
+From the repository root, flash the example and open the serial monitor on an
+ESP32-S3 with:
+
+```sh
+just run_matcher
+```
+
+For another [supported board](boards.md), select the scenario with its run
+recipe, for example `just run_c6 matcher`. A session with potion-2M looks like
+this:
+
+```text
+> turn on the pump
+DeviceControl 1.000
+lead over the next route: 0.534
+> show the pump instructions
+Did you mean DeviceControl or ManualLookup?
+> what is the capital of France
+Not supported: no label is close enough in meaning
+```
+
+The first request is one of the examples, so it matches exactly and leads the
+next route by a wide margin. The second scores 0.809 for device control and
+0.733 for the manual lookup. The lead of 0.077 is under the default margin of
+0.15, so the classifier asks instead of guessing. The third scores below zero for
+every route.
+
 ## How labels are ranked
 
 - A label scores as its best example, so adding phrases never lowers its score.
@@ -81,6 +134,85 @@ operators actually use, and measure the results on your own data.
 
 `similarity(a, b)` compares two texts with the same embedder and returns their
 cosine similarity, for example to check how close a phrase is to a known one.
+
+## How a decision is made
+
+`decide` takes the query and a `MatchPolicy` and follows these steps. The first
+step that applies decides.
+
+1. It checks the policy. A threshold that is not finite or lies outside
+   `0.0..=1.0` returns a `PolicyError`, even when the query would have been
+   rejected anyway.
+2. It tokenizes the query. No tokens at all is `Unknown(EmptyInput)`. No known
+   token is `Unknown(NoKnownTokens)`, whatever the policy. A known-token ratio
+   below `min_known_token_ratio` is `Unknown(TooFewKnownTokens)`.
+3. A classifier with no labels returns `Unknown(NoCandidates)`.
+4. It ranks the labels by cosine similarity, best first. Equal scores keep the
+   order in which the labels were first added.
+5. When no label scores at least `min_similarity`, or the query embeds to the
+   zero vector, the query is `Unknown(BelowMinSimilarity)`.
+6. With one label at or above `min_similarity`, that label is `Matched`.
+7. With several, a gap between the best two smaller than `min_margin`, or equal
+   scores, is `Ambiguous`. It holds the best label and every viable label within
+   `min_margin` of it, in rank order. Otherwise the best label is `Matched`.
+
+A score equal to `min_similarity` is viable. A positive lead equal to
+`min_margin` is enough to win. A tie for the highest viable score is always
+ambiguous.
+
+`classify` is the raw ranking with every score; use it to inspect scores while you
+choose thresholds.
+
+### Evidence
+
+Every decision holds an `Evidence` value, and `MatchDecision::evidence` returns
+it for any outcome.
+
+| Field               | Meaning                                                                       |
+| ------------------- | ----------------------------------------------------------------------------- |
+| `best_score`        | The score of the best label, or `None` when no label was scored.              |
+| `runner_up_margin`  | The gap between the best and the second label, or `None` with fewer than two. |
+| `known_token_ratio` | The share of the query's tokens that the model knows, from `0.0` to `1.0`.    |
+
+### Unknown queries
+
+| Reason               | Cause                                                                              |
+| -------------------- | ---------------------------------------------------------------------------------- |
+| `EmptyInput`         | The query has no tokens, such as an empty or blank string.                         |
+| `NoKnownTokens`      | The model knows none of the query's tokens.                                        |
+| `TooFewKnownTokens`  | The known-token ratio is below `min_known_token_ratio`.                            |
+| `NoCandidates`       | The classifier has no labels.                                                      |
+| `BelowMinSimilarity` | The query embeds to the zero vector, or no label scores at least `min_similarity`. |
+
+`UnknownReason` implements `Display`, so firmware can print the reason as the
+example does.
+
+## Choose the thresholds
+
+`MatchPolicy::DEFAULT` sets a minimum similarity of 0.20, a minimum margin of
+0.15, and a minimum known-token ratio of 0.5. They are starting points measured
+with potion-2M, not universal values. Measure them again on your own requests
+and on any other model.
+
+- 0.20 is the `MIN_SEARCH_SCORE` of the [baseline](baseline.md). The baseline's
+  off-topic query scores 0.054 at best.
+- 0.15 separates the baseline's two labeled ties, which lead by 0.129 and
+  0.135, from its clear matches, which lead by at least 0.38.
+- 0.5 requires at least half of all tokens emitted by WordPiece to be known.
+  Each known piece and each unknown token counts once. The classifier rejects
+  queries with no tokens or no known tokens before checking this ratio.
+
+Build a policy with the setters, which are `const`:
+
+```rust
+use esp_agent::classifier::MatchPolicy;
+
+const LOOKUP: MatchPolicy = MatchPolicy::DEFAULT.min_margin(0.08);
+```
+
+Use separate policies for different risks. A read-only lookup can accept a
+nearer label with a smaller margin, while a command that switches hardware
+should keep the stricter default and ask when in doubt.
 
 ## Vectors computed elsewhere
 
@@ -123,4 +255,5 @@ embedding and tokenizer workspace. Ranking uses one `f32` score and one
 `usize` index per stored label (8 bytes per label on these chips), even for a
 single hit. Stable sorting can require temporary storage. The returned vector
 holds up to `min(top_k, label_count)` results, each with a cloned label and
-its score.
+its score. A decision allocates the query embedding, one score per label, and at
+most one result per label.

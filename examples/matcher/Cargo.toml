@@ -1,0 +1,51 @@
+[package]
+name = "matcher"
+version.workspace = true
+build = "../common/linker/build.rs"
+edition.workspace = true
+homepage.workspace = true
+license.workspace = true
+publish = false
+repository.workspace = true
+rust-version.workspace = true
+description = "Example firmware: match, clarify, or reject requests from serial input"
+
+[features]
+default = ["esp32s3"]
+esp32c5 = [
+  "esp-backtrace/esp32c5",
+  "esp-bootloader-esp-idf/esp32c5",
+  "esp-hal/esp32c5",
+  "example-common/esp32c5",
+]
+esp32c6 = [
+  "esp-backtrace/esp32c6",
+  "esp-bootloader-esp-idf/esp32c6",
+  "esp-hal/esp32c6",
+  "example-common/esp32c6",
+]
+esp32p4 = [
+  "esp-backtrace/esp32p4",
+  "esp-bootloader-esp-idf/esp32p4",
+  "esp-hal/esp32p4",
+  "example-common/esp32p4",
+]
+esp32s3 = [
+  "esp-backtrace/esp32s3",
+  "esp-bootloader-esp-idf/esp32s3",
+  "esp-hal/esp32s3",
+  "example-common/esp32s3",
+]
+esp32s31 = [
+  "esp-backtrace/esp32s31",
+  "esp-bootloader-esp-idf/esp32s31",
+  "esp-hal/esp32s31",
+  "example-common/esp32s31",
+]
+
+[dependencies]
+esp-agent = { workspace = true, features = ["classifier"] }
+esp-backtrace = { workspace = true, features = ["log-04", "panic-handler"] }
+esp-bootloader-esp-idf = { workspace = true, features = ["log-04"] }
+esp-hal = { workspace = true, features = ["log-04"] }
+example-common = { workspace = true }

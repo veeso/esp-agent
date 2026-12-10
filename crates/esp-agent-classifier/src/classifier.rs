@@ -6,6 +6,8 @@ use core::fmt;
 
 use esp_agent_model::{Embedder, Scratch, cosine_similarity};
 
+use crate::policy::{Evidence, MatchDecision, MatchPolicy, PolicyError, UnknownReason};
+
 /// The reason a classifier refused an addition.
 ///
 /// A refused addition leaves the classifier unchanged.
@@ -225,6 +227,9 @@ impl<'a, K: Eq> SemanticClassifier<'a, K> {
     /// first added. There are fewer than `top_k` results when there are fewer labels, and
     /// none when `top_k` is zero or no label has examples. A query with no known words
     /// scores every label `0.0`, so the labels come back in the order they were added.
+    ///
+    /// This is the raw ranking: it applies no threshold. Use [`decide`](Self::decide) to
+    /// apply a [`MatchPolicy`].
     #[must_use]
     pub fn classify(&self, query: &str, top_k: usize) -> Vec<ClassifiedResult<K>>
     where
@@ -233,23 +238,7 @@ impl<'a, K: Eq> SemanticClassifier<'a, K> {
         if top_k == 0 || self.labels.is_empty() {
             return Vec::new();
         }
-        let query = self.embedder.embed(query);
-        // Every stored label owns an example, so each score is replaced by a similarity.
-        let mut scores = vec![f32::NEG_INFINITY; self.labels.len()];
-        for (vector, &owner) in self
-            .vectors
-            .chunks_exact(self.embedder.dim())
-            .zip(&self.owners)
-        {
-            scores[owner] = scores[owner].max(cosine_similarity(&query, vector));
-        }
-        // Adding 0.0 turns -0.0 into 0.0, so `total_cmp` ties the two zeros.
-        for score in &mut scores {
-            *score += 0.0;
-        }
-        let mut order: Vec<usize> = (0..self.labels.len()).collect();
-        // The sort is stable, so equal scores keep the first-insertion order.
-        order.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]));
+        let (scores, mut order) = self.ranking(&self.embedder.embed(query));
         order.truncate(top_k);
         order
             .into_iter()
@@ -258,5 +247,125 @@ impl<'a, K: Eq> SemanticClassifier<'a, K> {
                 score: scores[position],
             })
             .collect()
+    }
+
+    /// Decides whether `query` matches one label, is ambiguous, or is unknown under `policy`.
+    ///
+    /// It ranks like [`classify`](Self::classify) with every label, then applies `policy`.
+    /// The steps run in this order, and the first that applies decides:
+    ///
+    /// 1. The policy is validated, so a bad configuration is never hidden by the query.
+    /// 2. A query with no tokens is [`UnknownReason::EmptyInput`]. One with no known token
+    ///    is [`UnknownReason::NoKnownTokens`] whatever the policy. A share of known tokens
+    ///    below [`min_known_token_ratio`](MatchPolicy::min_known_token_ratio) is
+    ///    [`UnknownReason::TooFewKnownTokens`]. The ratio counts word pieces within the
+    ///    model's maximum length, so it mainly rejects empty text, unknown scripts, and
+    ///    over-long words.
+    /// 3. A classifier with no labels is [`UnknownReason::NoCandidates`].
+    /// 4. Labels are ranked by score, best first, with ties in first-insertion order. When no
+    ///    label scores at least [`min_similarity`](MatchPolicy::min_similarity), or the query
+    ///    embeds to the zero vector, the query is [`UnknownReason::BelowMinSimilarity`].
+    /// 5. With one viable label, that label is matched.
+    /// 6. With several, a gap between the best two smaller than
+    ///    [`min_margin`](MatchPolicy::min_margin), or equal scores, is
+    ///    [`Ambiguous`](MatchDecision::Ambiguous). It holds the best label and every viable
+    ///    label within the margin of it, in rank order, so at most as many results as
+    ///    there are labels. Otherwise the best label is matched.
+    ///
+    /// Every decision carries its [`Evidence`].
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`PolicyError`] when a threshold of `policy` is not finite or lies outside
+    /// `0.0..=1.0`.
+    pub fn decide(&self, query: &str, policy: &MatchPolicy) -> Result<MatchDecision<K>, PolicyError>
+    where
+        K: Clone,
+    {
+        policy.validate()?;
+        let tokenizer = self.embedder.tokenizer();
+        let mut ids = tokenizer.encode_with_unk(query);
+        let mut evidence = Evidence {
+            best_score: None,
+            runner_up_margin: None,
+            known_token_ratio: 0.0,
+        };
+        if ids.is_empty() {
+            return Ok(MatchDecision::Unknown(UnknownReason::EmptyInput, evidence));
+        }
+        let token_count = ids.len();
+        ids.retain(|&id| id != tokenizer.unk_id());
+        evidence.known_token_ratio = ids.len() as f32 / token_count as f32;
+        if ids.is_empty() {
+            return Ok(MatchDecision::Unknown(
+                UnknownReason::NoKnownTokens,
+                evidence,
+            ));
+        }
+        if evidence.known_token_ratio < policy.known_token_ratio() {
+            return Ok(MatchDecision::Unknown(
+                UnknownReason::TooFewKnownTokens,
+                evidence,
+            ));
+        }
+        if self.labels.is_empty() {
+            return Ok(MatchDecision::Unknown(
+                UnknownReason::NoCandidates,
+                evidence,
+            ));
+        }
+        let mut embedding = vec![0.0; self.embedder.dim()];
+        self.embedder.pool(&ids, &mut embedding);
+        drop(ids);
+        let (scores, order) = self.ranking(&embedding);
+        let best = scores[order[0]];
+        evidence.best_score = Some(best);
+        evidence.runner_up_margin = order.get(1).map(|&runner_up| best - scores[runner_up]);
+        // Every score of a zero vector is 0.0, which a minimum of 0.0 would accept.
+        if embedding.iter().all(|&x| x == 0.0) || best < policy.similarity() {
+            return Ok(MatchDecision::Unknown(
+                UnknownReason::BelowMinSimilarity,
+                evidence,
+            ));
+        }
+        let contenders = order.partition_point(|&position| {
+            let score = scores[position];
+            score >= policy.similarity() && (score == best || best - score < policy.margin())
+        });
+        let result = |&position: &usize| ClassifiedResult {
+            label: self.labels[position].clone(),
+            score: scores[position],
+        };
+        if contenders == 1 {
+            Ok(MatchDecision::Matched(result(&order[0]), evidence))
+        } else {
+            let results = order[..contenders].iter().map(result).collect();
+            Ok(MatchDecision::Ambiguous(results, evidence))
+        }
+    }
+
+    /// Scores every label against an embedded `query` and returns the scores, indexed by
+    /// label position, with the label positions best first.
+    ///
+    /// The stable sort may allocate a temporary buffer for larger label sets. Callers
+    /// clone only the labels they return.
+    fn ranking(&self, query: &[f32]) -> (Vec<f32>, Vec<usize>) {
+        // Every stored label owns an example, so each score is replaced by a similarity.
+        let mut scores = vec![f32::NEG_INFINITY; self.labels.len()];
+        for (vector, &owner) in self
+            .vectors
+            .chunks_exact(self.embedder.dim())
+            .zip(&self.owners)
+        {
+            scores[owner] = scores[owner].max(cosine_similarity(query, vector));
+        }
+        // Adding 0.0 turns -0.0 into 0.0, so `total_cmp` ties the two zeros.
+        for score in &mut scores {
+            *score += 0.0;
+        }
+        let mut order: Vec<usize> = (0..self.labels.len()).collect();
+        // The sort is stable, so equal scores keep the first-insertion order.
+        order.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]));
+        (scores, order)
     }
 }

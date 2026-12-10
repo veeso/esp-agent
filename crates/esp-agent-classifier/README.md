@@ -43,6 +43,22 @@ let ranked = classifier.classify("The bearing is making a strange noise", 2);
 // ranked[0].label is the candidate route, not a safety decision.
 ```
 
+When firmware needs a decision, `decide` applies a policy to the ranking: the
+query matches one label, is ambiguous between close labels, or is unknown.
+
+```rust
+use esp_agent_classifier::{MatchDecision, MatchPolicy};
+
+match classifier.decide("turn on the pump", &MatchPolicy::default())? {
+    MatchDecision::Matched(route, evidence) => { /* act on route.label */ }
+    MatchDecision::Ambiguous(routes, evidence) => { /* ask which one was meant */ }
+    MatchDecision::Unknown(reason, evidence) => { /* say it is not supported */ }
+}
+```
+
+The default thresholds are starting points measured with potion-2M. Measure
+them again for another model.
+
 A label ranks by its best example, so adding more phrases never lowers its
 score. Classification is prototype-based: it has no trained head and does not
 guarantee zero-shot generalization.

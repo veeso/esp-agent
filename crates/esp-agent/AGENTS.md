@@ -54,7 +54,7 @@ The facade that firmware depends on.
 - `home_assistant.rs`, `typos.rs`, and `potion.rs` include example firmware
   code, which imports `esp_agent::`, so they live here. `typos.rs` and
   `potion.rs` embed the potion-2M model from `just download_test_model`.
-- `classifier.rs` needs `classifier`, `potion.rs` needs `search`, and `cross_layer.rs` needs `search` and `turns`;
+- `classifier.rs` needs `classifier` (it includes the `examples/matcher` routes and embeds potion-2M), `potion.rs` needs `search`, and `cross_layer.rs` needs `search` and `turns`;
   declare such needs with `required-features` in `Cargo.toml`.
 - `diagnostic.rs` builds downstream crates that depend only on `esp-agent`.
 - `features.rs` builds a downstream crate for each feature set (minimal,

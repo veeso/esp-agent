@@ -10,15 +10,17 @@
 //! structured responses within its resource budget.
 //!
 //! Today you can turn text into vectors, search stored texts by meaning, classify text and
-//! route requests to labels, and recognize declared commands with context for follow-ups.
-//! The [semantic search console], [technical fault console], and [home assistant] show
-//! these capabilities in example firmware.
+//! route requests to labels, match, clarify, or reject them by policy, and recognize
+//! declared commands with context for follow-ups. The [semantic search console],
+//! [technical fault console], [request matcher], and [home assistant] show these
+//! capabilities in example firmware.
 //!
 //! The model layer builds on [`static-models-bm`](https://github.com/qdrant-labs/static-models-bm)
 //! by [AstraBert](https://github.com/AstraBert) at [qdrant-labs](https://github.com/qdrant-labs).
 //!
 //! [semantic search console]: https://esp-agent.veeso.dev/search.html#example-with-the-semantic-search-console
 //! [technical fault console]: https://esp-agent.veeso.dev/classification.html#classify-a-technical-fault
+//! [request matcher]: https://esp-agent.veeso.dev/classification.html#match-clarify-or-reject-a-request
 //! [home assistant]: https://esp-agent.veeso.dev/turns.html#example-with-the-home-assistant
 //!
 //! # Crates
@@ -34,8 +36,8 @@
 //!   texts: [`Knowledge`](search::Knowledge), [`Index`](search::Index), and
 //!   [`Agent`](search::Agent). It exists with the `search` feature, which is on by default.
 //! * `classifier` re-exports `esp-agent-classifier`, which ranks firmware-defined labels by
-//!   meaning with `SemanticClassifier`, `ClassifierLimits`, and `ClassifierError`. It exists
-//!   only with the `classifier` feature.
+//!   meaning and decides on the ranking with `SemanticClassifier`, `MatchPolicy`,
+//!   `ClassifierLimits`, and `ClassifierError`. It exists only with the `classifier` feature.
 //! * `turns` re-exports [`esp-agent-turns`](esp_agent_turns), which holds conversations:
 //!   [`Conversation`](turns::Conversation), the catalogs, the vocabularies, and the turn
 //!   macros. It exists only with the `turns` feature.
@@ -171,9 +173,30 @@
 //! 16.3 KiB for the 64 default examples. Classification is prototype-based and does not
 //! guarantee zero-shot generalization, and a score is a similarity, not a safety decision.
 //!
+//! When firmware needs a decision instead of a ranking, `SemanticClassifier::decide`
+//! applies a `MatchPolicy` to the same ranking:
+//!
+//! ```rust,ignore
+//! use esp_agent::classifier::{MatchDecision, MatchPolicy};
+//!
+//! match classifier.decide("turn on the pump", &MatchPolicy::default())? {
+//!     MatchDecision::Matched(route, evidence) => { /* act on route.label */ }
+//!     MatchDecision::Ambiguous(routes, evidence) => { /* ask which one was meant */ }
+//!     MatchDecision::Unknown(reason, evidence) => { /* say it is not supported */ }
+//! }
+//! ```
+//!
+//! A query is unknown when it is empty, when the model knows none or too few of its words,
+//! when the classifier has no labels, or when no label scores at least the minimum
+//! similarity. A query that embeds to the zero vector is also unknown, even when the minimum
+//! similarity is zero. With several viable labels, a lead under the minimum margin, or equal
+//! scores, is ambiguous. Otherwise the best label is matched. The default policy (0.20 similarity,
+//! 0.15 margin, and 0.5 known-token ratio) is a starting point measured with potion-2M. A
+//! decision is a label, not a command or a safety decision.
+//!
 #![cfg_attr(
     feature = "classifier",
-    doc = "See [`SemanticClassifier`](classifier::SemanticClassifier), [`ClassifierLimits`](classifier::ClassifierLimits), and [`ClassifierError`](classifier::ClassifierError) for the classifier API."
+    doc = "See [`SemanticClassifier`](classifier::SemanticClassifier), [`MatchPolicy`](classifier::MatchPolicy), [`MatchDecision`](classifier::MatchDecision), [`ClassifierLimits`](classifier::ClassifierLimits), and [`ClassifierError`](classifier::ClassifierError) for the classifier API."
 )]
 //!
 //! # Holding a conversation
