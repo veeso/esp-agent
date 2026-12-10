@@ -3,7 +3,7 @@
 bench_all args="": download_bench_models
   {{ host_cargo }} bench --locked --package esp-agent-bench --benches --target host-tuple {{ args }}
 
-# Run one benchmark group (`tokenize`, `embed`, or `search`) on this computer.
+# Run one benchmark group (`tokenize`, `embed`, `search`, or `chunker`) on this computer.
 [group('bench')]
 bench group args="": download_bench_models
   {{ host_cargo }} bench --locked --package esp-agent-bench --target host-tuple --bench "{{ group }}" {{ args }}

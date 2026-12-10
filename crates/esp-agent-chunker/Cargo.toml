@@ -1,0 +1,34 @@
+[package]
+name = "esp-agent-chunker"
+version.workspace = true
+categories = [
+  "embedded",
+  "no-std",
+  "text-processing",
+]
+edition.workspace = true
+exclude = ["/tests"]
+homepage.workspace = true
+keywords = [
+  "bare-metal",
+  "chunking",
+  "embeddings",
+  "esp32",
+  "text-splitting",
+]
+license.workspace = true
+readme = "README.md"
+repository.workspace = true
+rust-version.workspace = true
+description = "Split documents into traceable, token-bounded passages for esp-agent on bare-metal ESP32 chips"
+
+[dependencies]
+esp-agent-model = { workspace = true }
+
+[lints.clippy]
+missing_errors_doc = "warn"
+missing_panics_doc = "warn"
+
+[lints.rust]
+missing_debug_implementations = "warn"
+missing_docs = "warn"

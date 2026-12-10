@@ -12,12 +12,16 @@ description = "Host benchmarks for esp-agent; never published"
 
 [dependencies]
 criterion = { workspace = true, features = ["html_reports"] }
-esp-agent = { workspace = true, features = ["search", "turns"] }
+esp-agent = { workspace = true, features = ["chunker", "search", "turns"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+
+[[bench]]
+name = "chunker"
+harness = false
 
 [[bench]]
 name = "embed"

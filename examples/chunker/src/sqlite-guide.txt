@@ -1,0 +1,43 @@
+Start a readings database
+
+Create an empty working directory and open a terminal there. Run sqlite3 readings.db to start the SQLite shell. At its prompt, type .databases on a line by itself. Check the path beside main before adding any measurements. Use this same directory for the rest of the exercise.
+
+Create a table by entering this statement at the prompt:
+CREATE TABLE readings (station TEXT, degrees INTEGER);
+SQL statements end with a semicolon. If the prompt changes to a continuation prompt after you press Enter, finish the statement. To inspect the table definition, enter .schema readings on its own line.
+
+Record two measurements with this statement:
+INSERT INTO readings VALUES ('north', 17), ('south', 23);
+Run SELECT count(*) FROM readings; and check that the count is 2. Run the insert only once. To resume an interrupted session, open readings.db again and check the count before entering more rows.
+
+
+Inspect the measurements
+
+Enter .headers on and then .mode column on separate lines. Run SELECT station, degrees FROM readings ORDER BY station; to display the stations in alphabetical order with labels above the values. North should appear first with a temperature of 17. The display commands change how the shell prints results and leave the stored readings intact.
+
+Find the warmer station by entering SELECT station FROM readings WHERE degrees > 20; at the prompt. With the two sample rows, only south meets this condition. If the result is empty, list the values again and compare the temperatures with the threshold.
+
+If SQLite reports that the table does not exist, run .tables to see the tables in the current database, then .databases to inspect the file path. Open the file created in the first chapter with .open readings.db from the working directory. Repeat the query after confirming that readings appears in the table list.
+
+
+Export a CSV report
+
+Decide which columns the recipient needs. Preview the report by running SELECT station, degrees FROM readings ORDER BY station; at the SQLite prompt. Check the spelling and order of both stations before writing the file. Choose an unused output filename in the working directory so that an earlier report is preserved.
+
+To export a CSV report with column headers, enter these lines at the SQLite prompt:
+.headers on
+.mode csv
+.once report.csv
+SELECT station, degrees FROM readings ORDER BY station;
+The query writes report.csv in the working directory. Later queries print to the terminal again.
+
+Open report.csv in a text editor. Check that the first line reads station,degrees and that the next two lines read north,17 and south,23. To continue inspecting readings in the shell, enter .mode column and run the preview query again.
+
+
+Make and check a backup
+
+Choose an unused filename for a backup in the working directory. Enter .backup readings-copy.db at the SQLite prompt and wait until the prompt returns. The new database file holds the tables and their contents. Keep the original open while you check the copy from a second terminal.
+
+In the second terminal, change to the same working directory and run sqlite3 -readonly readings-copy.db. Enter PRAGMA integrity_check; and look for the single result ok. Run SELECT count(*) FROM readings; in the copy and compare the count with the original. Check the two station values as well before relying on the backup.
+
+Type .quit in the second terminal to close the copy. In the first terminal, enter .databases and verify that main still points to readings.db before recording another measurement. Use a fresh backup filename next time if you want to keep both snapshots.

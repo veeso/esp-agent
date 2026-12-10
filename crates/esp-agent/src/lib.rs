@@ -35,6 +35,9 @@
 //! * `search` re-exports [`esp-agent-retrieval`](esp_agent_retrieval), which searches stored
 //!   texts: [`Knowledge`](search::Knowledge), [`Index`](search::Index), and
 //!   [`Agent`](search::Agent). It exists with the `search` feature, which is on by default.
+//! * `chunker` re-exports `esp-agent-chunker`, which splits documents into token-bounded passages
+//!   that trace back to their source: `Chunker`, `ChunkConfig`, `Passage`, `Section`, and
+//!   `ChunkError`. It exists only with the `chunker` feature.
 //! * `classifier` re-exports `esp-agent-classifier`, which ranks firmware-defined labels by
 //!   meaning and decides on the ranking with `SemanticClassifier`, `MatchPolicy`,
 //!   `ClassifierLimits`, and `ClassifierError`. It exists only with the `classifier` feature.
@@ -42,7 +45,7 @@
 //!   [`Conversation`](turns::Conversation), the catalogs, the vocabularies, and the turn
 //!   macros. It exists only with the `turns` feature.
 //!
-//! Retrieval, turns, and the classifier all build on the model crate. Firmware can use any
+//! Retrieval, turns, the chunker, and the classifier all build on the model crate. Firmware can use any
 //! of them independently or combine them, with a different type for search payloads and
 //! command actions. To use a subset of the facade, pick one of the feature sets below,
 //! or depend directly on the layer crates you need.
@@ -53,6 +56,7 @@
 //! |--------------|----------------------------------------------------------------------------------|---------|
 //! | `search`     | Enable the `search` module: knowledge stores, indexes, and search agents.        | ✔       |
 //! | `turns`      | Enable the `turns` module: conversations, catalogs, and vocabularies.            |         |
+//! | `chunker`    | Enable the `chunker` module: splitting documents into traceable passages.        |         |
 //! | `classifier` | Enable the `classifier` module: classification and routing by meaning.           |         |
 //!
 //! The model layer is always available. Add this entry under `[dependencies]` for classifier-only firmware.
@@ -61,13 +65,14 @@
 //! esp-agent = { version = "0.7", default-features = false, features = ["classifier"] }
 //! ```
 //!
-//! | Configuration   | Default features | Additional features   | Exposes                              |
-//! |-----------------|------------------|-----------------------|--------------------------------------|
-//! | default         | enabled          |                       | model and search                     |
-//! | minimal         | disabled         |                       | model                                |
-//! | turns only      | disabled         | `turns`               | model and turns                      |
-//! | classifier only | disabled         | `classifier`          | model and classifier                 |
-//! | combined        | enabled          | `classifier`, `turns` | model, search, turns, and classifier |
+//! | Configuration   | Default features | Additional features              | Exposes                                       |
+//! |-----------------|------------------|----------------------------------|-----------------------------------------------|
+//! | default         | enabled          |                                  | model and search                              |
+//! | minimal         | disabled         |                                  | model                                         |
+//! | turns only      | disabled         | `turns`                          | model and turns                               |
+//! | chunker only    | disabled         | `chunker`                        | model and chunker                             |
+//! | classifier only | disabled         | `classifier`                     | model and classifier                          |
+//! | combined        | enabled          | `chunker`, `classifier`, `turns` | model, search, turns, classifier, and chunker |
 //!
 //! A layer whose feature is off is not compiled.
 //!
@@ -133,6 +138,42 @@
 //! entries returns every entry, and a `k` of zero returns none. A query with no known
 //! words scores every entry `0.0`, so the hits are the first entries in insertion order.
 //! An [`Index`](search::Index) stores vectors you computed yourself in the same way.
+//!
+//! # Splitting documents into passages
+//!
+//! This section needs the `chunker` feature. It does not need `search`.
+//!
+//! A `Chunker` cuts a document into passages that fit a token budget. Each passage is an exact
+//! slice of the source, with its document ID, its position, its byte range, and an optional
+//! section tag. Tokens are counted on the original slice with the tokenizer of the embedder
+//! you give, unknown words included:
+//!
+//! ```rust,ignore
+//! use esp_agent::chunker::{ChunkConfig, Chunker};
+//! use esp_agent::model::Embedder;
+//!
+//! let embedder = Embedder::new(POTION);
+//! let config = ChunkConfig::Recursive {
+//!     min_tokens: 16,
+//!     max_tokens: 96,
+//!     overlap_tokens: 8,
+//!     separators: &["\n\n", "\n", " "],
+//! };
+//! let chunker = Chunker::new(&embedder, config)?;
+//! let text = "Device log\nTemperature sensor connected.\n";
+//! for passage in chunker.split(1, text)? {
+//!     assert_eq!(passage.text, &text[passage.metadata.range]);
+//! }
+//! ```
+//!
+//! `ChunkConfig::Recursive` cuts at the separators you list, in priority order, and never
+//! embeds text. `ChunkConfig::Semantic` splits oversized sentences and lines before embedding
+//! each resulting unit once. It cuts when the next unit would exceed the budget or the topic
+//! changes after the passage reaches the preferred minimum. `max_tokens` is a hard limit
+//! that includes the overlap, `min_tokens` is a preference, and the overlap repeats a
+//! contiguous suffix of the previous passage and shrinks when
+//! the passage would not fit with it. `Chunker::split_sections` takes sections you have
+//! already identified, which must partition the text, and never crosses one.
 //!
 //! # Classifying and routing text
 //!
@@ -347,6 +388,9 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://esp-agent.veeso.dev/logo-200.png")]
 
+#[cfg(feature = "chunker")]
+#[cfg_attr(docsrs, doc(cfg(feature = "chunker")))]
+pub mod chunker;
 #[cfg(feature = "classifier")]
 #[cfg_attr(docsrs, doc(cfg(feature = "classifier")))]
 pub mod classifier;

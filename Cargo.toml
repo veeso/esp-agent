@@ -15,6 +15,7 @@ criterion = "0.8"
 critical-section = "1"
 embedded-io = "0.7"
 esp-agent = { path = "crates/esp-agent", default-features = false }
+esp-agent-chunker = { path = "crates/esp-agent-chunker", version = "0.7" }
 esp-agent-classifier = { path = "crates/esp-agent-classifier", version = "0.7" }
 esp-agent-model = { path = "crates/esp-agent-model", version = "0.7" }
 esp-agent-model-macros = { path = "crates/esp-agent-model-macros", version = "0.7" }
