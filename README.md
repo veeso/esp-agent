@@ -28,7 +28,9 @@ structured responses within resource budgets set by firmware.
 - Turn text into vectors with a static embedding model. See the [model guide](https://esp-agent.veeso.dev/models.html#embed-it).
 - Find relevant stored texts by meaning. Try the [semantic search console](https://esp-agent.veeso.dev/search.html#example-with-the-semantic-search-console).
 - Classify text and route requests to firmware-defined labels, with no document store. See
-  the [technical fault example](https://esp-agent.veeso.dev/classification.html#classify-a-technical-fault).
+  the [technical fault example](https://esp-agent.veeso.dev/classification.html#classify-a-technical-fault),
+  and match, clarify, or reject a request with the evidence for each decision. See the
+  [request matcher example](https://esp-agent.veeso.dev/classification.html#match-clarify-or-reject-a-request).
 - Recognize declared commands and pass typed actions to firmware. The
   [home assistant example](https://esp-agent.veeso.dev/turns.html#example-with-the-home-assistant)
   shows how to clarify which lamp the user means and resolve “it” in a follow-up.
@@ -157,6 +159,31 @@ as its best example, and labels with equal scores keep their insertion order. Cl
 prototype-based, so it does not guarantee zero-shot generalization. See
 the [technical fault console](https://esp-agent.veeso.dev/classification.html#classify-a-technical-fault),
 which you can run on an ESP32-S3 with `just run_classification`.
+
+To decide instead of rank, `decide` applies a `MatchPolicy` to the same ranking. A query
+matches one label, is ambiguous between close labels, or is unknown, and every decision
+carries its evidence:
+
+```rust
+use esp_agent::classifier::{MatchDecision, MatchPolicy};
+
+match classifier.decide("turn on the pump", &MatchPolicy::default())? {
+    MatchDecision::Matched(route, evidence) => { /* act on route.label */ }
+    MatchDecision::Ambiguous(routes, evidence) => { /* ask which one was meant */ }
+    MatchDecision::Unknown(reason, evidence) => { /* say it is not supported */ }
+}
+```
+
+`Evidence::best_score` holds the highest score when labels were scored.
+`runner_up_margin` holds the gap to second place when at least two labels were
+scored. `known_token_ratio` is the fraction of query tokens the model knows.
+
+The potion-2M starting points are `min_similarity(0.20)`, `min_margin(0.15)`,
+and `min_known_token_ratio(0.5)`. Each threshold must be finite and within
+`0.0..=1.0`, including both endpoints. An invalid threshold makes `decide`
+return a `PolicyError`. A decision is a label,
+not a command or a safety decision. Run the [request matcher console](https://esp-agent.veeso.dev/classification.html#match-clarify-or-reject-a-request)
+on an ESP32-S3 with `just run_matcher`.
 
 ### Hold a conversation
 
@@ -397,17 +424,17 @@ Rebuild any stored embeddings when you switch models.
 
 The library is split into layer crates, and `esp-agent` re-exports them all:
 
-| Crate                    | What it holds                                                                                   |
-| ------------------------ | ----------------------------------------------------------------------------------------------- |
-| `esp-agent-model`        | `Model`, the WordPiece tokenizer, `Embedder`, and `model!`                                      |
-| `esp-agent-classifier`   | `SemanticClassifier`, `ClassifiedResult`, and `ClassifierLimits` for classification and routing |
-| `esp-agent-retrieval`    | `Index`, `Knowledge`, and `Agent`, the stored-text search                                       |
-| `esp-agent-turns`        | `Conversation`, catalogs, vocabularies, `targets!`, `target!`, and `vocabulary!`                |
-| `esp-agent`              | The facade: the `model`, `classifier`, `search`, and `turns` modules and the crate guide        |
-| `esp-agent-model-macros` | The build-time helper of `model!`                                                               |
-| `esp-agent-turns-macros` | Build-time helpers for the turn macros and the `TurnCommands` derive                            |
-| `esp-agent-patterns`     | The command pattern rules the turn crates share                                                 |
-| `esp-agent-pack`         | The model compiler and the `esp-agent-pack` command                                             |
+| Crate                    | What it holds                                                                                                  |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| `esp-agent-model`        | `Model`, the WordPiece tokenizer, `Embedder`, and `model!`                                                     |
+| `esp-agent-classifier`   | `SemanticClassifier`, `ClassifiedResult`, `MatchPolicy`, and `ClassifierLimits` for classification and routing |
+| `esp-agent-retrieval`    | `Index`, `Knowledge`, and `Agent`, the stored-text search                                                      |
+| `esp-agent-turns`        | `Conversation`, catalogs, vocabularies, `targets!`, `target!`, and `vocabulary!`                               |
+| `esp-agent`              | The facade: the `model`, `classifier`, `search`, and `turns` modules and the crate guide                       |
+| `esp-agent-model-macros` | The build-time helper of `model!`                                                                              |
+| `esp-agent-turns-macros` | Build-time helpers for the turn macros and the `TurnCommands` derive                                           |
+| `esp-agent-patterns`     | The command pattern rules the turn crates share                                                                |
+| `esp-agent-pack`         | The model compiler and the `esp-agent-pack` command                                                            |
 
 - `crates/esp-agent-model/src/lib.rs` defines the public `model!` macro. Its
   `compile_model!` helper in `crates/esp-agent-model-macros/` turns
@@ -417,7 +444,7 @@ The library is split into layer crates, and `esp-agent` re-exports them all:
 - `crates/esp-agent-model/src/model.rs` is the `Model` value that `model!` produces.
 - `crates/esp-agent-model/src/tokenizer.rs` is a `no_std` BERT WordPiece tokenizer: normalize (clean text, CJK spacing, accent stripping, lowercase), split on whitespace and punctuation, then greedy longest-match WordPiece.
 - `crates/esp-agent-model/src/embedder.rs` looks up the token rows, mean-pools them, and optionally L2-normalizes (`normalize`, default `true`). Its settings live in `EmbedderConfig`.
-- `crates/esp-agent-classifier/src/classifier.rs` is `SemanticClassifier`, which embeds the examples of each label once and ranks labels for a query by their best example.
+- `crates/esp-agent-classifier/src/classifier.rs` is `SemanticClassifier`, which embeds the examples of each label once and ranks labels for a query by their best example, and `src/policy.rs` holds `MatchPolicy`, `Evidence`, and `MatchDecision`, which `decide` returns.
 - `crates/esp-agent-retrieval/src/index.rs` is `Index`, a brute-force in-memory vector index: one contiguous buffer of floats plus a payload per entry, searched by cosine similarity.
 - `crates/esp-agent-retrieval/src/knowledge.rs` is `Knowledge`, the store that pairs an `Embedder` with an `Index` and keeps the original texts.
 - `crates/esp-agent-retrieval/src/agent.rs` is `Agent`, which borrows a `Knowledge` store and searches it for the closest stored texts. `crates/esp-agent-retrieval/src/retriever.rs` is the internal search it forwards to.
@@ -427,6 +454,7 @@ The library is split into layer crates, and `esp-agent` re-exports them all:
     sentences in a `Knowledge` store, and runs an interactive serial search
     console that prints the search time and ranked matches.
   - `examples/classification` ranks mechanical and electrical faults entered at the serial prompt.
+  - `examples/matcher` matches, clarifies, or rejects requests entered at the serial prompt with `SemanticClassifier::decide`.
   - `examples/home-assistant` drives two simulated lamps through `Conversation::turn`.
     Its catalog, vocabulary, and brightness question live in `src/home.rs`.
   - `examples/baseline` runs the frozen baseline workload once and prints its
@@ -543,7 +571,7 @@ cargo install mdbook-mermaid --version 0.17.1 --locked
 ## Run the example
 
 The build and run recipes target the example firmware crates `semantic-search`,
-`classification`, `home-assistant`, and `baseline`, and for the ESP32-S3 also
+`classification`, `matcher`, `home-assistant`, and `baseline`, and for the ESP32-S3 also
 `partition-model`. Select exactly one chip per build. Every command goes
 through a `just` recipe:
 recipes with the suffix `_s3`, `_s31`, `_c5`, `_c6`, or `_p4` run for one chip.
@@ -617,6 +645,7 @@ The run recipes take the demo as their first argument. Without it they flash
 
 ```bash
 just run_classification
+just run_matcher
 just run_s3 home-assistant
 just run_s31 home-assistant
 just run_s3 semantic-search

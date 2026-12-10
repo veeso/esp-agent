@@ -17,7 +17,7 @@ conversation's action type can be chosen independently.
 | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
 | `esp-agent`              | The `model`, `search`, `classifier`, and `turns` modules and the crate guide, with search behind `search`, turns behind `turns`, and classification behind `classifier` | Use the layers through one dependency                  |
 | `esp-agent-model`        | `Model`, `Embedder`, the WordPiece tokenizer, `Scratch`, `model!`                                                                                                       | The firmware only embeds text                          |
-| `esp-agent-classifier`   | `SemanticClassifier`, `ClassifiedResult`, and `ClassifierLimits` for classification and routing                                                                         | Add classification and routing without search or turns |
+| `esp-agent-classifier`   | `SemanticClassifier`, `ClassifiedResult`, `MatchPolicy`, and `ClassifierLimits` for classification, routing, and decisions                                              | Add classification and routing without search or turns |
 | `esp-agent-retrieval`    | `Index`, `Knowledge`, and `Agent` for stored-text search                                                                                                                | Add stored-text search                                 |
 | `esp-agent-turns`        | `Conversation`, catalogs, vocabularies, `targets!`, `target!`, and `vocabulary!`                                                                                        | Add command recognition and conversation context       |
 | `esp-agent-model-macros` | The build-time helper of `model!`                                                                                                                                       | Never: use `model!` through a layer                    |
@@ -32,11 +32,11 @@ serves as input to recognition. Authorization is a firmware decision.
 
 ## Feature flags
 
-| Feature      | What it enables                                                                   | Default |
-| ------------ | --------------------------------------------------------------------------------- | ------- |
-| `classifier` | The `classifier` module: `SemanticClassifier`, `ClassifiedResult`, and its limits |         |
-| `search`     | The `search` module: `Knowledge`, `Index`, `Agent`, and their search methods      | Yes     |
-| `turns`      | The `turns` module: `Conversation`, catalogs, vocabularies, and the turn macros   |         |
+| Feature      | What it enables                                                                                  | Default |
+| ------------ | ------------------------------------------------------------------------------------------------ | ------- |
+| `classifier` | The `classifier` module: `SemanticClassifier`, `ClassifiedResult`, `MatchPolicy`, and its limits |         |
+| `search`     | The `search` module: `Knowledge`, `Index`, `Agent`, and their search methods                     | Yes     |
+| `turns`      | The `turns` module: `Conversation`, catalogs, vocabularies, and the turn macros                  |         |
 
 ## Choosing a configuration
 

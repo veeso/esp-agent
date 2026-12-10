@@ -1,6 +1,7 @@
 //! Semantic classification and routing for `esp-agent` on bare-metal ESP32 chips.
 //!
-//! The crate ranks firmware-defined labels by meaning. It is a layer of
+//! The crate ranks firmware-defined labels by meaning and decides whether a query matches one
+//! of them. It is a layer of
 //! [`esp-agent`](https://docs.rs/esp-agent), which re-exports it with its opt-in
 //! `classifier` feature, and it builds on the embedder of
 //! [`esp-agent-model`](https://docs.rs/esp-agent-model) only, so classification needs
@@ -46,6 +47,37 @@
 //! scores keep the order in which they were first added. A query with no known words scores
 //! every label `0.0`.
 //!
+//! # Deciding on a query
+//!
+//! A [`MatchPolicy`] sets the thresholds, and [`decide`](SemanticClassifier::decide) returns
+//! a [`MatchDecision`] for the same classifier:
+//!
+//! ```rust,ignore
+//! use esp_agent_classifier::{MatchDecision, MatchPolicy};
+//!
+//! match classifier.decide("turn on the pump", &MatchPolicy::default())? {
+//!     MatchDecision::Matched(route, evidence) => { /* act on route.label */ }
+//!     MatchDecision::Ambiguous(routes, evidence) => { /* ask which one was meant */ }
+//!     MatchDecision::Unknown(reason, evidence) => { /* say it is not supported */ }
+//! }
+//! ```
+//!
+//! A query is [`Unknown`](MatchDecision::Unknown) when it is empty, when the model knows
+//! none or too few of its words, when the classifier has no labels, or when no label scores
+//! at least [`min_similarity`](MatchPolicy::min_similarity). A query that embeds to the zero
+//! vector is also unknown, even when the minimum similarity is zero. Otherwise one viable
+//! label is [`Matched`](MatchDecision::Matched). With several viable labels, a lead under
+//! [`min_margin`](MatchPolicy::min_margin), or equal scores, makes the decision
+//! [`Ambiguous`](MatchDecision::Ambiguous), holding the labels to choose from. Every
+//! decision carries its [`Evidence`]: the best score, the lead over the runner-up, and the
+//! share of known tokens.
+//!
+//! A decision names a label. It is not a command and not a safety decision: firmware still
+//! checks the request against its own rules and device state before it acts. The
+//! [defaults](MatchPolicy::DEFAULT) are starting points measured with potion-2M. Measure
+//! them again for another model. [`classify`](SemanticClassifier::classify) is the raw
+//! ranking, without a policy.
+//!
 //! # Limits and memory
 //!
 //! [`ClassifierLimits`] bound a classifier: by default 16 labels and 64 examples in total.
@@ -60,6 +92,9 @@
 extern crate alloc;
 
 mod classifier;
+mod policy;
 
 #[doc(inline)]
 pub use classifier::{ClassifiedResult, ClassifierError, ClassifierLimits, SemanticClassifier};
+#[doc(inline)]
+pub use policy::{Evidence, MatchDecision, MatchPolicy, PolicyError, UnknownReason};

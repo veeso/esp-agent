@@ -22,7 +22,9 @@ controls which actions it makes available.
 - `Agent::search` ranks texts in a `Knowledge` store by meaning and returns
   their associated payloads. Try the [semantic search console](search.md#example-with-the-semantic-search-console).
 - `SemanticClassifier::classify` ranks labels you define by meaning, to
-  classify text or route a request. See [Classification and Routing](classification.md).
+  classify text or route a request. `decide` matches a request to one label, asks
+  which of several close labels was meant, or rejects it, with the evidence for
+  each decision. See [Classification and Routing](classification.md).
 - `Conversation::turn` recognizes declared commands and hands typed actions to
   firmware. The [home assistant example](turns.md#example-with-the-home-assistant)
   clarifies which lamp to control and resolves “it” in a follow-up.

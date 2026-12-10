@@ -35,12 +35,18 @@ pub fn conversation(model: Model) -> Conversation<Action> { Conversation::new(Em
 
 const CLASSIFIER: &str = r#"
 pub use esp_agent::classifier::{
-    ClassifiedResult, ClassifierError, ClassifierLimits, SemanticClassifier,
+    ClassifiedResult, ClassifierError, ClassifierLimits, Evidence, MatchDecision, MatchPolicy,
+    PolicyError, SemanticClassifier, UnknownReason,
 };
 pub fn route(embedder: &Embedder, query: &str) -> Vec<ClassifiedResult<u8>> {
     let mut classifier = SemanticClassifier::new(embedder);
     classifier.add_examples(1, &["motor noise"]).unwrap();
     classifier.classify(query, 1)
+}
+pub fn decide(embedder: &Embedder, query: &str) -> Result<MatchDecision<u8>, PolicyError> {
+    let mut classifier = SemanticClassifier::new(embedder);
+    classifier.add_examples(1, &["motor noise"]).unwrap();
+    classifier.decide(query, &MatchPolicy::default())
 }
 "#;
 
@@ -214,12 +220,16 @@ fn items_are_not_exported_at_the_top_level() {
         "DynamicTargetCatalog",
         "Embedder",
         "EmbedderConfig",
+        "Evidence",
         "Hit",
         "Index",
         "Knowledge",
+        "MatchDecision",
+        "MatchPolicy",
         "Model",
         "ModelError",
         "NamedActions",
+        "PolicyError",
         "RuntimeVocabulary",
         "Scratch",
         "SemanticClassifier",
@@ -232,6 +242,7 @@ fn items_are_not_exported_at_the_top_level() {
         "TurnCommands",
         "TurnHandler",
         "TurnOutcome",
+        "UnknownReason",
         "Vocabulary",
         "VocabularyError",
         "VocabularyLimits",

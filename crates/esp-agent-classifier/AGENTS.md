@@ -4,11 +4,15 @@ Guidance for coding agents working in `crates/esp-agent-classifier`.
 
 ## Scope
 
-The classification layer: ranking firmware-defined labels by meaning.
+The classification layer: ranking firmware-defined labels by meaning and deciding on the
+ranking with a policy.
 
 - `src/classifier.rs`: `SemanticClassifier`, `ClassifiedResult`,
   `ClassifierLimits`, and `ClassifierError`. The classifier embeds the examples
-  of each label once, keeps the vectors, and ranks labels for a query.
+  of each label once, keeps the vectors, ranks labels for a query with
+  `classify`, and decides on the ranking with `decide`.
+- `src/policy.rs`: `MatchPolicy`, `PolicyError`, `Evidence`, `UnknownReason`, and
+  `MatchDecision`.
 
 ## Not here
 
@@ -36,9 +40,11 @@ supported chip.
   `cosine_similarity`; never build a second search engine.
 - A label ranks by its best example, appears once in the results, and ties keep
   the order in which labels were first added.
-- Results are labels and scores, never callbacks. A score is a similarity, not a
-  safety decision.
+- Results are labels, scores, and evidence, never callbacks. A score is a
+  similarity, and a decision is a label, not a command or a safety decision.
 - Refused additions leave the classifier unchanged.
+- `decide` validates the policy before it reads the query, and ranks like
+  `classify`.
 
 ## Tests
 
