@@ -15,6 +15,9 @@ your firmware.
 | `pubmedbert-base-embeddings-2M` |            7.90 MiB |  1,953,408 | [NeuML][pubmedbert-2m]  |
 | `potion-base-4M`                |           14.85 MiB |  3,779,584 | [Minish Lab][potion-4m] |
 
+The [baseline](baseline.md#models) measures the speed, memory use, and flash
+image size of each model on the same workload.
+
 Start with `potion-base-2M` for general English search on a 16 MiB board. If
 your application partition has room, `potion-base-4M` scores higher on
 Minish Lab's [retrieval benchmarks][potion-4m]. For biomedical English text,

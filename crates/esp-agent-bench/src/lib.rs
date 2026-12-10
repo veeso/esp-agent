@@ -1,7 +1,6 @@
 //! Shared inputs for the host benchmarks of `esp-agent`.
 //!
-//! The benchmarks run on a regular computer with the potion-2M model of the example
-//! firmware. Their numbers do not match the chip, but they show whether a change makes
+//! The benchmarks run on a regular computer with every supported model. Their numbers do not match the chip, but they show whether a change makes
 //! the library faster or slower.
 //!
 //! The quality baseline runs the labeled cases of the example firmware: this crate includes
@@ -30,11 +29,34 @@ pub mod report;
 
 use std::time::Duration;
 
+use baseline::ModelSpec;
 use criterion::Criterion;
 use esp_agent::model::{Model, model};
 
-/// The potion-2M model of the example firmware.
-pub static POTION: Model = model!("../../examples/common/model");
+/// A supported model together with the pinned revision it was downloaded at.
+#[derive(Debug, Clone, Copy)]
+pub struct BenchModel {
+    /// The name, revision, and checksums of the model.
+    pub spec: ModelSpec,
+    /// The model embedded in the benchmark binary.
+    pub model: Model,
+}
+
+/// Every supported model, in the order of [`baseline::MODELS`].
+pub static MODELS: [BenchModel; 3] = [
+    BenchModel {
+        spec: baseline::POTION_BASE_2M,
+        model: model!("../../examples/common/model"),
+    },
+    BenchModel {
+        spec: baseline::PUBMEDBERT_BASE_EMBEDDINGS_2M,
+        model: model!("../../examples/common/models/pubmedbert-base-embeddings-2M"),
+    },
+    BenchModel {
+        spec: baseline::POTION_BASE_4M,
+        model: model!("../../examples/common/models/potion-base-4M"),
+    },
+];
 
 /// A short sentence, the typical query.
 pub const SENTENCE: &str = "The quick brown fox jumps over the lazy dog.";

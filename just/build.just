@@ -38,26 +38,37 @@ example_model_dir := "examples/common/model"
 # Pinned Hugging Face revision of the potion-2M model the example and tests use.
 example_model_url := "https://huggingface.co/minishlab/potion-base-2M/resolve/389b9f64be5aa4ae7a6bc6fe95ef20ce485ae5da"
 
+# Folder that holds the other supported models, one folder per model, that only the benchmarks embed.
+bench_models_dir := "examples/common/models"
+
 # Download the potion-2M model the example firmware and the tests embed.
 [group('build')]
-download_test_model:
+download_test_model: (_download_model example_model_dir example_model_url "f95ffde02ad06f63ae38eb9d400038cd5ccaf8411ec3cb650c6025113f96cbb8" "e67e803f624fb4d67dea1c730d06e1067e1b14d830e2c2202569e3ef0f70bb50")
+
+# Download every supported model: the reference potion-2M model and the two models only the benchmarks embed.
+[group('build')]
+download_bench_models: download_test_model (_download_model (bench_models_dir + "/pubmedbert-base-embeddings-2M") "https://huggingface.co/NeuML/pubmedbert-base-embeddings-2M/resolve/175c20e200ec8780103bb998e1018df0b704a64b" "0f5f1fd6dbb25e22edc1bd1cf8ffa5089690a33cb29ab49896eed80ef687d110" "9355eae89d401cee6b1f7c9acaf4791191e3b22c918e5f616b6baea13b66e748") (_download_model (bench_models_dir + "/potion-base-4M") "https://huggingface.co/minishlab/potion-base-4M/resolve/9b3cff412d30be9ae8603fe10224c224f3401869" "8a7140edd17ffab30ddcff1135eda127df57abfae856203dbd7b3d061295c31a" "e67e803f624fb4d67dea1c730d06e1067e1b14d830e2c2202569e3ef0f70bb50")
+
+# Download `model.safetensors` and `tokenizer.json` of one model into `dir`, and check their checksums.
+[private]
+_download_model dir url model_sha256 tokenizer_sha256:
   #!/usr/bin/env bash
   set -euo pipefail
-  mkdir -p "{{ example_model_dir }}"
+  mkdir -p "{{ dir }}"
   for entry in \
-    "model.safetensors f95ffde02ad06f63ae38eb9d400038cd5ccaf8411ec3cb650c6025113f96cbb8" \
-    "tokenizer.json e67e803f624fb4d67dea1c730d06e1067e1b14d830e2c2202569e3ef0f70bb50"
+    "model.safetensors {{ model_sha256 }}" \
+    "tokenizer.json {{ tokenizer_sha256 }}"
   do
     read -r name checksum <<< "$entry"
-    path="{{ example_model_dir }}/$name"
+    path="{{ dir }}/$name"
     if [ -f "$path" ] && echo "$checksum  $path" | shasum -a 256 -c --status; then
       continue
     fi
-    echo "downloading $name"
-    curl --fail --location --silent --show-error --output "$path.part" "{{ example_model_url }}/$name"
+    echo "downloading $name" >&2
+    curl --fail --location --silent --show-error --output "$path.part" "{{ url }}/$name"
     if ! echo "$checksum  $path.part" | shasum -a 256 -c --status; then
       rm -f "$path.part"
-      echo "checksum mismatch for $name from {{ example_model_url }}" >&2
+      echo "checksum mismatch for $name from {{ url }}" >&2
       exit 1
     fi
     mv "$path.part" "$path"

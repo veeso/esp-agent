@@ -35,6 +35,7 @@ target/
 
 # Downloaded example model
 /examples/common/model/
+/examples/common/models/
 
 # mdBook output
 /docs/book/

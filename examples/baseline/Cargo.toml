@@ -42,6 +42,9 @@ esp32s31 = [
   "esp-hal/esp32s31",
   "example-common/esp32s31",
 ]
+potion-2m = []
+potion-4m = []
+pubmedbert-2m = []
 
 [dependencies]
 esp-agent = { workspace = true, features = ["search", "turns"] }

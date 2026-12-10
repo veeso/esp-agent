@@ -1,5 +1,6 @@
 //! Renders the results that criterion saved on disk as a Markdown table.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::{Error, ErrorKind, Result};
 use std::path::{Path, PathBuf};
@@ -68,48 +69,81 @@ fn invalid(path: &Path, error: serde_json::Error) -> Error {
     Error::new(ErrorKind::InvalidData, format!("{path}: {error}"))
 }
 
-/// Reads the results of the last run below `criterion_dir` into a Markdown table sorted by
-/// benchmark id.
-///
-/// # Errors
-///
-/// Fails with [`ErrorKind::NotFound`] when `criterion_dir` holds no benchmark, and with the
-/// underlying error when the directory cannot be read or a JSON file does not parse.
-pub fn markdown(criterion_dir: &Path) -> Result<String> {
-    let mut dirs = Vec::new();
-    collect_results(criterion_dir, &mut dirs)?;
-    if dirs.is_empty() {
-        return Err(Error::new(
-            ErrorKind::NotFound,
-            format!(
-                "no benchmark results in {path}",
-                path = criterion_dir.display()
-            ),
-        ));
+/// Benchmark descriptions from a single scan of a Criterion results directory.
+#[derive(Debug)]
+pub struct Results<'a> {
+    root: &'a Path,
+    by_model: HashMap<String, Vec<(String, PathBuf)>>,
+}
+
+impl<'a> Results<'a> {
+    /// Indexes benchmark descriptions by the model segment of each benchmark id.
+    ///
+    /// # Errors
+    ///
+    /// Fails when a directory or benchmark description cannot be read or parsed.
+    pub fn read(root: &'a Path) -> Result<Self> {
+        let mut dirs = Vec::new();
+        collect_results(root, &mut dirs)?;
+        let mut results = Self {
+            root,
+            by_model: HashMap::new(),
+        };
+        for dir in dirs {
+            let path = dir.join("benchmark.json");
+            let benchmark: Benchmark =
+                serde_json::from_slice(&fs::read(&path)?).map_err(|error| invalid(&path, error))?;
+            let mut parts = benchmark.full_id.splitn(3, '/');
+            if let (Some(group), Some(model), Some(rest)) =
+                (parts.next(), parts.next(), parts.next())
+            {
+                results
+                    .by_model
+                    .entry(model.to_owned())
+                    .or_default()
+                    .push((format!("{group}/{rest}"), dir.join("estimates.json")));
+            }
+        }
+        Ok(results)
     }
-    let mut rows = Vec::new();
-    for dir in dirs {
-        let benchmark_path = dir.join("benchmark.json");
-        let benchmark: Benchmark = serde_json::from_slice(&fs::read(&benchmark_path)?)
-            .map_err(|error| invalid(&benchmark_path, error))?;
-        let estimates_path = dir.join("estimates.json");
-        let estimates: Estimates = serde_json::from_slice(&fs::read(&estimates_path)?)
-            .map_err(|error| invalid(&estimates_path, error))?;
-        let mean = estimates.mean;
-        let interval = &mean.confidence_interval;
-        let (point, lower, upper) = (
-            format_ns(mean.point_estimate),
-            format_ns(interval.lower_bound),
-            format_ns(interval.upper_bound),
-        );
-        rows.push((benchmark.full_id, format!("{point} | {lower} to {upper}")));
+
+    /// Renders the model's estimates as a Markdown table sorted by benchmark id.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`ErrorKind::NotFound`] for a missing model or when an estimate
+    /// cannot be found, and with the underlying error for unreadable or invalid data.
+    pub fn markdown(&self, model: &str) -> Result<String> {
+        let benchmarks = self.by_model.get(model).ok_or_else(|| {
+            Error::new(
+                ErrorKind::NotFound,
+                format!(
+                    "no benchmark results of {model} in {path}",
+                    path = self.root.display()
+                ),
+            )
+        })?;
+        let mut rows = Vec::with_capacity(benchmarks.len());
+        for (id, estimates_path) in benchmarks {
+            let estimates: Estimates = serde_json::from_slice(&fs::read(estimates_path)?)
+                .map_err(|error| invalid(estimates_path, error))?;
+            let mean = estimates.mean;
+            let interval = &mean.confidence_interval;
+            let (point, lower, upper) = (
+                format_ns(mean.point_estimate),
+                format_ns(interval.lower_bound),
+                format_ns(interval.upper_bound),
+            );
+            rows.push((id, format!("{point} | {lower} to {upper}")));
+        }
+        rows.sort();
+        let mut table =
+            String::from("| Benchmark | Mean | 95% interval |\n| --- | ---: | ---: |\n");
+        for (id, cells) in rows {
+            table.push_str(&format!("| {id} | {cells} |\n"));
+        }
+        Ok(table)
     }
-    rows.sort();
-    let mut table = String::from("| Benchmark | Mean | 95% interval |\n| --- | ---: | ---: |\n");
-    for (id, cells) in rows {
-        table.push_str(&format!("| {id} | {cells} |\n"));
-    }
-    Ok(table)
 }
 
 #[cfg(test)]
@@ -118,7 +152,7 @@ mod tests {
     use std::io::ErrorKind;
     use std::path::Path;
 
-    use super::{format_ns, markdown};
+    use super::{Results, format_ns};
 
     /// Writes the two files that criterion keeps for one benchmark, with only the fields the
     /// report reads.
@@ -154,7 +188,7 @@ mod tests {
         write_benchmark(
             root.path(),
             "a_search",
-            "search/top3/1024",
+            "search/potion-base-2M/top3/1024",
             2.5e6,
             2.4e6,
             2.6e6,
@@ -162,10 +196,27 @@ mod tests {
         write_benchmark(
             root.path(),
             "z_embed",
-            "embed/embed/sentence",
+            "embed/potion-base-2M/embed/sentence",
             1_234.0,
             1_210.0,
             1_250.0,
+        );
+        // The model segment must match exactly, even when names share a prefix.
+        write_benchmark(
+            root.path(),
+            "m_embed4",
+            "embed/potion-base-4M/embed/sentence",
+            9_999.0,
+            9_000.0,
+            9_999.0,
+        );
+        write_benchmark(
+            root.path(),
+            "m_embed22",
+            "embed/potion-base-2M-pruned/embed/sentence",
+            7_777.0,
+            7_000.0,
+            7_999.0,
         );
         // A previous run and the HTML report must be ignored.
         let base = root.path().join("z_embed/base");
@@ -174,8 +225,17 @@ mod tests {
         fs::create_dir_all(root.path().join("report")).unwrap();
         fs::write(root.path().join("report/index.html"), "<html></html>").unwrap();
 
+        let results = Results::read(root.path()).unwrap();
+        // Both models must render from the same benchmark descriptions.
+        fs::remove_file(root.path().join("m_embed4/new/benchmark.json")).unwrap();
         assert_eq!(
-            markdown(root.path()).unwrap(),
+            results.markdown("potion-base-4M").unwrap(),
+            "| Benchmark | Mean | 95% interval |\n\
+             | --- | ---: | ---: |\n\
+             | embed/embed/sentence | 10.00 µs | 9.00 µs to 10.00 µs |\n"
+        );
+        assert_eq!(
+            results.markdown("potion-base-2M").unwrap(),
             "| Benchmark | Mean | 95% interval |\n\
              | --- | ---: | ---: |\n\
              | embed/embed/sentence | 1.23 µs | 1.21 µs to 1.25 µs |\n\
@@ -187,9 +247,29 @@ mod tests {
     fn markdown_fails_without_results() {
         let root = tempfile::tempdir().unwrap();
         assert_eq!(
-            markdown(root.path()).unwrap_err().kind(),
+            Results::read(root.path())
+                .unwrap()
+                .markdown("potion-base-2M")
+                .unwrap_err()
+                .kind(),
             ErrorKind::NotFound
         );
-        assert!(markdown(&root.path().join("missing")).is_err());
+        assert!(Results::read(&root.path().join("missing")).is_err());
+        write_benchmark(
+            root.path(),
+            "embed",
+            "embed/potion-base-2M/embed/sentence",
+            1.0,
+            1.0,
+            1.0,
+        );
+        assert_eq!(
+            Results::read(root.path())
+                .unwrap()
+                .markdown("pubmedbert-base-embeddings-2M")
+                .unwrap_err()
+                .kind(),
+            ErrorKind::NotFound
+        );
     }
 }

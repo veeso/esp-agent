@@ -18,9 +18,7 @@ use esp_hal::clock::CpuClock;
 use esp_hal::delay::Delay;
 use esp_hal::main;
 use esp_hal::time::Instant;
-use example_common::baseline::{
-    MODEL_REVISION, SEARCH_CASES, TURN_CASES, search_passes, turn_passes,
-};
+use example_common::baseline::{ModelSpec, SEARCH_CASES, TURN_CASES, search_passes, turn_passes};
 use example_common::corpus::{CORPUS, TOP_K};
 use example_common::{board, console, measure, println};
 
@@ -36,9 +34,40 @@ mod home;
 // For more information see: <https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/app_image_format.html#application-description>
 esp_bootloader_esp_idf::esp_app_desc!();
 
-/// The potion-2M static embedding model, embedded in the firmware image and read in place
-/// from flash. The path is relative to this crate.
-static POTION: Model = esp_agent::model::model!("../common/model");
+#[cfg(any(
+    all(feature = "potion-2m", feature = "potion-4m"),
+    all(feature = "potion-2m", feature = "pubmedbert-2m"),
+    all(feature = "potion-4m", feature = "pubmedbert-2m"),
+))]
+compile_error!("enable at most one model feature");
+
+/// The static embedding model of this build, embedded in the firmware image and read in
+/// place from flash. The path is relative to this crate.
+#[cfg(feature = "potion-4m")]
+static MODEL: Model = esp_agent::model::model!("../common/models/potion-base-4M");
+#[cfg(feature = "pubmedbert-2m")]
+static MODEL: Model = esp_agent::model::model!("../common/models/pubmedbert-base-embeddings-2M");
+#[cfg(not(any(feature = "potion-4m", feature = "pubmedbert-2m")))]
+static MODEL: Model = esp_agent::model::model!("../common/model");
+
+/// The name, revision, and checksums of [`MODEL`].
+#[cfg(feature = "potion-4m")]
+const SPEC: ModelSpec = example_common::baseline::POTION_BASE_4M;
+#[cfg(feature = "pubmedbert-2m")]
+const SPEC: ModelSpec = example_common::baseline::PUBMEDBERT_BASE_EMBEDDINGS_2M;
+#[cfg(not(any(feature = "potion-4m", feature = "pubmedbert-2m")))]
+const SPEC: ModelSpec = example_common::baseline::POTION_BASE_2M;
+
+/// The model feature of this build, if any.
+const MODEL_FEATURE: &str = if cfg!(feature = "potion-2m") {
+    ", potion-2m"
+} else if cfg!(feature = "potion-4m") {
+    ", potion-4m"
+} else if cfg!(feature = "pubmedbert-2m") {
+    ", pubmedbert-2m"
+} else {
+    ""
+};
 
 /// How many lamps the conversation remembers or offers in one question.
 const CONTEXT_TARGETS: usize = 2;
@@ -135,7 +164,7 @@ fn turn_pass(verdicts: &mut [bool; TURN_CASES.len()]) -> Pass {
     let mut pass = Pass::default();
     let mut first_line = true;
     for (position, case) in TURN_CASES.iter().enumerate() {
-        let mut conversation = Conversation::builder(Embedder::new(POTION))
+        let mut conversation = Conversation::builder(Embedder::new(MODEL))
             .context(CONTEXT_TARGETS)
             .build();
         let mut home = Home::new();
@@ -174,12 +203,12 @@ fn main() -> ! {
     let _input = board::init_serial();
     measure::paint_stack();
 
-    let embedder = Embedder::new(POTION);
+    let embedder = Embedder::new(MODEL);
     let heap_before = measure::heap_used();
     let mut knowledge = Knowledge::with_capacity(embedder, CORPUS.len());
     knowledge.extend(CORPUS.map(|text| (text, ())));
     let index_bytes = measure::heap_used() - heap_before;
-    let agent = Agent::new(POTION, &knowledge).expect("the corpus is embedded with POTION");
+    let agent = Agent::new(MODEL, &knowledge).expect("the corpus is embedded with the model");
 
     // The scratch buffers and the hit vector are created before the first pass, which warms them.
     let heap_before = measure::heap_used();
@@ -218,9 +247,10 @@ fn main() -> ! {
     );
     row(
         "Features",
-        format_args!("{CHIP}, esp-agent/turns, example-common/measure"),
+        format_args!("{CHIP}, esp-agent/turns, example-common/measure{MODEL_FEATURE}"),
     );
-    row("Model revision", MODEL_REVISION);
+    row("Model", SPEC.name);
+    row("Model revision", SPEC.revision);
     row("max_length", config.max_length);
     row("normalize", config.normalize);
 

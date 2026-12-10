@@ -9,11 +9,11 @@ use std::process::ExitCode;
 use esp_agent::model::{Embedder, Scratch};
 use esp_agent::search::{Agent, Knowledge};
 use esp_agent::turns::Conversation;
-use esp_agent_bench::baseline::{MODEL_REVISION, MODEL_SHA256, TOKENIZER_SHA256};
+use esp_agent_bench::baseline::SEARCH_CASES;
 use esp_agent_bench::console::SubmittedLine;
 use esp_agent_bench::corpus::{CORPUS, TOP_K};
 use esp_agent_bench::home::Home;
-use esp_agent_bench::{POTION, SENTENCE, quality, report};
+use esp_agent_bench::{BenchModel, MODELS, SENTENCE, quality, report};
 
 // The counter replaces the global allocator of this binary only, never of the benchmarks.
 #[path = "../../../esp-agent-model/tests/support/allocation_counter.rs"]
@@ -26,8 +26,9 @@ fn first_and_warmed(mut call: impl FnMut()) -> (usize, usize) {
     (first, warmed)
 }
 
-fn configuration() -> String {
-    let embedder = Embedder::new(POTION);
+fn configuration(bench: &BenchModel) -> String {
+    let spec = bench.spec;
+    let embedder = Embedder::new(bench.model);
     let config = embedder.config();
     let profile = if cfg!(debug_assertions) {
         "debug"
@@ -44,13 +45,15 @@ fn configuration() -> String {
             ),
         ),
         ("Profile", profile.to_string()),
-        ("Model revision", MODEL_REVISION.to_string()),
-        ("model.safetensors SHA-256", MODEL_SHA256.to_string()),
-        ("tokenizer.json SHA-256", TOKENIZER_SHA256.to_string()),
+        ("Model", spec.name.to_string()),
+        ("Hugging Face", spec.repository.to_string()),
+        ("Model revision", spec.revision.to_string()),
+        ("model.safetensors SHA-256", spec.model_sha256.to_string()),
+        ("tokenizer.json SHA-256", spec.tokenizer_sha256.to_string()),
         ("max_length", config.max_length.to_string()),
         ("normalize", config.normalize.to_string()),
-        ("Dimensions", POTION.dim().to_string()),
-        ("Vocabulary size", POTION.vocab_size().to_string()),
+        ("Dimensions", bench.model.dim().to_string()),
+        ("Vocabulary size", bench.model.vocab_size().to_string()),
         ("Corpus size", CORPUS.len().to_string()),
         ("Hits per search", TOP_K.to_string()),
     ];
@@ -61,15 +64,16 @@ fn configuration() -> String {
     table
 }
 
-fn allocations() -> String {
-    let embedder = Embedder::new(POTION);
+fn allocations(bench: &BenchModel) -> String {
+    let model = bench.model;
+    let embedder = Embedder::new(model);
     let mut scratch = Scratch::new();
-    let mut out = vec![0.0; POTION.dim()];
+    let mut out = vec![0.0; model.dim()];
     let embed = first_and_warmed(|| embedder.embed_with(SENTENCE, &mut scratch, &mut out));
 
     let mut knowledge = Knowledge::with_capacity(embedder, CORPUS.len());
     knowledge.extend(CORPUS.map(|text| (text, ())));
-    let agent = Agent::new(POTION, &knowledge).expect("the corpus is embedded with POTION");
+    let agent = Agent::new(model, &knowledge).expect("the corpus is embedded with the model");
     let mut scratch = Scratch::new();
     let mut hits = Vec::with_capacity(TOP_K);
     let search = first_and_warmed(|| agent.search_with(SENTENCE, TOP_K, &mut scratch, &mut hits));
@@ -93,23 +97,68 @@ fn allocations() -> String {
     table
 }
 
-fn main() -> ExitCode {
+/// Prints the table of every model with its shape and how many cases it passed.
+fn models(results: &[Vec<quality::CaseResult>]) -> String {
+    let mut table = String::from(
+        "### Models\n\n| Model | Revision | Dimensions | Vocabulary size | Search passed | Turns passed |\n| --- | --- | ---: | ---: | ---: | ---: |\n",
+    );
+    for (bench, (search, turns)) in MODELS
+        .iter()
+        .zip(results.iter().map(|r| r.split_at(SEARCH_CASES.len())))
+    {
+        let passed = |cases: &[quality::CaseResult]| {
+            format!(
+                "{passed} of {total}",
+                passed = cases.iter().filter(|case| case.passed).count(),
+                total = cases.len()
+            )
+        };
+        table.push_str(&format!(
+            "| {name} | {revision} | {dim} | {vocab} | {search} | {turns} |\n",
+            name = bench.spec.name,
+            revision = bench.spec.revision,
+            dim = bench.model.dim(),
+            vocab = bench.model.vocab_size(),
+            search = passed(search),
+            turns = passed(turns),
+        ));
+    }
+    table
+}
+
+fn print_report() -> std::io::Result<()> {
     let dir = std::env::args()
         .nth(1)
         .map_or_else(|| PathBuf::from("target/criterion"), PathBuf::from);
-    let timing = match report::markdown(&dir) {
-        Ok(table) => table,
-        Err(error) => {
-            eprintln!("baseline_report: {error}");
-            return ExitCode::FAILURE;
-        }
-    };
-    let mut results = quality::run_search(POTION);
-    results.extend(quality::run_turns(POTION));
+    let benchmarks = report::Results::read(&dir)?;
+    let timings = MODELS
+        .iter()
+        .map(|bench| benchmarks.markdown(bench.spec.name))
+        .collect::<std::io::Result<Vec<_>>>()?;
+    let results: Vec<_> = MODELS
+        .iter()
+        .map(|bench| {
+            let mut results = quality::run_search(bench.model);
+            results.extend(quality::run_turns(bench.model));
+            results
+        })
+        .collect();
     println!("## Host baseline\n");
-    println!("{}", configuration());
-    println!("{}", quality::markdown(&results));
-    println!("{}", allocations());
-    println!("### Timing\n\n{timing}");
+    println!("{summary}", summary = models(&results));
+    for ((bench, results), timing) in MODELS.iter().zip(&results).zip(&timings) {
+        println!("## {name}\n", name = bench.spec.name);
+        println!("{configuration}", configuration = configuration(bench));
+        println!("{quality}", quality = quality::markdown(results));
+        println!("{allocations}", allocations = allocations(bench));
+        println!("### Timing\n\n{timing}");
+    }
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    if let Err(error) = print_report() {
+        eprintln!("baseline_report: {error}");
+        return ExitCode::FAILURE;
+    }
     ExitCode::SUCCESS
 }

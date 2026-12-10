@@ -485,17 +485,20 @@ just coverage
 The [baseline](https://esp-agent.veeso.dev/baseline.html) freezes one labeled
 workload of search and command cases, measures it on a computer and on an
 ESP32-S3 reference board, and publishes the budgets and results. It qualifies
-only the configuration it lists: other chips, models, or settings need their
-own run. Reproduce it with:
+only the configuration it lists: other chips or settings need their own run. The same workload runs for every supported model, and each model has
+its own results. Reproduce it with:
 
 ```sh
+just download_bench_models
 just baseline_host
-just baseline_s3
+just baseline_sizes_s3
+just baseline_s3 potion-base-4M
 ```
 
-`just baseline_host` runs the benchmarks and prints the host report.
-`just baseline_s3` builds and flashes the `baseline` firmware, which prints the
-board measurements.
+`just baseline_host` runs the benchmarks for every model and prints the host
+report. `just baseline_sizes_s3` prints the release flash image size of every
+model. `just baseline_s3 <model>` builds and flashes the `baseline` firmware
+for one model, which prints the board measurements.
 
 ## Requirements
 
@@ -707,9 +710,11 @@ just bench_all
 just bench tokenize
 just bench_smoke
 just bench_report
+just download_bench_models
 just baseline_host
 just baseline_report
-just baseline_s3
+just baseline_sizes_s3
+just baseline_s3 potion-base-4M
 just clippy_bench "-- -D warnings"
 just size_s3
 just deny
@@ -749,14 +754,15 @@ and `just test_bench`, and checks the workspace dependency policy once with
 ### Run the benchmarks
 
 The `esp-agent-bench` crate holds criterion benchmarks that run on your computer
-with the standard Rust toolchain. They use the potion-2M model of the example
-firmware and cover three groups:
+with the standard Rust toolchain. Each supported model runs the same three
+groups:
 
 - `tokenize`: text normalization and WordPiece encoding.
 - `embed`: turning text into vectors, and mean-pooling token ids.
 - `search`: storing texts in a `Knowledge` store, searching an `Agent`, and searching an `Index`.
 
-The benchmark recipes download the potion-2M model on first use, like `just test`.
+On first use, the benchmark recipes download and verify all three pinned models:
+`potion-base-2M`, `pubmedbert-base-embeddings-2M`, and `potion-base-4M`.
 The numbers come from a computer, so they do not match the chip. Use them to
 tell whether a change makes the library faster or slower.
 
@@ -770,7 +776,7 @@ just bench_report
 `just bench_all` runs every group, and `just bench <group>` runs one of
 `tokenize`, `embed`, or `search`. `just bench_smoke` runs every benchmark once
 without measuring, to check that they work. `just bench_report` prints the
-results of the last run as a Markdown table. `just baseline_report` adds the
+results of the last run as one Markdown table per model. `just baseline_report` adds the
 quality cases and allocation counts to that table. The HTML report is in
 `target/criterion/report/index.html`.
 
