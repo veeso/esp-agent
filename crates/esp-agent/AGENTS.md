@@ -7,20 +7,21 @@ Guidance for coding agents working in `crates/esp-agent`.
 The facade that firmware depends on.
 
 - `src/lib.rs`: the crate-level guide and the `pub mod` declarations. One file per
-  module re-exports its layer: `src/model.rs` (`esp-agent-model`), `src/classifier.rs`
+  module re-exports its layer: `src/model.rs` (`esp-agent-model`), `src/chunker.rs`
+  (`esp-agent-chunker`), `src/classifier.rs`
   (`esp-agent-classifier`), `src/search.rs` (`esp-agent-retrieval`), and `src/turns.rs`
   (`esp-agent-turns`). `src/turns.rs` also holds the hidden re-export of the turns
   crate's `_private` module that the derive needs.
 - Features: `search` (default) re-exports `esp-agent-retrieval`, `turns`
-  re-exports `esp-agent-turns`, and `classifier` re-exports
+  re-exports `esp-agent-turns`, `chunker` re-exports `esp-agent-chunker`, and `classifier` re-exports
   `esp-agent-classifier`. The model layer is always re-exported.
 - `tests/`: the tests that span layers or include example firmware code:
-  `classifier.rs`, `cross_layer.rs`, `home_assistant.rs`, `typos.rs`,
+  `chunker.rs`, `classifier.rs`, `cross_layer.rs`, `home_assistant.rs`, `typos.rs`,
   `potion.rs`, `diagnostic.rs`, and `features.rs`.
 
 ## Not here
 
-- Any logic. Model and embedding code goes to `esp-agent-model`, search to
+- Any logic. Model and embedding code goes to `esp-agent-model`, chunking to `esp-agent-chunker`, search to
   `esp-agent-retrieval`, turns to `esp-agent-turns`, and classification to
   `esp-agent-classifier`.
 - A new capability that fits no layer, such as generative text: a new crate,
@@ -29,8 +30,8 @@ The facade that firmware depends on.
 
 ## Dependencies
 
-- Allowed: the layer crates `esp-agent-model`, `esp-agent-classifier`,
-  `esp-agent-retrieval`, and `esp-agent-turns`.
+- The facade depends on `esp-agent-model`. Its optional layer dependencies are
+  `esp-agent-chunker`, `esp-agent-classifier`, `esp-agent-retrieval`, and `esp-agent-turns`.
 - Never: `esp-hal` or any chip crate, and no cargo features that select chips.
 
 ## `no_std`
@@ -49,6 +50,8 @@ The facade that firmware depends on.
 
 ## Tests
 
+- `chunker.rs` needs `chunker` and `search`. It checks passage boundaries and
+  traces indexed passages back to the source used by the firmware example.
 - `cross_layer.rs` pins that facade types are the layer types and that an
   `Agent` and a `Conversation` work side by side.
 - `home_assistant.rs`, `typos.rs`, and `potion.rs` include example firmware
@@ -58,7 +61,7 @@ The facade that firmware depends on.
   declare such needs with `required-features` in `Cargo.toml`.
 - `diagnostic.rs` builds downstream crates that depend only on `esp-agent`.
 - `features.rs` builds a downstream crate for each feature set (minimal,
-  default, turns-only, classifier-only, and combined) and pins the layers each one compiles and
+  default, turns-only, classifier-only, chunker-only, and combined) and pins the layers each one compiles and
   exposes. It also checks that only capability modules are exported at the crate root.
 
 ## Checks

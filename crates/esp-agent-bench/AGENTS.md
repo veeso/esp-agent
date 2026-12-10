@@ -8,7 +8,7 @@ Unpublished criterion benchmarks that run on regular computers.
 
 - `src/lib.rs`: `MODELS`, one `BenchModel` per supported model (the order of
   `MODELS` in `examples/common/src/baseline.rs`), and the shared inputs.
-- `benches/`: one file per group (`tokenize`, `embed`, `search`).
+- `benches/`: one file per group (`tokenize`, `embed`, `search`, `chunker`).
 - `src/report.rs` and `src/bin/bench_report.rs`: render the criterion results
   as Markdown.
 - `src/quality.rs` and `src/bin/baseline_report.rs`: score the frozen baseline

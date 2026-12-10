@@ -1,5 +1,5 @@
 # Example firmware crates that run on every supported chip.
-example_packages := "--package baseline --package classification --package home-assistant --package matcher --package semantic-search"
+example_packages := "--package baseline --package chunker --package classification --package home-assistant --package matcher --package semantic-search"
 
 # Example firmware crate that only runs on the ESP32-S3.
 s3_only_package := "partition-model"
@@ -13,10 +13,10 @@ s31_target := "--target riscv32imafc-unknown-none-elf"
 p4_target := s31_target
 
 # Cargo flags that select each RISC-V chip: its target and the example chip feature.
-c5_flags := c5_target + " --no-default-features --features baseline/esp32c5 --features classification/esp32c5 --features home-assistant/esp32c5 --features matcher/esp32c5 --features semantic-search/esp32c5"
-c6_flags := c6_target + " --no-default-features --features baseline/esp32c6 --features classification/esp32c6 --features home-assistant/esp32c6 --features matcher/esp32c6 --features semantic-search/esp32c6"
-p4_flags := p4_target + " --no-default-features --features baseline/esp32p4 --features classification/esp32p4 --features home-assistant/esp32p4 --features matcher/esp32p4 --features semantic-search/esp32p4"
-s31_flags := s31_target + " --no-default-features --features baseline/esp32s31 --features classification/esp32s31 --features home-assistant/esp32s31 --features matcher/esp32s31 --features semantic-search/esp32s31"
+c5_flags := c5_target + " --no-default-features --features baseline/esp32c5 --features chunker/esp32c5 --features classification/esp32c5 --features home-assistant/esp32c5 --features matcher/esp32c5 --features semantic-search/esp32c5"
+c6_flags := c6_target + " --no-default-features --features baseline/esp32c6 --features chunker/esp32c6 --features classification/esp32c6 --features home-assistant/esp32c6 --features matcher/esp32c6 --features semantic-search/esp32c6"
+p4_flags := p4_target + " --no-default-features --features baseline/esp32p4 --features chunker/esp32p4 --features classification/esp32p4 --features home-assistant/esp32p4 --features matcher/esp32p4 --features semantic-search/esp32p4"
+s31_flags := s31_target + " --no-default-features --features baseline/esp32s31 --features chunker/esp32s31 --features classification/esp32s31 --features home-assistant/esp32s31 --features matcher/esp32s31 --features semantic-search/esp32s31"
 
 # Cargo flag that sets the `espflash` runner of a chip whose target has no runner of its own in .cargo/config.toml.
 c5_runner := "--config 'target.riscv32imac-unknown-none-elf.runner=\"espflash flash --monitor --chip esp32c5\"'"
@@ -30,7 +30,7 @@ host_toolchain := "1.100"
 host_cargo := "cargo +" + host_toolchain
 
 # Library packages that build and test on regular computers.
-host_packages := "--package esp-agent --package esp-agent-classifier --package esp-agent-model --package esp-agent-model-macros --package esp-agent-pack --package esp-agent-patterns --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros"
+host_packages := "--package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-model --package esp-agent-model-macros --package esp-agent-pack --package esp-agent-patterns --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros"
 
 # Folder the example firmware and the tests embed the model from.
 example_model_dir := "examples/common/model"
@@ -140,6 +140,10 @@ run_p4 scenario="" args="": download_test_model (_run (p4_target + " --no-defaul
 [group('build')]
 run_classification args="": (run_s3 "classification" args)
 
+# Flash the manual chunking console to an ESP32-S3 and open the serial monitor.
+[group('build')]
+run_chunker args="": (run_s3 "chunker" args)
+
 # Flash the matcher console to an ESP32-S3 and open the serial monitor.
 [group('build')]
 run_matcher args="": (run_s3 "matcher" args)
@@ -178,7 +182,7 @@ size_s3: download_test_model
 # Run one example firmware: a known scenario selects its package, Cargo flags are passed through.
 [private]
 _run chip_flags scenario args:
-  cargo run --locked --release {{ chip_flags }} {{ if scenario == "" { "--package semantic-search" } else if scenario =~ '^(baseline|classification|matcher|semantic-search|home-assistant)$' { "--package " + scenario } else if scenario =~ '^-' { scenario } else { error("unknown scenario '" + scenario + "': use semantic-search, home-assistant, classification, matcher, or baseline") } }} {{ args }}
+  cargo run --locked --release {{ chip_flags }} {{ if scenario == "" { "--package semantic-search" } else if scenario =~ '^(baseline|chunker|classification|matcher|semantic-search|home-assistant)$' { "--package " + scenario } else if scenario =~ '^-' { scenario } else { error("unknown scenario '" + scenario + "': use semantic-search, home-assistant, classification, matcher, chunker, or baseline") } }} {{ args }}
 
 # Open the serial monitor without flashing.
 [group('build')]

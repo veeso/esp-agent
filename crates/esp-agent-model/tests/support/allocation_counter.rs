@@ -2,6 +2,8 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
 thread_local! {
+    #[cfg(test)]
+    static LARGEST: Cell<usize> = const { Cell::new(0) };
     /// Heap allocations made by the current thread, so parallel tests do not disturb each other.
     static ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
 }
@@ -9,7 +11,9 @@ thread_local! {
 /// The system allocator, counting every allocation made through it on the calling thread.
 struct CountingAllocator;
 
-fn count_allocation() {
+fn count_allocation(_size: usize) {
+    #[cfg(test)]
+    let _ = LARGEST.try_with(|largest| largest.set(largest.get().max(_size)));
     // The slot is gone while a thread shuts down; allocations then go uncounted.
     let _ = ALLOCATIONS.try_with(|count| count.set(count.get() + 1));
 }
@@ -18,19 +22,19 @@ fn count_allocation() {
 // `GlobalAlloc` contract. The counter only touches a thread-local `Cell`, which never allocates.
 unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        count_allocation();
+        count_allocation(layout.size());
         // SAFETY: the caller upholds the `GlobalAlloc::alloc` contract for `layout`.
         unsafe { System.alloc(layout) }
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        count_allocation();
+        count_allocation(layout.size());
         // SAFETY: the caller upholds the `GlobalAlloc::alloc_zeroed` contract for `layout`.
         unsafe { System.alloc_zeroed(layout) }
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        count_allocation();
+        count_allocation(new_size);
         // SAFETY: the caller upholds the `GlobalAlloc::realloc` contract for `ptr`, `layout`
         // and `new_size`, and `ptr` came from this allocator, which forwards to `System`.
         unsafe { System.realloc(ptr, layout, new_size) }
@@ -53,8 +57,20 @@ pub(crate) fn allocations_during(f: impl FnOnce()) -> usize {
     ALLOCATIONS.with(Cell::get) - before
 }
 
+/// Returns the largest single allocation requested by `f` on the calling thread.
+#[cfg(test)]
+pub(crate) fn largest_allocation_during(f: impl FnOnce()) -> usize {
+    LARGEST.with(|largest| largest.set(0));
+    f();
+    LARGEST.with(Cell::get)
+}
+
 #[test]
 fn counter_sees_allocations() {
+    assert_eq!(
+        largest_allocation_during(|| drop(std::hint::black_box(vec![1u8; 16]))),
+        16
+    );
     assert_eq!(
         allocations_during(|| drop(std::hint::black_box(vec![1u8; 16]))),
         1

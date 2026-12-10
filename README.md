@@ -31,6 +31,8 @@ structured responses within resource budgets set by firmware.
   the [technical fault example](https://esp-agent.veeso.dev/classification.html#classify-a-technical-fault),
   and match, clarify, or reject a request with the evidence for each decision. See the
   [request matcher example](https://esp-agent.veeso.dev/classification.html#match-clarify-or-reject-a-request).
+- Split documents into token-bounded passages that trace back to their source bytes, then
+  index them. See the [document splitting guide](https://esp-agent.veeso.dev/chunker.html).
 - Recognize declared commands and pass typed actions to firmware. The
   [home assistant example](https://esp-agent.veeso.dev/turns.html#example-with-the-home-assistant)
   shows how to clarify which lamp the user means and resolve “it” in a follow-up.
@@ -75,6 +77,13 @@ To classify text or route requests without search, use the `classifier` feature 
 ```toml
 [dependencies]
 esp-agent = { version = "0.7", default-features = false, features = ["classifier"] }
+```
+
+To split documents into passages without search, use the `chunker` feature instead:
+
+```toml
+[dependencies]
+esp-agent = { version = "0.7", default-features = false, features = ["chunker"] }
 ```
 
 To recognize commands without search, disable default features and enable `turns`:
@@ -184,6 +193,53 @@ and `min_known_token_ratio(0.5)`. Each threshold must be finite and within
 return a `PolicyError`. A decision is a label,
 not a command or a safety decision. Run the [request matcher console](https://esp-agent.veeso.dev/classification.html#match-clarify-or-reject-a-request)
 on an ESP32-S3 with `just run_matcher`.
+
+### Split a document into passages
+
+A `Chunker` cuts a document into passages that fit a token budget. Every passage is an exact
+slice of the source, with its document ID, position, byte range, and an optional section tag.
+It needs the `chunker` feature, and no document store. Tokens are counted with the tokenizer
+of the embedder, unknown words included:
+
+```rust
+use esp_agent::chunker::{ChunkConfig, Chunker};
+use esp_agent::model::Embedder;
+
+let embedder = Embedder::new(POTION);
+let config = ChunkConfig::Recursive {
+    min_tokens: 16,
+    max_tokens: 96,
+    overlap_tokens: 8,
+    separators: &["\n\n", "\n", " "],
+};
+let chunker = Chunker::new(&embedder, config)?;
+let text = "Device log\nTemperature sensor connected.\n";
+for passage in chunker.split(1, text)? {
+    assert_eq!(passage.text, &text[passage.metadata.range]);
+}
+```
+
+`ChunkConfig::Semantic` cuts where the topic changes instead. `max_tokens` is a hard limit
+that includes the overlap, and `min_tokens` is a preference. With both `chunker` and
+`search`, index each passage and retrieve its original source bytes:
+
+```rust
+use esp_agent::search::{Agent, Knowledge};
+
+let mut knowledge = Knowledge::new(embedder);
+for passage in chunker.split(1, text)? {
+    knowledge.insert(passage.text, passage.metadata);
+}
+let agent = Agent::new(POTION, &knowledge)?;
+for hit in agent.search("temperature sensor", 1) {
+    let excerpt = &text[hit.payload.range.clone()];
+    assert_eq!(hit.text, excerpt);
+}
+```
+
+Run the
+[document splitting example](https://esp-agent.veeso.dev/chunker.html) on an ESP32-S3 with
+`just run_chunker`.
 
 ### Hold a conversation
 
@@ -427,10 +483,11 @@ The library is split into layer crates, and `esp-agent` re-exports them all:
 | Crate                    | What it holds                                                                                                  |
 | ------------------------ | -------------------------------------------------------------------------------------------------------------- |
 | `esp-agent-model`        | `Model`, the WordPiece tokenizer, `Embedder`, and `model!`                                                     |
+| `esp-agent-chunker`      | `Chunker`, `ChunkConfig`, `Passage`, and `Section` for splitting documents into passages                       |
 | `esp-agent-classifier`   | `SemanticClassifier`, `ClassifiedResult`, `MatchPolicy`, and `ClassifierLimits` for classification and routing |
 | `esp-agent-retrieval`    | `Index`, `Knowledge`, and `Agent`, the stored-text search                                                      |
 | `esp-agent-turns`        | `Conversation`, catalogs, vocabularies, `targets!`, `target!`, and `vocabulary!`                               |
-| `esp-agent`              | The facade: the `model`, `classifier`, `search`, and `turns` modules and the crate guide                       |
+| `esp-agent`              | The facade: the `model`, `chunker`, `classifier`, `search`, and `turns` modules and the crate guide            |
 | `esp-agent-model-macros` | The build-time helper of `model!`                                                                              |
 | `esp-agent-turns-macros` | Build-time helpers for the turn macros and the `TurnCommands` derive                                           |
 | `esp-agent-patterns`     | The command pattern rules the turn crates share                                                                |
@@ -444,6 +501,7 @@ The library is split into layer crates, and `esp-agent` re-exports them all:
 - `crates/esp-agent-model/src/model.rs` is the `Model` value that `model!` produces.
 - `crates/esp-agent-model/src/tokenizer.rs` is a `no_std` BERT WordPiece tokenizer: normalize (clean text, CJK spacing, accent stripping, lowercase), split on whitespace and punctuation, then greedy longest-match WordPiece.
 - `crates/esp-agent-model/src/embedder.rs` looks up the token rows, mean-pools them, and optionally L2-normalizes (`normalize`, default `true`). Its settings live in `EmbedderConfig`.
+- `crates/esp-agent-chunker/src/chunker.rs` is `Chunker`, which validates a `ChunkConfig` and splits a text into `Passage`s. `src/recursive.rs` cuts at separators, `src/semantic.rs` cuts where the topic changes, `src/ranges.rs` counts tokens and cuts oversized pieces, and `src/passage.rs` holds `Passage`, `Metadata`, and `Section`.
 - `crates/esp-agent-classifier/src/classifier.rs` is `SemanticClassifier`, which embeds the examples of each label once and ranks labels for a query by their best example, and `src/policy.rs` holds `MatchPolicy`, `Evidence`, and `MatchDecision`, which `decide` returns.
 - `crates/esp-agent-retrieval/src/index.rs` is `Index`, a brute-force in-memory vector index: one contiguous buffer of floats plus a payload per entry, searched by cosine similarity.
 - `crates/esp-agent-retrieval/src/knowledge.rs` is `Knowledge`, the store that pairs an `Embedder` with an `Index` and keeps the original texts.
@@ -453,6 +511,7 @@ The library is split into layer crates, and `esp-agent` re-exports them all:
   - `examples/semantic-search` embeds the potion-2M model, indexes sample
     sentences in a `Knowledge` store, and runs an interactive serial search
     console that prints the search time and ranked matches.
+  - `examples/chunker` splits a SQLite CLI guide into passages with `Chunker`, indexes them in a `Knowledge` store, and traces each search result back to its section and bytes.
   - `examples/classification` ranks mechanical and electrical faults entered at the serial prompt.
   - `examples/matcher` matches, clarifies, or rejects requests entered at the serial prompt with `SemanticClassifier::decide`.
   - `examples/home-assistant` drives two simulated lamps through `Conversation::turn`.
@@ -571,7 +630,7 @@ cargo install mdbook-mermaid --version 0.17.1 --locked
 ## Run the example
 
 The build and run recipes target the example firmware crates `semantic-search`,
-`classification`, `matcher`, `home-assistant`, and `baseline`, and for the ESP32-S3 also
+`chunker`, `classification`, `matcher`, `home-assistant`, and `baseline`, and for the ESP32-S3 also
 `partition-model`. Select exactly one chip per build. Every command goes
 through a `just` recipe:
 recipes with the suffix `_s3`, `_s31`, `_c5`, `_c6`, or `_p4` run for one chip.
@@ -644,6 +703,7 @@ The run recipes take the demo as their first argument. Without it they flash
 `semantic-search`:
 
 ```bash
+just run_chunker
 just run_classification
 just run_matcher
 just run_s3 home-assistant
@@ -737,6 +797,7 @@ just coverage
 just test_bench
 just bench_all
 just bench tokenize
+just bench chunker
 just bench_smoke
 just bench_report
 just download_bench_models
@@ -783,12 +844,13 @@ and `just test_bench`, and checks the workspace dependency policy once with
 ### Run the benchmarks
 
 The `esp-agent-bench` crate holds criterion benchmarks that run on your computer
-with the standard Rust toolchain. Each supported model runs the same three
+with the standard Rust toolchain. Each supported model runs the same four
 groups:
 
 - `tokenize`: text normalization and WordPiece encoding.
 - `embed`: turning text into vectors, and mean-pooling token ids.
 - `search`: storing texts in a `Knowledge` store, searching an `Agent`, and searching an `Index`.
+- `chunker`: splitting one document with the recursive and the semantic strategy.
 
 On first use, the benchmark recipes download and verify all three pinned models:
 `potion-base-2M`, `pubmedbert-base-embeddings-2M`, and `potion-base-4M`.
@@ -803,7 +865,7 @@ just bench_report
 ```
 
 `just bench_all` runs every group, and `just bench <group>` runs one of
-`tokenize`, `embed`, or `search`. `just bench_smoke` runs every benchmark once
+`tokenize`, `embed`, `search`, or `chunker`. `just bench_smoke` runs every benchmark once
 without measuring, to check that they work. `just bench_report` prints the
 results of the last run as one Markdown table per model. `just baseline_report` adds the
 quality cases and allocation counts to that table. The HTML report is in

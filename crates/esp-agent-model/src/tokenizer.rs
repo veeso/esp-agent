@@ -252,11 +252,34 @@ impl WordPieceTokenizer {
     ) {
         ids.clear();
         let mut remaining = self.max_length;
-        if remaining == 0 {
-            return;
+        let mut rest = text;
+        while remaining > 0 && !rest.is_empty() {
+            // Normalize a window ending at a guaranteed BERT word boundary. Keep
+            // an entire WordPiece word together so that an unknown suffix can
+            // still roll back every token of that word.
+            const WINDOW_BYTES: usize = 256;
+            let probe = rest.floor_char_boundary(WINDOW_BYTES);
+            let end = rest[probe..]
+                .char_indices()
+                .find(|&(_, c)| {
+                    c.is_ascii_punctuation()
+                        || ((c.is_whitespace() || is_chinese_char(c)) && !is_control(c))
+                })
+                .map_or(rest.len(), |(offset, c)| probe + offset + c.len_utf8());
+            let (window, tail) = rest.split_at(end);
+            normalized.normalize(window);
+            remaining = self.encode_normalized(&normalized.text, ids, remaining, keep_unk);
+            rest = tail;
         }
-        normalized.normalize(text);
-        let text = normalized.text.as_str();
+    }
+
+    fn encode_normalized(
+        &self,
+        text: &str,
+        ids: &mut Vec<u32>,
+        mut remaining: usize,
+        keep_unk: bool,
+    ) -> usize {
         let mut encode_word = |word: &str| {
             remaining -= self.word_piece(word, ids, remaining, keep_unk);
             remaining == 0
@@ -274,11 +297,11 @@ impl WordPieceTokenizer {
                 if let Some(start) = word_start.take()
                     && encode_word(&text[start..i])
                 {
-                    return;
+                    return 0;
                 }
                 // Punctuation is not just a separator: it is also a one-char word itself.
                 if is_punct && encode_word(&text[i..i + c.len_utf8()]) {
-                    return;
+                    return 0;
                 }
             } else if word_start.is_none() {
                 // First ordinary char after a separator: a new word starts here.
@@ -289,6 +312,7 @@ impl WordPieceTokenizer {
         if let Some(start) = word_start {
             encode_word(&text[start..]);
         }
+        remaining
     }
 
     /// Greedy longest-match-first WordPiece over one pre-tokenized word.
@@ -596,6 +620,27 @@ mod tests {
         let tokenizer = WordPieceTokenizer::new(vocab, 3, 100, 2);
         assert_eq!(tokenizer.encode("unknown known known"), [0]);
         assert_eq!(tokenizer.encode_with_unk("unknown known known"), [3, 0]);
+    }
+
+    #[test]
+    fn normalization_windows_preserve_word_boundaries_and_truncation() {
+        let padding = " ".repeat(254);
+        for tail in [
+            "he\u{fa6e}llo world",
+            "he\u{000b}llo world",
+            "he\u{0301}llo\u{00a0}world",
+            "he,\u{302f}hello",
+            "he中hello",
+            "unaffablex hello",
+        ] {
+            let text = alloc::format!("{padding}{tail}");
+            for limit in [1, 2, 8] {
+                let tokenizer = tokenizer(100, limit);
+                let mut expected = alloc::vec::Vec::new();
+                tokenizer.encode_normalized(&normalize(&text), &mut expected, limit, true);
+                assert_eq!(tokenizer.encode_with_unk(&text), expected, "{tail:?}");
+            }
+        }
     }
 
     #[test]

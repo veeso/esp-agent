@@ -33,6 +33,19 @@ pub enum Action { #[command("turn on {target}")] TurnOn }
 pub fn conversation(model: Model) -> Conversation<Action> { Conversation::new(Embedder::new(model)) }
 "#;
 
+const CHUNKER: &str = r#"
+pub use esp_agent::chunker::{ChunkConfig, ChunkError, Chunker, Metadata, Passage, Section};
+pub fn passages(embedder: &Embedder, text: &str) -> usize {
+    let config = ChunkConfig::Recursive {
+        min_tokens: 0,
+        max_tokens: 8,
+        overlap_tokens: 0,
+        separators: &["\n"],
+    };
+    Chunker::new(embedder, config).unwrap().split(1, text).unwrap().len()
+}
+"#;
+
 const CLASSIFIER: &str = r#"
 pub use esp_agent::classifier::{
     ClassifiedResult, ClassifierError, ClassifierLimits, Evidence, MatchDecision, MatchPolicy,
@@ -55,7 +68,8 @@ const DEFAULT: &str = "";
 const TURNS_ONLY: &str = r#", default-features = false, features = ["turns"]"#;
 const CLASSIFIER_ONLY: &str = r#", default-features = false, features = ["classifier"]"#;
 const SEARCH_AND_TURNS: &str = r#", features = ["turns"]"#;
-const ALL_FEATURES: &str = r#", features = ["classifier", "turns"]"#;
+const CHUNKER_ONLY: &str = r#", default-features = false, features = ["chunker"]"#;
+const ALL_FEATURES: &str = r#", features = ["chunker", "classifier", "turns"]"#;
 
 /// One feature set of the facade and the crates it must and must not compile.
 struct Case {
@@ -66,13 +80,14 @@ struct Case {
     absent: &'static [&'static str],
 }
 
-const CASES: [Case; 6] = [
+const CASES: [Case; 7] = [
     Case {
         name: "minimal",
         attributes: MINIMAL,
         sources: &[MODEL],
         present: &["esp-agent-model"],
         absent: &[
+            "esp-agent-chunker",
             "esp-agent-classifier",
             "esp-agent-retrieval",
             "esp-agent-turns",
@@ -86,6 +101,7 @@ const CASES: [Case; 6] = [
         sources: &[MODEL, SEARCH],
         present: &["esp-agent-model", "esp-agent-retrieval"],
         absent: &[
+            "esp-agent-chunker",
             "esp-agent-classifier",
             "esp-agent-turns",
             "esp-agent-patterns",
@@ -98,6 +114,7 @@ const CASES: [Case; 6] = [
         sources: &[MODEL, TURNS],
         present: &["esp-agent-model", "esp-agent-turns", "esp-agent-patterns"],
         absent: &[
+            "esp-agent-chunker",
             "esp-agent-classifier",
             "esp-agent-retrieval",
             "esp-agent-pack",
@@ -109,6 +126,20 @@ const CASES: [Case; 6] = [
         sources: &[MODEL, CLASSIFIER],
         present: &["esp-agent-model", "esp-agent-classifier"],
         absent: &[
+            "esp-agent-chunker",
+            "esp-agent-retrieval",
+            "esp-agent-turns",
+            "esp-agent-patterns",
+            "esp-agent-pack",
+        ],
+    },
+    Case {
+        name: "chunker-only",
+        attributes: CHUNKER_ONLY,
+        sources: &[MODEL, CHUNKER],
+        present: &["esp-agent-model", "esp-agent-chunker"],
+        absent: &[
+            "esp-agent-classifier",
             "esp-agent-retrieval",
             "esp-agent-turns",
             "esp-agent-patterns",
@@ -120,14 +151,19 @@ const CASES: [Case; 6] = [
         attributes: SEARCH_AND_TURNS,
         sources: &[MODEL, SEARCH, TURNS],
         present: &["esp-agent-model", "esp-agent-retrieval", "esp-agent-turns"],
-        absent: &["esp-agent-classifier", "esp-agent-pack"],
+        absent: &[
+            "esp-agent-chunker",
+            "esp-agent-classifier",
+            "esp-agent-pack",
+        ],
     },
     Case {
         name: "all-features",
         attributes: ALL_FEATURES,
-        sources: &[MODEL, SEARCH, TURNS, CLASSIFIER],
+        sources: &[MODEL, SEARCH, TURNS, CLASSIFIER, CHUNKER],
         present: &[
             "esp-agent-model",
+            "esp-agent-chunker",
             "esp-agent-retrieval",
             "esp-agent-turns",
             "esp-agent-classifier",
@@ -209,6 +245,9 @@ fn items_are_not_exported_at_the_top_level() {
         "Agent",
         "AgentError",
         "CatalogError",
+        "ChunkConfig",
+        "ChunkError",
+        "Chunker",
         "ClassifiedResult",
         "ClassifierError",
         "ClassifierLimits",
@@ -226,12 +265,15 @@ fn items_are_not_exported_at_the_top_level() {
         "Knowledge",
         "MatchDecision",
         "MatchPolicy",
+        "Metadata",
         "Model",
         "ModelError",
         "NamedActions",
+        "Passage",
         "PolicyError",
         "RuntimeVocabulary",
         "Scratch",
+        "Section",
         "SemanticClassifier",
         "TargetCatalog",
         "TargetId",
