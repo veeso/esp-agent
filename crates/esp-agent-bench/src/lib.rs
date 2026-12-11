@@ -59,7 +59,8 @@ pub static MODELS: [BenchModel; 3] = [
 ];
 
 /// A short sentence, the typical query.
-pub const SENTENCE: &str = "The quick brown fox jumps over the lazy dog.";
+pub const SENTENCE: &str =
+    "The pump motor stops when the bearing temperature exceeds 90 degrees Celsius.";
 
 /// A Latin sentence with accented letters, which normalization has to decompose.
 pub const ACCENTED: &str = "Où est le café? L'élève a reçu un prix à Noël.";
@@ -82,19 +83,10 @@ pub const UNKNOWN_WORDS: &str = "xqzvbkxqzvbkxqzvbkxqzvbkxqzvbkxqzvbkxqzvbkᚠ \
     zbkvqxzbkvqxzbkvqxzbkvqxzbkvqxzbkvqxzbkvqxzbkvqxzbkvqxzbkvqxzbkvqxzbkvqxzbkvqxzbkvqxzbkvqxᚠ \
     vxqbzkvxqbzkvxqbzkvxqbzkvxqbzkvxqbzkvxqbzkvxqbzkvxqbzkvxqbzkvxqbzkvxqbzkvxqbzkvxqbzkvxqbzkvxqbzkᚠ";
 
-/// The sentences of the example firmware, copied from its console.
-pub const CORPUS_SENTENCES: [&str; 8] = [
-    "The quick brown fox jumps over the lazy dog.",
-    "A fast auburn fox leaps above a sleepy hound.",
-    "Quarterly revenue grew 12% year over year.",
-    "Qdrant is a vector search engine written in Rust.",
-    "The ESP32-S3 is a dual-core microcontroller with Wi-Fi and Bluetooth.",
-    "Paris is the capital of France and sits on the river Seine.",
-    "Water boils at 100 degrees Celsius at sea level.",
-    "Rust guarantees memory safety without a garbage collector.",
-];
+/// The sentences of the example firmware.
+pub const CORPUS_SENTENCES: [&str; 8] = corpus::CORPUS;
 
-/// A long text of more than 512 potion tokens, the default truncation length.
+/// A long text of more than 512 tokens for every model, the default truncation length.
 #[must_use]
 pub fn paragraph() -> String {
     CORPUS_SENTENCES.join(" ").repeat(8)
@@ -120,4 +112,45 @@ pub fn config() -> Criterion {
         .warm_up_time(Duration::from_millis(300))
         .measurement_time(Duration::from_millis(1500))
         .sample_size(50)
+}
+
+#[cfg(test)]
+mod tests {
+    use esp_agent::model::Embedder;
+
+    use super::*;
+
+    #[test]
+    fn paragraph_exceeds_the_default_truncation_for_every_model() {
+        let paragraph = paragraph();
+        for bench in &MODELS {
+            let mut embedder = Embedder::new(bench.model);
+            embedder.config_mut().max_length = usize::MAX;
+            let tokens = embedder.tokenizer().encode(&paragraph).len();
+            assert!(
+                tokens > 512,
+                "{name}: {tokens} tokens",
+                name = bench.spec.name
+            );
+        }
+    }
+
+    #[test]
+    fn search_workload_keeps_its_shape() {
+        use baseline::{CaseKind, SEARCH_CASES, SearchExpect};
+
+        let count = |kind| SEARCH_CASES.iter().filter(|case| case.kind == kind).count();
+        assert_eq!(count(CaseKind::Ranking), 7);
+        assert_eq!(count(CaseKind::Unsupported), 3);
+        assert_eq!(count(CaseKind::Ambiguous), 2);
+        let ranked: Vec<_> = SEARCH_CASES
+            .iter()
+            .filter_map(|case| match case.expect {
+                SearchExpect::Top(index) => Some(index),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ranked, [0, 1, 2, 3, 4, 5, 6]);
+        assert_eq!(SENTENCE, CORPUS_SENTENCES[0]);
+    }
 }

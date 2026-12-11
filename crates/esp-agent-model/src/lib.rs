@@ -38,7 +38,7 @@
 //!
 //! let mut embedder = Embedder::new(POTION);
 //! embedder.config_mut().max_length = 128;
-//! let vector = embedder.embed("Qdrant is a vector search engine written in Rust.");
+//! let vector = embedder.embed("Replace the pump bearing when vibration rises above 7 millimeters per second.");
 //! ```
 //!
 //! # Reusing buffers

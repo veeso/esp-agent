@@ -28,10 +28,10 @@ use esp_agent_retrieval::{Agent, Knowledge};
 static POTION: Model = model!("model");
 
 let mut knowledge = Knowledge::new(Embedder::new(POTION));
-knowledge.insert("Paris is the capital of France.", 1);
-knowledge.insert("Water boils at 100 degrees Celsius.", 2);
+knowledge.insert("The thermostat lowers the heating to 17 degrees at night.", 1);
+knowledge.insert("A watchdog reset in the log means the main task stopped responding.", 2);
 let agent = Agent::new(POTION, &knowledge).expect("the store is embedded with POTION");
-let best = agent.search("Which city is France's capital?", 1);
+let best = agent.search("What does a watchdog reset mean?", 1);
 ```
 
 `Agent::new` fails with `AgentError::ModelMismatch` when the store was embedded
@@ -45,7 +45,7 @@ use esp_agent_model::Scratch;
 
 let mut scratch = Scratch::new();
 let mut hits = Vec::with_capacity(3);
-agent.search_with("Which city is France's capital?", 3, &mut scratch, &mut hits);
+agent.search_with("What does a watchdog reset mean?", 3, &mut scratch, &mut hits);
 ```
 
 ## License

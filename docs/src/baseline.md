@@ -90,15 +90,15 @@ The host report shows quality and allocations, which do not depend on the
 machine beyond floating-point rounding, and timings from criterion. Host timing
 tracks trends only: it does not predict chip latency.
 
-Machine: Linux 6.1.190+ x86_64\
+Machine: Darwin 27.2.0 arm64\
 Compiler: rustc 1.100.1 (20ddd0171 2026-11-25)
 
 ### Host summary
 
 | Model                         | Revision                                 | Dimensions | Vocabulary size | Search passed | Turns passed |
 | ----------------------------- | ---------------------------------------- | ---------: | --------------: | ------------: | -----------: |
-| potion-base-2M                | 389b9f64be5aa4ae7a6bc6fe95ef20ce485ae5da |         64 |           29528 |      12 of 12 |     12 of 12 |
-| pubmedbert-base-embeddings-2M | 175c20e200ec8780103bb998e1018df0b704a64b |         64 |           30522 |      10 of 12 |     12 of 12 |
+| potion-base-2M                | 389b9f64be5aa4ae7a6bc6fe95ef20ce485ae5da |         64 |           29528 |      10 of 12 |     12 of 12 |
+| pubmedbert-base-embeddings-2M | 175c20e200ec8780103bb998e1018df0b704a64b |         64 |           30522 |       7 of 12 |     12 of 12 |
 | potion-base-4M                | 9b3cff412d30be9ae8603fe10224c224f3401869 |        128 |           29528 |      12 of 12 |     12 of 12 |
 
 ### potion-base-2M
@@ -107,7 +107,7 @@ Compiler: rustc 1.100.1 (20ddd0171 2026-11-25)
 
 | Setting                   | Value                                                            |
 | ------------------------- | ---------------------------------------------------------------- |
-| Target                    | x86_64-linux                                                     |
+| Target                    | aarch64-macos                                                    |
 | Profile                   | release                                                          |
 | Model                     | potion-base-2M                                                   |
 | Hugging Face              | minishlab/potion-base-2M                                         |
@@ -125,26 +125,26 @@ Compiler: rustc 1.100.1 (20ddd0171 2026-11-25)
 
 | Kind        | Passed | Total |
 | ----------- | -----: | ----: |
-| ranking     |      7 |     7 |
+| ranking     |      5 |     7 |
 | command     |      6 |     6 |
 | ambiguous   |      5 |     5 |
 | unsupported |      6 |     6 |
-| all         |     24 |    24 |
+| all         |     22 |    24 |
 
 | Case                | Kind        | Result | Detail                                               |
 | ------------------- | ----------- | ------ | ---------------------------------------------------- |
-| capital-of-france   | ranking     | pass   | 5 (0.763), 6 (0.123), 2 (0.017)                      |
-| exact-auburn-fox    | ranking     | pass   | 1 (1.000), 0 (0.556), 2 (0.086)                      |
-| boiling-water       | ranking     | pass   | 6 (0.611), 7 (0.113), 3 (0.099)                      |
-| wifi-chip           | ranking     | pass   | 4 (0.687), 1 (0.305), 0 (0.253)                      |
-| revenue-growth      | ranking     | pass   | 2 (0.659), 3 (0.107), 0 (0.095)                      |
-| vector-engine       | ranking     | pass   | 3 (0.717), 7 (0.208), 4 (0.206)                      |
-| memory-safety       | ranking     | pass   | 7 (0.789), 3 (0.121), 4 (0.104)                      |
+| motor-overheat      | ranking     | fail   | 6 (0.571), 0 (0.473), 5 (0.470)                      |
+| bearing-replace     | ranking     | pass   | 1 (0.429), 0 (0.388), 6 (0.308)                      |
+| night-heating       | ranking     | pass   | 2 (0.499), 0 (0.156), 5 (0.128)                      |
+| wire-display        | ranking     | fail   | 0 (0.280), 3 (0.264), 4 (0.213)                      |
+| wifi-password       | ranking     | pass   | 4 (0.810), 3 (0.172), 7 (0.131)                      |
+| arm-after-stop      | ranking     | pass   | 5 (0.743), 6 (0.581), 0 (0.215)                      |
+| watchdog-meaning    | ranking     | pass   | 6 (0.801), 5 (0.316), 1 (0.198)                      |
 | empty               | unsupported | pass   | 0 (0.000), 1 (0.000), 2 (0.000)                      |
 | unknown-runes       | unsupported | pass   | 0 (0.000), 1 (0.000), 2 (0.000)                      |
-| off-topic           | unsupported | pass   | 4 (0.054), 2 (0.051), 5 (0.035)                      |
-| two-foxes           | ambiguous   | pass   | 0 (0.538), 1 (0.409), 5 (0.046)                      |
-| two-rust-texts      | ambiguous   | pass   | 3 (0.554), 7 (0.419), 4 (0.145)                      |
+| off-topic           | unsupported | pass   | 2 (0.095), 3 (-0.009), 7 (-0.018)                    |
+| pump-bearing        | ambiguous   | pass   | 1 (0.690), 0 (0.568), 5 (0.283)                      |
+| crash-diagnosis     | ambiguous   | pass   | 7 (0.509), 6 (0.461), 5 (0.363)                      |
 | typo-turn-on-desk   | command     | pass   | The desk lamp is on.                                 |
 | paraphrase-put-on   | command     | pass   | The desk lamp is on.                                 |
 | typo-turn-off-floor | command     | pass   | The floor lamp is off.                               |
@@ -162,37 +162,39 @@ Compiler: rustc 1.100.1 (20ddd0171 2026-11-25)
 
 | Path                                    | First use | Warmed |
 | --------------------------------------- | --------: | -----: |
-| Embedder::embed_with (SENTENCE)         |         7 |      0 |
-| Agent::search_with (8 texts, top 3)     |         8 |      0 |
+| Embedder::embed_with (SENTENCE)         |         8 |      0 |
+| Agent::search_with (8 texts, top 3)     |         9 |      0 |
 | Home::respond ("turn on the desk lamp") |        10 |      9 |
 
 #### Timing
 
 | Benchmark                         |      Mean |           95% interval |
 | --------------------------------- | --------: | ---------------------: |
-| embed/embed/paragraph             | 413.24 µs | 409.52 µs to 419.32 µs |
-| embed/embed/sentence              |   6.76 µs |     6.69 µs to 6.85 µs |
-| embed/embed_into/sentence         |   6.54 µs |     6.51 µs to 6.57 µs |
-| embed/pool/512_ids                |  21.21 µs |   20.95 µs to 21.55 µs |
-| search/agent_search/1024          | 206.27 µs | 203.46 µs to 209.61 µs |
-| search/agent_search/4096          | 801.17 µs | 792.32 µs to 812.56 µs |
-| search/agent_search/8             |   8.49 µs |     8.40 µs to 8.59 µs |
-| search/agent_search_with/1024     | 204.10 µs | 199.02 µs to 210.61 µs |
-| search/agent_search_with/4096     | 799.01 µs | 794.15 µs to 804.25 µs |
-| search/agent_search_with/8        |   8.12 µs |     8.06 µs to 8.19 µs |
-| search/cosine_similarity/dim64    | 161.61 ns | 160.67 ns to 162.67 ns |
-| search/index_search/1024          | 191.29 µs | 190.54 µs to 192.16 µs |
-| search/index_search/4096          | 767.30 µs | 764.78 µs to 770.40 µs |
-| search/index_search/8             |   1.65 µs |     1.63 µs to 1.66 µs |
-| search/insert/1024                |  10.60 ms |   10.33 ms to 10.93 ms |
-| search/insert/8                   |  76.43 µs |   75.69 µs to 77.35 µs |
-| tokenize/encode/paragraph         | 394.73 µs | 389.65 µs to 400.72 µs |
-| tokenize/encode/sentence          |   5.91 µs |     5.74 µs to 6.11 µs |
-| tokenize/encode/unknown_words     |   3.85 ms |     3.69 ms to 4.01 ms |
-| tokenize/encode_with_unk/sentence |   5.81 µs |     5.73 µs to 5.90 µs |
-| tokenize/normalize/accented       |   3.56 µs |     3.50 µs to 3.63 µs |
-| tokenize/normalize/ascii          |   3.12 µs |     3.08 µs to 3.16 µs |
-| tokenize/normalize/cjk            |   3.80 µs |     3.78 µs to 3.83 µs |
+| chunker/recursive                 |   5.97 ms |     5.94 ms to 6.03 ms |
+| chunker/semantic                  |   7.06 ms |     7.01 ms to 7.12 ms |
+| embed/embed/paragraph             | 154.52 µs | 153.53 µs to 155.88 µs |
+| embed/embed/sentence              |   5.11 µs |     5.08 µs to 5.15 µs |
+| embed/embed_into/sentence         |   5.07 µs |     5.04 µs to 5.11 µs |
+| embed/pool/512_ids                |   8.58 µs |     8.52 µs to 8.66 µs |
+| search/agent_search/1024          |  84.79 µs |   83.96 µs to 85.73 µs |
+| search/agent_search/4096          | 316.17 µs | 312.60 µs to 320.02 µs |
+| search/agent_search/8             |   5.74 µs |     5.71 µs to 5.80 µs |
+| search/agent_search_with/1024     |  84.16 µs |   83.39 µs to 84.97 µs |
+| search/agent_search_with/4096     | 307.13 µs | 304.03 µs to 310.72 µs |
+| search/agent_search_with/8        |   5.55 µs |     5.52 µs to 5.59 µs |
+| search/cosine_similarity/dim64    |  57.53 ns |   57.14 ns to 58.07 ns |
+| search/index_search/1024          |  78.11 µs |   77.23 µs to 79.09 µs |
+| search/index_search/4096          | 304.35 µs | 301.29 µs to 307.79 µs |
+| search/index_search/8             | 659.09 ns | 651.58 ns to 667.22 ns |
+| search/insert/1024                |   5.27 ms |     5.23 ms to 5.34 ms |
+| search/insert/8                   |  40.05 µs |   39.80 µs to 40.37 µs |
+| tokenize/encode/paragraph         | 146.03 µs | 145.19 µs to 147.08 µs |
+| tokenize/encode/sentence          |   4.71 µs |     4.68 µs to 4.75 µs |
+| tokenize/encode/unknown_words     |   1.62 ms |     1.61 ms to 1.63 ms |
+| tokenize/encode_with_unk/sentence |   4.71 µs |     4.68 µs to 4.75 µs |
+| tokenize/normalize/accented       |   1.41 µs |     1.41 µs to 1.43 µs |
+| tokenize/normalize/ascii          |   2.12 µs |     2.11 µs to 2.14 µs |
+| tokenize/normalize/cjk            |   1.51 µs |     1.50 µs to 1.53 µs |
 
 ### pubmedbert-base-embeddings-2M
 
@@ -200,7 +202,7 @@ Compiler: rustc 1.100.1 (20ddd0171 2026-11-25)
 
 | Setting                   | Value                                                            |
 | ------------------------- | ---------------------------------------------------------------- |
-| Target                    | x86_64-linux                                                     |
+| Target                    | aarch64-macos                                                    |
 | Profile                   | release                                                          |
 | Model                     | pubmedbert-base-embeddings-2M                                    |
 | Hugging Face              | NeuML/pubmedbert-base-embeddings-2M                              |
@@ -218,26 +220,26 @@ Compiler: rustc 1.100.1 (20ddd0171 2026-11-25)
 
 | Kind        | Passed | Total |
 | ----------- | -----: | ----: |
-| ranking     |      7 |     7 |
+| ranking     |      4 |     7 |
 | command     |      6 |     6 |
 | ambiguous   |      4 |     5 |
 | unsupported |      5 |     6 |
-| all         |     22 |    24 |
+| all         |     19 |    24 |
 
 | Case                | Kind        | Result | Detail                                               |
 | ------------------- | ----------- | ------ | ---------------------------------------------------- |
-| capital-of-france   | ranking     | pass   | 5 (0.589), 2 (0.289), 7 (0.131)                      |
-| exact-auburn-fox    | ranking     | pass   | 1 (1.000), 0 (0.505), 4 (0.200)                      |
-| boiling-water       | ranking     | pass   | 6 (0.350), 0 (0.130), 1 (0.094)                      |
-| wifi-chip           | ranking     | pass   | 4 (0.520), 1 (0.235), 2 (0.200)                      |
-| revenue-growth      | ranking     | pass   | 2 (0.613), 5 (-0.007), 7 (-0.026)                    |
-| vector-engine       | ranking     | pass   | 3 (0.381), 7 (0.151), 0 (0.035)                      |
-| memory-safety       | ranking     | pass   | 7 (0.459), 6 (0.212), 1 (0.160)                      |
+| motor-overheat      | ranking     | fail   | 2 (0.443), 7 (0.301), 5 (0.243)                      |
+| bearing-replace     | ranking     | fail   | 7 (0.289), 5 (0.170), 2 (0.087)                      |
+| night-heating       | ranking     | pass   | 2 (0.425), 5 (0.325), 6 (0.277)                      |
+| wire-display        | ranking     | fail   | 7 (0.281), 1 (0.109), 5 (0.099)                      |
+| wifi-password       | ranking     | pass   | 4 (0.811), 0 (0.049), 5 (0.048)                      |
+| arm-after-stop      | ranking     | pass   | 5 (0.614), 7 (0.423), 6 (0.342)                      |
+| watchdog-meaning    | ranking     | pass   | 6 (0.687), 5 (0.199), 1 (0.152)                      |
 | empty               | unsupported | pass   | 0 (0.000), 1 (0.000), 2 (0.000)                      |
 | unknown-runes       | unsupported | pass   | 0 (0.000), 1 (0.000), 2 (0.000)                      |
-| off-topic           | unsupported | fail   | 2 (0.273), 4 (0.197), 0 (0.169)                      |
-| two-foxes           | ambiguous   | pass   | 1 (0.568), 0 (0.451), 4 (0.139)                      |
-| two-rust-texts      | ambiguous   | fail   | 5 (0.444), 3 (0.333), 7 (0.204)                      |
+| off-topic           | unsupported | fail   | 7 (0.391), 4 (0.233), 0 (0.165)                      |
+| pump-bearing        | ambiguous   | pass   | 1 (0.511), 0 (0.459), 7 (0.195)                      |
+| crash-diagnosis     | ambiguous   | fail   | 7 (0.636), 1 (0.323), 5 (0.254)                      |
 | typo-turn-on-desk   | command     | pass   | The desk lamp is on.                                 |
 | paraphrase-put-on   | command     | pass   | The desk lamp is on.                                 |
 | typo-turn-off-floor | command     | pass   | The floor lamp is off.                               |
@@ -255,37 +257,39 @@ Compiler: rustc 1.100.1 (20ddd0171 2026-11-25)
 
 | Path                                    | First use | Warmed |
 | --------------------------------------- | --------: | -----: |
-| Embedder::embed_with (SENTENCE)         |         7 |      0 |
-| Agent::search_with (8 texts, top 3)     |         8 |      0 |
+| Embedder::embed_with (SENTENCE)         |         8 |      0 |
+| Agent::search_with (8 texts, top 3)     |         9 |      0 |
 | Home::respond ("turn on the desk lamp") |        10 |      9 |
 
 #### Timing
 
 | Benchmark                         |      Mean |           95% interval |
 | --------------------------------- | --------: | ---------------------: |
-| embed/embed/paragraph             | 426.01 µs | 421.91 µs to 430.65 µs |
-| embed/embed/sentence              |   7.35 µs |     7.28 µs to 7.42 µs |
-| embed/embed_into/sentence         |   7.41 µs |     7.30 µs to 7.53 µs |
-| embed/pool/512_ids                |  22.09 µs |   21.51 µs to 22.81 µs |
-| search/agent_search/1024          | 199.46 µs | 197.87 µs to 201.69 µs |
-| search/agent_search/4096          | 796.55 µs | 789.28 µs to 805.21 µs |
-| search/agent_search/8             |  10.12 µs |    9.74 µs to 10.53 µs |
-| search/agent_search_with/1024     | 197.05 µs | 196.12 µs to 198.48 µs |
-| search/agent_search_with/4096     | 798.21 µs | 794.08 µs to 803.44 µs |
-| search/agent_search_with/8        |   9.25 µs |     8.95 µs to 9.59 µs |
-| search/cosine_similarity/dim64    | 159.34 ns | 158.19 ns to 160.76 ns |
-| search/index_search/1024          | 189.94 µs | 189.56 µs to 190.36 µs |
-| search/index_search/4096          | 785.20 µs | 769.49 µs to 805.77 µs |
-| search/index_search/8             |   1.65 µs |     1.64 µs to 1.66 µs |
-| search/insert/1024                |  11.03 ms |   10.95 ms to 11.11 ms |
-| search/insert/8                   |  81.17 µs |   80.59 µs to 81.85 µs |
-| tokenize/encode/paragraph         | 429.00 µs | 415.47 µs to 444.76 µs |
-| tokenize/encode/sentence          |   6.49 µs |     6.30 µs to 6.75 µs |
-| tokenize/encode/unknown_words     |   3.29 ms |     3.23 ms to 3.36 ms |
-| tokenize/encode_with_unk/sentence |   6.27 µs |     6.16 µs to 6.41 µs |
-| tokenize/normalize/accented       |   3.51 µs |     3.48 µs to 3.55 µs |
-| tokenize/normalize/ascii          |   3.15 µs |     3.11 µs to 3.20 µs |
-| tokenize/normalize/cjk            |   3.97 µs |     3.88 µs to 4.08 µs |
+| chunker/recursive                 |   6.01 ms |     5.98 ms to 6.06 ms |
+| chunker/semantic                  |   6.65 ms |     6.61 ms to 6.72 ms |
+| embed/embed/paragraph             | 145.51 µs | 144.65 µs to 146.65 µs |
+| embed/embed/sentence              |   5.01 µs |     4.97 µs to 5.05 µs |
+| embed/embed_into/sentence         |   4.99 µs |     4.95 µs to 5.03 µs |
+| embed/pool/512_ids                |   8.56 µs |     8.51 µs to 8.65 µs |
+| search/agent_search/1024          |  84.31 µs |   83.48 µs to 85.30 µs |
+| search/agent_search/4096          | 318.24 µs | 314.38 µs to 322.36 µs |
+| search/agent_search/8             |   5.70 µs |     5.66 µs to 5.75 µs |
+| search/agent_search_with/1024     |  81.56 µs |   80.85 µs to 82.35 µs |
+| search/agent_search_with/4096     | 315.21 µs | 311.99 µs to 318.35 µs |
+| search/agent_search_with/8        |   5.48 µs |     5.44 µs to 5.53 µs |
+| search/cosine_similarity/dim64    |  57.35 ns |   56.93 ns to 57.90 ns |
+| search/index_search/1024          |  77.92 µs |   77.02 µs to 78.93 µs |
+| search/index_search/4096          | 314.67 µs | 311.09 µs to 318.50 µs |
+| search/index_search/8             | 674.19 ns | 668.96 ns to 679.76 ns |
+| search/insert/1024                |   5.37 ms |     5.34 ms to 5.42 ms |
+| search/insert/8                   |  40.54 µs |   40.28 µs to 40.84 µs |
+| tokenize/encode/paragraph         | 136.83 µs | 136.00 µs to 138.03 µs |
+| tokenize/encode/sentence          |   4.60 µs |     4.57 µs to 4.64 µs |
+| tokenize/encode/unknown_words     |   1.55 ms |     1.54 ms to 1.56 ms |
+| tokenize/encode_with_unk/sentence |   4.59 µs |     4.56 µs to 4.62 µs |
+| tokenize/normalize/accented       |   1.41 µs |     1.41 µs to 1.43 µs |
+| tokenize/normalize/ascii          |   2.15 µs |     2.14 µs to 2.18 µs |
+| tokenize/normalize/cjk            |   1.52 µs |     1.51 µs to 1.53 µs |
 
 ### potion-base-4M
 
@@ -293,7 +297,7 @@ Compiler: rustc 1.100.1 (20ddd0171 2026-11-25)
 
 | Setting                   | Value                                                            |
 | ------------------------- | ---------------------------------------------------------------- |
-| Target                    | x86_64-linux                                                     |
+| Target                    | aarch64-macos                                                    |
 | Profile                   | release                                                          |
 | Model                     | potion-base-4M                                                   |
 | Hugging Face              | minishlab/potion-base-4M                                         |
@@ -319,18 +323,18 @@ Compiler: rustc 1.100.1 (20ddd0171 2026-11-25)
 
 | Case                | Kind        | Result | Detail                                               |
 | ------------------- | ----------- | ------ | ---------------------------------------------------- |
-| capital-of-france   | ranking     | pass   | 5 (0.762), 2 (0.120), 6 (0.060)                      |
-| exact-auburn-fox    | ranking     | pass   | 1 (1.000), 0 (0.563), 2 (0.084)                      |
-| boiling-water       | ranking     | pass   | 6 (0.595), 4 (0.120), 3 (0.089)                      |
-| wifi-chip           | ranking     | pass   | 4 (0.653), 1 (0.231), 0 (0.217)                      |
-| revenue-growth      | ranking     | pass   | 2 (0.660), 6 (0.081), 5 (0.033)                      |
-| vector-engine       | ranking     | pass   | 3 (0.674), 4 (0.120), 6 (0.094)                      |
-| memory-safety       | ranking     | pass   | 7 (0.795), 3 (0.122), 4 (0.082)                      |
+| motor-overheat      | ranking     | pass   | 0 (0.479), 6 (0.454), 5 (0.396)                      |
+| bearing-replace     | ranking     | pass   | 1 (0.449), 0 (0.296), 6 (0.151)                      |
+| night-heating       | ranking     | pass   | 2 (0.525), 0 (0.206), 5 (0.197)                      |
+| wire-display        | ranking     | pass   | 3 (0.266), 4 (0.217), 6 (0.199)                      |
+| wifi-password       | ranking     | pass   | 4 (0.806), 3 (0.218), 7 (0.132)                      |
+| arm-after-stop      | ranking     | pass   | 5 (0.710), 6 (0.459), 0 (0.242)                      |
+| watchdog-meaning    | ranking     | pass   | 6 (0.791), 5 (0.287), 3 (0.141)                      |
 | empty               | unsupported | pass   | 0 (0.000), 1 (0.000), 2 (0.000)                      |
 | unknown-runes       | unsupported | pass   | 0 (0.000), 1 (0.000), 2 (0.000)                      |
-| off-topic           | unsupported | pass   | 2 (0.108), 1 (0.056), 0 (0.039)                      |
-| two-foxes           | ambiguous   | pass   | 0 (0.505), 1 (0.423), 5 (0.087)                      |
-| two-rust-texts      | ambiguous   | pass   | 3 (0.488), 7 (0.410), 6 (0.091)                      |
+| off-topic           | unsupported | pass   | 2 (0.169), 6 (0.029), 7 (0.011)                      |
+| pump-bearing        | ambiguous   | pass   | 1 (0.669), 0 (0.505), 5 (0.215)                      |
+| crash-diagnosis     | ambiguous   | pass   | 7 (0.481), 6 (0.387), 5 (0.336)                      |
 | typo-turn-on-desk   | command     | pass   | The desk lamp is on.                                 |
 | paraphrase-put-on   | command     | pass   | The desk lamp is on.                                 |
 | typo-turn-off-floor | command     | pass   | The floor lamp is off.                               |
@@ -348,37 +352,39 @@ Compiler: rustc 1.100.1 (20ddd0171 2026-11-25)
 
 | Path                                    | First use | Warmed |
 | --------------------------------------- | --------: | -----: |
-| Embedder::embed_with (SENTENCE)         |         7 |      0 |
-| Agent::search_with (8 texts, top 3)     |         8 |      0 |
+| Embedder::embed_with (SENTENCE)         |         8 |      0 |
+| Agent::search_with (8 texts, top 3)     |         9 |      0 |
 | Home::respond ("turn on the desk lamp") |        10 |      9 |
 
 #### Timing
 
 | Benchmark                         |      Mean |           95% interval |
 | --------------------------------- | --------: | ---------------------: |
-| embed/embed/paragraph             | 431.46 µs | 429.91 µs to 433.23 µs |
-| embed/embed/sentence              |   7.88 µs |     7.65 µs to 8.17 µs |
-| embed/embed_into/sentence         |   7.66 µs |     7.55 µs to 7.78 µs |
-| embed/pool/512_ids                |  43.63 µs |   42.40 µs to 45.38 µs |
-| search/agent_search/1024          | 369.95 µs | 366.13 µs to 374.57 µs |
-| search/agent_search/4096          |   1.50 ms |     1.49 ms to 1.51 ms |
-| search/agent_search/8             |  10.84 µs |   10.63 µs to 11.09 µs |
-| search/agent_search_with/1024     | 366.27 µs | 363.21 µs to 370.39 µs |
-| search/agent_search_with/4096     |   1.59 ms |     1.54 ms to 1.66 ms |
-| search/agent_search_with/8        |  10.34 µs |   10.18 µs to 10.51 µs |
-| search/cosine_similarity/dim128   | 350.96 ns | 348.20 ns to 353.92 ns |
-| search/index_search/1024          | 365.76 µs | 358.81 µs to 374.77 µs |
-| search/index_search/4096          |   1.45 ms |     1.44 ms to 1.46 ms |
-| search/index_search/8             |   3.00 µs |     2.99 µs to 3.02 µs |
-| search/insert/1024                |  11.11 ms |   11.08 ms to 11.14 ms |
-| search/insert/8                   |  87.72 µs |   87.36 µs to 88.13 µs |
-| tokenize/encode/paragraph         | 411.47 µs | 404.49 µs to 419.60 µs |
-| tokenize/encode/sentence          |   5.95 µs |     5.86 µs to 6.07 µs |
-| tokenize/encode/unknown_words     |   3.43 ms |     3.41 ms to 3.45 ms |
-| tokenize/encode_with_unk/sentence |   5.72 µs |     5.67 µs to 5.79 µs |
-| tokenize/normalize/accented       |   3.45 µs |     3.43 µs to 3.47 µs |
-| tokenize/normalize/ascii          |   3.19 µs |     3.14 µs to 3.25 µs |
-| tokenize/normalize/cjk            |   4.04 µs |     3.97 µs to 4.13 µs |
+| chunker/recursive                 |   5.98 ms |     5.95 ms to 6.02 ms |
+| chunker/semantic                  |   7.11 ms |     7.07 ms to 7.16 ms |
+| embed/embed/paragraph             | 165.23 µs | 164.14 µs to 166.53 µs |
+| embed/embed/sentence              |   5.56 µs |     5.52 µs to 5.61 µs |
+| embed/embed_into/sentence         |   5.55 µs |     5.51 µs to 5.60 µs |
+| embed/pool/512_ids                |  18.39 µs |   18.28 µs to 18.55 µs |
+| search/agent_search/1024          | 161.04 µs | 159.72 µs to 162.71 µs |
+| search/agent_search/4096          | 627.73 µs | 623.59 µs to 632.65 µs |
+| search/agent_search/8             |   6.91 µs |     6.87 µs to 6.98 µs |
+| search/agent_search_with/1024     | 158.28 µs | 156.92 µs to 159.74 µs |
+| search/agent_search_with/4096     | 624.02 µs | 618.57 µs to 630.65 µs |
+| search/agent_search_with/8        |   6.64 µs |     6.59 µs to 6.70 µs |
+| search/cosine_similarity/dim128   | 151.01 ns | 150.08 ns to 152.14 ns |
+| search/index_search/1024          | 153.61 µs | 152.55 µs to 154.90 µs |
+| search/index_search/4096          | 621.42 µs | 616.90 µs to 627.09 µs |
+| search/index_search/8             |   1.26 µs |     1.26 µs to 1.28 µs |
+| search/insert/1024                |   5.90 ms |     5.86 ms to 5.97 ms |
+| search/insert/8                   |  44.53 µs |   44.29 µs to 44.83 µs |
+| tokenize/encode/paragraph         | 146.37 µs | 145.42 µs to 147.67 µs |
+| tokenize/encode/sentence          |   4.73 µs |     4.70 µs to 4.77 µs |
+| tokenize/encode/unknown_words     |   1.62 ms |     1.61 ms to 1.63 ms |
+| tokenize/encode_with_unk/sentence |   4.71 µs |     4.68 µs to 4.74 µs |
+| tokenize/normalize/accented       |   1.41 µs |     1.40 µs to 1.43 µs |
+| tokenize/normalize/ascii          |   2.14 µs |     2.13 µs to 2.16 µs |
+| tokenize/normalize/cjk            |   1.52 µs |     1.51 µs to 1.53 µs |
 
 ## Board measurements
 
@@ -415,9 +421,9 @@ bytes with espflash 4.7.0.
 
 | Model                         |    Flash image |
 | ----------------------------- | -------------: |
-| potion-base-2M                |  8235536 bytes |
-| pubmedbert-base-embeddings-2M |  8554560 bytes |
-| potion-base-4M                | 15829056 bytes |
+| potion-base-2M                |  8236880 bytes |
+| pubmedbert-base-embeddings-2M |  8555584 bytes |
+| potion-base-4M                | 15830080 bytes |
 
 ### Results by model
 
@@ -426,37 +432,37 @@ model. The flash image sizes come from `just baseline_sizes_s3`, which builds
 the same release images with the pinned toolchain. Only `potion-base-2M` is
 checked against the budgets. The other rows are measurements without a verdict.
 
-| Model                         |      Flash image |   Peak heap |             Stack used | Search cold |      Search warm | Turn cold |         Turn warm | Search quality | Turn quality |
-| ----------------------------- | ---------------: | ----------: | ---------------------: | ----------: | ---------------: | --------: | ----------------: | -------------: | -----------: |
-| potion-base-2M                |  8,235,536 bytes | 3,848 bytes | 4,112 of 322,676 bytes |    1,029 us | 585 us per query |  2,023 us | 2,929 us per line |       12 of 12 |     12 of 12 |
-| pubmedbert-base-embeddings-2M |  8,554,560 bytes | 3,848 bytes | 4,112 of 322,684 bytes |      980 us | 686 us per query |  2,010 us | 2,950 us per line |       10 of 12 |     12 of 12 |
-| potion-base-4M                | 15,829,056 bytes | 6,456 bytes | 4,112 of 322,684 bytes |    1,492 us | 965 us per query |  2,023 us | 3,316 us per line |       12 of 12 |     12 of 12 |
+| Model                         |      Flash image |   Peak heap |             Stack used | Search cold |        Search warm | Turn cold |         Turn warm | Search quality | Turn quality |
+| ----------------------------- | ---------------: | ----------: | ---------------------: | ----------: | -----------------: | --------: | ----------------: | -------------: | -----------: |
+| potion-base-2M                |  8,236,880 bytes | 4,000 bytes | 4,112 of 322,668 bytes |    1,505 us |   613 us per query |  2,013 us | 3,031 us per line |       10 of 12 |     12 of 12 |
+| pubmedbert-base-embeddings-2M |  8,555,584 bytes | 4,000 bytes | 4,112 of 322,668 bytes |    1,508 us |   702 us per query |  2,004 us | 3,045 us per line |        7 of 12 |     12 of 12 |
+| potion-base-4M                | 15,830,080 bytes | 6,608 bytes | 4,112 of 322,668 bytes |    2,106 us | 1,007 us per query |  2,006 us | 3,417 us per line |       12 of 12 |     12 of 12 |
 
-Failing cases by model:
+Failing cases by model, the same ones the host report fails:
 
-- `potion-base-2M`: none.
-- `pubmedbert-base-embeddings-2M`: `off-topic` (unsupported) and
-  `two-rust-texts` (ambiguous). The host report fails the same two cases. The
-  model ranks an off-topic query above the 0.20 minimum score, and it ranks
-  text 5 above the two Rust texts that the case expects.
+- `potion-base-2M`: `motor-overheat` and `wire-display` (ranking). The watchdog
+  sentence outranks the motor stop for the overheating question, and the motor
+  stop outranks the display wiring for the screen question.
+- `pubmedbert-base-embeddings-2M`: `motor-overheat`, `bearing-replace`, and
+  `wire-display` (ranking), `off-topic` (unsupported), and `crash-diagnosis`
+  (ambiguous). The thermostat or the core dump sentence ranks first for the
+  three ranking questions, the off-topic query scores above the 0.20 minimum,
+  and the bearing replacement outranks the watchdog reset for the crash query.
 - `potion-base-4M`: none.
 
-`potion-base-4M` boots and runs from its 15,829,056-byte image, which leaves
-554,944 bytes free in the factory application partition.
+`potion-base-4M` boots and runs from its 15,830,080-byte image, which leaves
+553,920 bytes free in the factory application partition.
 
 ### Reference results
 
-The maintainer ran `just baseline_s3 potion-base-2M` on the reference board.
-The toolchain and the flash image below come from the same recipe run in an Amp
-orb with the same pinned toolchain, because the board run did not capture those
-lines. The archived image was 8,235,440 bytes. The release image for the
-current benchmark comparison is 8,235,536 bytes.
+The maintainer ran `just baseline_s3 potion-base-2M` on the reference board. The
+run printed the toolchain and the flash image below.
 
 ```text
 rustc 1.100.0-nightly (860c29730 2026-11-16) (1.100.0.0)
 LLVM version: 23.1.2
 espflash 4.7.0
-Flash image: 8235440 bytes
+Flash image: 8236880 bytes
 ```
 
 The firmware prints the Debug name of the clock, `_240MHz`, which is
@@ -464,42 +470,43 @@ The firmware prints the Debug name of the clock, `_240MHz`, which is
 
 ### Board configuration
 
-| Setting        | Value                                             |
-| -------------- | ------------------------------------------------- |
-| Chip           | ESP32-S3                                          |
-| CPU clock      | _240MHz                                           |
-| PSRAM          | not enabled                                       |
-| Profile        | release                                           |
-| Features       | ESP32-S3, esp-agent/turns, example-common/measure |
-| Model          | potion-base-2M                                    |
-| Model revision | 389b9f64be5aa4ae7a6bc6fe95ef20ce485ae5da          |
-| max_length     | 512                                               |
-| normalize      | true                                              |
+| Setting        | Value                                                        |
+| -------------- | ------------------------------------------------------------ |
+| Chip           | ESP32-S3                                                     |
+| CPU clock      | _240MHz                                                      |
+| PSRAM          | not enabled                                                  |
+| Profile        | release                                                      |
+| Features       | ESP32-S3, esp-agent/turns, example-common/measure, potion-2m |
+| Model          | potion-base-2M                                               |
+| Model revision | 389b9f64be5aa4ae7a6bc6fe95ef20ce485ae5da                     |
+| max_length     | 512                                                          |
+| normalize      | true                                                         |
 
 ### Board measurements
 
 | Measure                       | Value                |
 | ----------------------------- | -------------------- |
 | Heap size                     | 73744 bytes          |
-| Peak heap                     | 3848 bytes           |
-| Index bytes                   | 2540 bytes           |
+| Peak heap                     | 4000 bytes           |
+| Index bytes                   | 2692 bytes           |
 | Scratch bytes                 | 420 bytes            |
-| Stack used                    | 4112 of 322676 bytes |
-| Search cold latency           | 1029 us              |
-| Search warm latency           | 585 us per query     |
-| Turn cold latency             | 2023 us              |
-| Turn warm latency             | 2929 us per line     |
+| Stack used                    | 4112 of 322668 bytes |
+| Search cold latency           | 1505 us              |
+| Search warm latency           | 613 us per query     |
+| Turn cold latency             | 2013 us              |
+| Turn warm latency             | 3031 us per line     |
 | Search allocations, first use | 8                    |
 | Search allocations, warmed    | 0                    |
 | Turn allocations, first use   | 1399                 |
 | Turn allocations, warmed      | 1399                 |
-| Search quality                | 12 of 12 passed      |
+| Search quality                | 10 of 12 passed      |
 | Turn quality                  | 12 of 12 passed      |
 | Energy                        | unmeasured           |
 
 ### Failing cases
 
-none
+- motor-overheat (ranking)
+- wire-display (ranking)
 
 ### Budget check
 
@@ -508,14 +515,14 @@ both workloads.
 
 | Measure                   | Budget                              | Result                       |
 | ------------------------- | ----------------------------------- | ---------------------------- |
-| Flash image               | at most 9 MiB                       | 8,235,536 bytes, 87%         |
-| Peak heap                 | at most 90% of the 73,744-byte heap | 3,848 bytes, 5%              |
-| Stack high-water          | at most 75% of the main stack       | 4,112 of 322,676 bytes, 1.3% |
-| Warm search latency       | at most 50 ms per query             | 0.59 ms                      |
-| Warm turn latency         | at most 100 ms per line             | 2.93 ms                      |
-| Cold latency              | at most 500 ms                      | 1.0 ms search, 2.0 ms turn   |
+| Flash image               | at most 9 MiB                       | 8,236,880 bytes, 87%         |
+| Peak heap                 | at most 90% of the 73,744-byte heap | 4,000 bytes, 5%              |
+| Stack high-water          | at most 75% of the main stack       | 4,112 of 322,668 bytes, 1.3% |
+| Warm search latency       | at most 50 ms per query             | 0.61 ms                      |
+| Warm turn latency         | at most 100 ms per line             | 3.03 ms                      |
+| Cold latency              | at most 500 ms                      | 1.5 ms search, 2.0 ms turn   |
 | Warmed search allocations | 0                                   | 0                            |
-| Board quality             | same pass count as the host         | 12 of 12 and 12 of 12, equal |
+| Board quality             | same pass count as the host         | 10 of 12 and 12 of 12, equal |
 
 ## Reproduce the baseline
 

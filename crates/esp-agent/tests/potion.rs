@@ -18,7 +18,7 @@ static POTION: Model = model!("../../examples/common/model");
 
 #[test]
 fn potion_vectors_have_the_model_dimension_and_unit_length() {
-    let vector = Embedder::new(POTION).embed("The quick brown fox jumps over the lazy dog.");
+    let vector = Embedder::new(POTION).embed(CORPUS[0]);
 
     assert_eq!(POTION.dim(), 64);
     assert_eq!(POTION.vocab_size(), 29528);
@@ -28,13 +28,13 @@ fn potion_vectors_have_the_model_dimension_and_unit_length() {
 }
 
 #[test]
-fn potion_ranks_paraphrases_above_unrelated_sentences() {
+fn potion_ranks_related_sentences_above_unrelated_ones() {
     let embedder = Embedder::new(POTION);
-    let fox = embedder.embed("The quick brown fox jumps over the lazy dog.");
-    let hound = embedder.embed("A fast auburn fox leaps above a sleepy hound.");
-    let revenue = embedder.embed("Quarterly revenue grew 12% year over year.");
+    let stop = embedder.embed(CORPUS[0]);
+    let replace = embedder.embed(CORPUS[1]);
+    let wifi = embedder.embed(CORPUS[4]);
 
-    assert!(cosine_similarity(&fox, &hound) > cosine_similarity(&fox, &revenue));
+    assert!(cosine_similarity(&stop, &replace) > cosine_similarity(&stop, &wifi));
 }
 
 #[test]
@@ -71,13 +71,13 @@ fn potion_matches_the_firmware_ranking() {
 
     for (question, expected) in [
         (
-            "Which city is the capital of France?",
-            [(5, "0.763"), (6, "0.123"), (2, "0.017")],
+            "Where do I type the Wi-Fi password?",
+            [(4, "0.810"), (3, "0.172"), (7, "0.131")],
         ),
-        ("kung sea", [(0, "0.128"), (6, "0.128"), (5, "0.093")]),
+        ("pump bearing", [(1, "0.690"), (0, "0.568"), (5, "0.283")]),
         (
-            "reform clubhouse",
-            [(4, "0.054"), (2, "0.051"), (5, "0.035")],
+            "best chocolate cake recipe",
+            [(2, "0.095"), (3, "-0.009"), (7, "-0.018")],
         ),
     ] {
         let mut hits = Vec::with_capacity(TOP_K);
