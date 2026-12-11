@@ -19,3 +19,7 @@
 - [Crates](crates.md)
 - [Turn macros](reference/turn-macros.md)
 - [Vocabularies](reference/vocabularies.md)
+
+# µSEM family
+
+- [µSEM family](usem/index.md)
