@@ -45,6 +45,10 @@ esp32s31 = [
 potion-2m = []
 potion-4m = []
 pubmedbert-2m = []
+usem-d64-f16 = ["esp-agent/f16"]
+usem-d64-f32 = []
+usem-d64-int8-row = ["esp-agent/int8"]
+usem-d64-int8-table = ["esp-agent/int8"]
 
 [dependencies]
 esp-agent = { workspace = true, features = ["search", "turns"] }

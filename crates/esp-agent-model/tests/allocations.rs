@@ -7,6 +7,8 @@ use allocation_counter::allocations_during;
 use esp_agent_model::{Embedder, Model, Scratch, model};
 
 static TINY_2D: Model = model!("tests/fixtures/tiny-2d");
+#[cfg(feature = "int8")]
+static TINY_3D_INT8: Model = model!("tests/fixtures/tiny-3d", encoding = "int8-row");
 
 #[test]
 fn encode_with_a_warm_scratch_does_not_allocate() {
@@ -21,18 +23,23 @@ fn encode_with_a_warm_scratch_does_not_allocate() {
     assert_eq!(allocations, 0);
 }
 
-#[test]
-fn embed_with_a_warm_scratch_does_not_allocate() {
-    let embedder = Embedder::new(TINY_2D);
+/// Counts the allocations of an `embed_with` call after a first call warmed the scratch.
+fn warm_embed_allocations(model: Model) -> usize {
+    let embedder = Embedder::new(model);
     let mut scratch = Scratch::new();
-    let mut out = [0.0f32; 2];
+    let mut out = vec![0.0f32; model.dim()];
     embedder.embed_with("hello world fox dog", &mut scratch, &mut out);
 
-    let allocations = allocations_during(|| {
+    allocations_during(|| {
         embedder.embed_with("fox hello", &mut scratch, &mut out);
-    });
+    })
+}
 
-    assert_eq!(allocations, 0);
+#[test]
+fn embed_with_a_warm_scratch_does_not_allocate() {
+    assert_eq!(warm_embed_allocations(TINY_2D), 0);
+    #[cfg(feature = "int8")]
+    assert_eq!(warm_embed_allocations(TINY_3D_INT8), 0);
 }
 
 #[test]

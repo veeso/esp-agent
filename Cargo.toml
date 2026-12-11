@@ -30,6 +30,7 @@ esp-bootloader-esp-idf = "0.7"
 esp-hal = "1.3"
 esp-log = "0.1"
 example-common = { path = "examples/common" }
+half = { version = "2", default-features = false }
 libm = { version = "0.2", default-features = false }
 log = "0.4"
 proc-macro-crate = "3"

@@ -82,6 +82,14 @@ To recognize commands without search, disable default features and enable `turns
 esp-agent = { version = "0.7", default-features = false, features = ["turns"] }
 ```
 
+To store a model's table in fewer bytes, enable `f16` or `int8` and name the
+[encoding](https://esp-agent.veeso.dev/crates.html#table-encodings) in `model!`:
+
+```toml
+[dependencies]
+esp-agent = { version = "0.7", features = ["int8"] }
+```
+
 The [configuration guide](https://esp-agent.veeso.dev/crates.html#choosing-a-configuration)
 lists every setting.
 

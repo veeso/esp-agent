@@ -29,7 +29,7 @@
 //! needs only this dependency. The crate root holds only these modules:
 //!
 //! * [`model`] re-exports [`esp-agent-model`](esp_agent_model), which opens a model and embeds
-//!   text: [`Model`](model::Model), [`Embedder`](model::Embedder),
+//!   text: [`Model`](model::Model), [`Encoding`](model::Encoding), [`Embedder`](model::Embedder),
 //!   [`WordPieceTokenizer`](model::WordPieceTokenizer), [`Scratch`](model::Scratch), and
 //!   [`model!`](model::model!).
 //! * `search` re-exports [`esp-agent-retrieval`](esp_agent_retrieval), which searches stored
@@ -58,6 +58,8 @@
 //! | `turns`      | Enable the `turns` module: conversations, catalogs, and vocabularies.            |         |
 //! | `chunker`    | Enable the `chunker` module: splitting documents into traceable passages.        |         |
 //! | `classifier` | Enable the `classifier` module: classification and routing by meaning.           |         |
+//! | `f16`        | Pool model tables of `f16` weights.                                              |         |
+//! | `int8`       | Pool model tables of 8-bit codes.                                                |         |
 //!
 //! The model layer is always available. Add this entry under `[dependencies]` for classifier-only firmware.
 //!
@@ -74,7 +76,8 @@
 //! | classifier only | disabled         | `classifier`                     | model and classifier                          |
 //! | combined        | enabled          | `chunker`, `classifier`, `turns` | model, search, turns, classifier, and chunker |
 //!
-//! A layer whose feature is off is not compiled.
+//! A layer whose feature is off is not compiled. `f16` and `int8` add no layer, only the
+//! pooling of their [encodings](model::Encoding), and combine with any configuration.
 //!
 //! # Embedding a model
 //!
@@ -85,8 +88,10 @@
 //! The macro validates the folder while the firmware compiles, and its result can
 //! initialize a `static`. Call it once per model: the same firmware can embed several.
 //!
-//! The table is included as-is and stays in flash, where it is read in place. The
-//! vocabulary is compiled into a sorted binary blob that is also read in place.
+//! The table stays in flash, where it is read in place. The default encoding keeps its
+//! `f32` weights. With the `int8` feature, `model!("model", encoding = "int8-row")` stores
+//! one-byte weights with a scale per row. The `f16` feature enables the `"f16"` encoding.
+//! The vocabulary is compiled into a sorted binary blob that is also read in place.
 //! [`model!`](model::model!) embeds the model in the app image, so the application partition must be
 //! large enough to hold every model: potion-2M takes about 7.2 MiB. [`Model::from_bytes`](model::Model::from_bytes)
 //! loads a packed image from elsewhere, such as a flash partition of its own, as the

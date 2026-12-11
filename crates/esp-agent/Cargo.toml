@@ -22,6 +22,8 @@ description = "Bare-metal no_std local agent for ESP32 chips (S3, S31, C5, C6, P
 chunker = ["dep:esp-agent-chunker"]
 classifier = ["dep:esp-agent-classifier"]
 default = ["search"]
+f16 = ["esp-agent-model/f16"]
+int8 = ["esp-agent-model/int8"]
 search = ["dep:esp-agent-retrieval"]
 turns = ["dep:esp-agent-turns"]
 

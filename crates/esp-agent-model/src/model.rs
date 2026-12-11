@@ -3,6 +3,7 @@
 use core::fmt;
 
 use crate::_private::RawModel;
+use crate::encoding::Encoding;
 use crate::tokenizer::{Vocab, WordPieceTokenizer};
 
 // The model image format is written by `esp-agent-pack`: keep these in step with it.
@@ -11,10 +12,13 @@ use crate::tokenizer::{Vocab, WordPieceTokenizer};
 const MAGIC: [u8; 8] = *b"ESPAGENT";
 
 /// The only image format version this library reads.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 /// Bytes in the image header.
-const HEADER_LEN: usize = 48;
+const HEADER_LEN: usize = 64;
+
+/// Largest scale that decodes any signed byte, including -128, to a finite weight.
+const MAX_INT8_SCALE: f32 = f32::MAX / 128.0;
 
 /// Why bytes cannot be loaded as a [`Model`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +37,20 @@ pub enum ModelError {
     InvalidShape,
     /// The vocabulary is malformed or disagrees with the header.
     InvalidVocabulary,
+    /// The data type and scale layout codes are unknown or do not go together.
+    UnsupportedEncoding {
+        /// The data type code the image declares.
+        dtype: u32,
+        /// The scale layout code the image declares.
+        scale_mode: u32,
+    },
+    /// The image's encoding is valid but this build lacks its Cargo feature.
+    EncodingDisabled {
+        /// The encoding the image declares.
+        encoding: Encoding,
+    },
+    /// The scales section has the wrong length for the encoding, or a scale is out of range.
+    InvalidScales,
 }
 
 impl fmt::Display for ModelError {
@@ -45,6 +63,15 @@ impl fmt::Display for ModelError {
             }
             Self::InvalidShape => f.write_str("the model image has an invalid table shape"),
             Self::InvalidVocabulary => f.write_str("the model image has an invalid vocabulary"),
+            Self::UnsupportedEncoding { dtype, scale_mode } => write!(
+                f,
+                "the model image has the unsupported data type {dtype} with scale mode {scale_mode}"
+            ),
+            Self::EncodingDisabled { encoding } => write!(
+                f,
+                "the model image has the encoding {encoding}, which this build does not enable"
+            ),
+            Self::InvalidScales => f.write_str("the model image has invalid scales"),
         }
     }
 }
@@ -60,6 +87,8 @@ impl core::error::Error for ModelError {}
 pub struct Model {
     vocab: Vocab,
     table: &'static [u8],
+    scales: &'static [u8],
+    encoding: Encoding,
     vocab_size: usize,
     dim: usize,
     unk_id: u32,
@@ -71,6 +100,8 @@ impl core::fmt::Debug for Model {
         f.debug_struct("Model")
             .field("vocab", &self.vocab)
             .field("table_bytes", &self.table.len())
+            .field("encoding", &self.encoding)
+            .field("scales_bytes", &self.scales.len())
             .field("vocab_size", &self.vocab_size)
             .field("dim", &self.dim)
             .field("unk_id", &self.unk_id)
@@ -92,22 +123,44 @@ impl Model {
         self.vocab_size
     }
 
+    /// Returns how the table stores its weights.
+    #[must_use]
+    pub const fn encoding(&self) -> Encoding {
+        self.encoding
+    }
+
     /// Slices the table out of `raw.file`.
     ///
     /// # Panics
     ///
-    /// Panics when the table does not hold `vocab_size * dim` `f32` values or when its
-    /// byte range lies outside the file.
+    /// Panics when this build does not enable the encoding, when the table does not hold
+    /// `vocab_size * dim` weights, when its byte range lies outside the file, or when the
+    /// scales do not match the encoding.
     pub(crate) const fn from_raw(raw: RawModel) -> Self {
+        assert!(
+            cfg!(feature = "f16") || !matches!(raw.encoding, Encoding::F16),
+            "enable the `f16` feature of esp-agent-model"
+        );
+        assert!(
+            cfg!(feature = "int8")
+                || !matches!(raw.encoding, Encoding::Int8PerRow | Encoding::Int8PerTable),
+            "enable the `int8` feature of esp-agent-model"
+        );
         let (head, _) = raw.file.split_at(raw.tensor_end);
         let (_, table) = head.split_at(raw.tensor_start);
         assert!(
-            table.len() == raw.vocab_size * raw.dim * size_of::<f32>(),
+            table.len() == raw.vocab_size * raw.dim * raw.encoding.bytes_per_weight(),
             "model table size does not match its shape"
+        );
+        assert!(
+            raw.scales.len() == scales_len(raw.encoding, raw.vocab_size),
+            "model scales do not match the encoding"
         );
         Self {
             vocab: Vocab::new(raw.vocab),
             table,
+            scales: raw.scales,
+            encoding: raw.encoding,
             vocab_size: raw.vocab_size,
             dim: raw.dim,
             unk_id: raw.unk_id,
@@ -117,24 +170,33 @@ impl Model {
 
     /// Loads a model from an image that the `esp-agent-pack` command wrote.
     ///
-    /// The image holds the vocabulary and the table in one slice, so firmware can map a
+    /// The image holds the vocabulary, the scales, and the table in one slice, so firmware can map a
     /// flash partition, or copy it to PSRAM, and pass the bytes here. The bytes are read in
     /// place and need no alignment. Bytes after the end of the image, such as erased flash,
     /// are ignored. They are `'static` because a `Model` is `Copy` and shared by embedders.
     ///
-    /// A packed model and a model embedded with [`model!`](crate::model!) from the same
-    /// folder produce identical embeddings for the same input and embedder configuration.
+    /// A packed model and a model embedded with [`model!`](crate::model!) produce identical
+    /// embeddings when the folder, encoding, input, and embedder configuration match.
     /// The packed image and the embedded model occupy separate storage, so
     /// [`same_as`](Self::same_as) returns `false` for that pair.
-    /// The loader checks the header and vocabulary. Damage inside the table can go undetected.
+    /// The loader checks the header, the scales, and the vocabulary. Damage inside the
+    /// table can go undetected.
+    ///
+    /// An `f32` image loads in every build. An `f16` image needs the `f16` feature, and an
+    /// 8-bit image needs the `int8` feature.
     ///
     /// # Errors
     ///
     /// Returns [`ModelError::Truncated`] when the bytes end before the header or a section,
     /// [`ModelError::NotAModelImage`] when the magic is wrong, as in a partition that was
     /// never flashed, [`ModelError::UnsupportedVersion`] when the image has another format
-    /// version, [`ModelError::InvalidShape`] when the table is empty or does not match its
-    /// shape or the section layout, and [`ModelError::InvalidVocabulary`] when the vocabulary is malformed.
+    /// version, [`ModelError::UnsupportedEncoding`] when the data type and scale layout are
+    /// unknown or do not go together, [`ModelError::EncodingDisabled`] when this build lacks
+    /// the feature of the encoding, [`ModelError::InvalidShape`] when the table is empty or
+    /// does not match its shape or the section layout, [`ModelError::InvalidScales`] when
+    /// the scales do not match the encoding or would decode an 8-bit code to a nonfinite
+    /// weight or are negative, and
+    /// [`ModelError::InvalidVocabulary`] when the vocabulary is malformed.
     pub fn from_bytes(bytes: &'static [u8]) -> Result<Self, ModelError> {
         let header = bytes.get(..HEADER_LEN).ok_or(ModelError::Truncated)?;
         if header[..MAGIC.len()] != MAGIC {
@@ -151,22 +213,45 @@ impl Model {
         let dim = field(16) as usize;
         let unk_id = field(20);
         let max_chars_per_word = field(24) as usize;
-        let table_len = field(40) as usize;
-
+        if vocab_size == 0 || dim == 0 {
+            return Err(ModelError::InvalidShape);
+        }
+        let (dtype, scale_mode) = (field(36), field(40));
+        let encoding = Encoding::from_codes(dtype, scale_mode)
+            .ok_or(ModelError::UnsupportedEncoding { dtype, scale_mode })?;
+        if !encoding.is_enabled() {
+            return Err(ModelError::EncodingDisabled { encoding });
+        }
+        let table_len = field(56) as usize;
         let table_bytes = vocab_size
             .checked_mul(dim)
-            .and_then(|values| values.checked_mul(size_of::<f32>()));
-        if vocab_size == 0 || dim == 0 || table_bytes != Some(table_len) {
+            .and_then(|values| values.checked_mul(encoding.bytes_per_weight()));
+        if table_bytes != Some(table_len) {
             return Err(ModelError::InvalidShape);
+        }
+        // The table check bounds `vocab_size * dim`, not the four bytes of every row scale.
+        if encoding == Encoding::Int8PerRow && vocab_size.checked_mul(size_of::<f32>()).is_none() {
+            return Err(ModelError::InvalidShape);
+        }
+        let scales_len = field(48) as usize;
+        if scales_len != self::scales_len(encoding, vocab_size) {
+            return Err(ModelError::InvalidScales);
         }
         let vocab_offset = field(28) as usize;
         let vocab = section(bytes, vocab_offset, field(32) as usize)?;
-        let table_offset = field(36) as usize;
+        let scales_offset = field(44) as usize;
+        let scales = section(bytes, scales_offset, scales_len)?;
+        let table_offset = field(52) as usize;
         let table = section(bytes, table_offset, table_len)?;
         if vocab_offset != HEADER_LEN
-            || (vocab_offset + vocab.len()).checked_next_multiple_of(4) != Some(table_offset)
+            || (vocab_offset + vocab.len()).checked_next_multiple_of(4) != Some(scales_offset)
+            || (scales_offset + scales_len).checked_next_multiple_of(4) != Some(table_offset)
         {
             return Err(ModelError::InvalidShape);
+        }
+        let valid = |scale: &[u8; 4]| (0.0..=MAX_INT8_SCALE).contains(&f32::from_le_bytes(*scale));
+        if !scales.as_chunks::<4>().0.iter().all(valid) {
+            return Err(ModelError::InvalidScales);
         }
         if unk_id as usize >= vocab_size || !Vocab::validate(vocab, vocab_size) {
             return Err(ModelError::InvalidVocabulary);
@@ -174,6 +259,8 @@ impl Model {
         Ok(Self {
             vocab: Vocab::new(vocab),
             table,
+            scales,
+            encoding,
             vocab_size,
             dim,
             unk_id,
@@ -194,7 +281,14 @@ impl Model {
             && self.dim == other.dim
     }
 
-    /// Returns the little-endian `f32` table, a `[vocab_size, dim]` row-major matrix.
+    /// Returns the little-endian `f32` scales: none, one, or one per row, as the encoding
+    /// says.
+    #[cfg(feature = "int8")]
+    pub(crate) const fn scales(&self) -> &'static [u8] {
+        self.scales
+    }
+
+    /// Returns the table, a `[vocab_size, dim]` row-major matrix stored as the encoding says.
     pub(crate) const fn table(&self) -> &'static [u8] {
         self.table
     }
@@ -202,6 +296,15 @@ impl Model {
     /// Returns a tokenizer over this model's vocabulary that truncates at `max_length` tokens.
     pub(crate) const fn tokenizer(&self, max_length: usize) -> WordPieceTokenizer {
         WordPieceTokenizer::new(self.vocab, self.unk_id, self.max_chars_per_word, max_length)
+    }
+}
+
+/// Returns the bytes of scales an encoding stores for a table of `vocab_size` rows.
+const fn scales_len(encoding: Encoding, vocab_size: usize) -> usize {
+    match encoding {
+        Encoding::F32 | Encoding::F16 => 0,
+        Encoding::Int8PerTable => size_of::<f32>(),
+        Encoding::Int8PerRow => vocab_size * size_of::<f32>(),
     }
 }
 
@@ -222,7 +325,7 @@ mod tests {
 
     use super::{Model, ModelError};
     use crate::_private::{RawModel, model};
-    use crate::test_util;
+    use crate::{Encoding, test_util};
 
     const ROWS: &[&[f32]] = &[&[1.0, 0.0], &[0.0, 1.0]];
 
@@ -249,6 +352,8 @@ mod tests {
             file: &[0; 8],
             tensor_start: 0,
             tensor_end: 8,
+            scales: &[],
+            encoding: Encoding::F32,
             vocab: &[0; 4],
             vocab_size: 10,
             dim: 2,
@@ -257,6 +362,41 @@ mod tests {
         });
     }
 
+    /// A 2x2 version 2 image over a two-token vocabulary.
+    fn image_v2(codes: (u32, u32), scales: &[f32], weights: &[u8]) -> Vec<u8> {
+        let scales: Vec<u8> = scales.iter().flat_map(|s| s.to_le_bytes()).collect();
+        let vocab = test_util::vocab_blob(&[("[UNK]", 0), ("un", 1)]);
+        let len = |bytes: &[u8]| u32::try_from(bytes.len()).unwrap();
+        let scales_offset = (64 + len(vocab)).next_multiple_of(4);
+        let table_offset = (scales_offset + len(&scales)).next_multiple_of(4);
+        let mut image = b"ESPAGENT".to_vec();
+        for value in [
+            2, // version
+            2, // vocab_size
+            2, // dim
+            0, // unk_id
+            100,
+            64,
+            len(vocab),
+            codes.0,
+            codes.1,
+            scales_offset,
+            len(&scales),
+            table_offset,
+            len(weights),
+            0,
+        ] {
+            image.extend_from_slice(&value.to_le_bytes());
+        }
+        image.extend_from_slice(vocab);
+        image.resize(scales_offset as usize, 0);
+        image.extend_from_slice(&scales);
+        image.resize(table_offset as usize, 0);
+        image.extend_from_slice(weights);
+        image
+    }
+
+    /// The packed `tiny-2d` fixture.
     fn image() -> Vec<u8> {
         esp_agent_pack::pack(Path::new(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -273,6 +413,11 @@ mod tests {
         u32::from_le_bytes(image[at..at + 4].try_into().unwrap())
     }
 
+    #[cfg(feature = "int8")]
+    fn put_f32(image: &mut [u8], at: usize, value: f32) {
+        put(image, at, value.to_bits());
+    }
+
     fn with(image: &[u8], edit: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
         let mut copy = image.to_vec();
         edit(&mut copy);
@@ -287,7 +432,7 @@ mod tests {
     fn table_must_follow_the_vocabulary() {
         let mut bytes = image();
         let vocab_offset = get(&bytes, 28);
-        put(&mut bytes, 36, vocab_offset);
+        put(&mut bytes, 52, vocab_offset);
         assert_eq!(load(bytes), Some(ModelError::InvalidShape));
     }
 
@@ -308,7 +453,7 @@ mod tests {
         let vocab = get(&good, 28) as usize;
         let cases: &[(&str, Vec<u8>, ModelError)] = &[
             ("empty", Vec::new(), ModelError::Truncated),
-            ("short header", good[..47].to_vec(), ModelError::Truncated),
+            ("short header", good[..63].to_vec(), ModelError::Truncated),
             (
                 "cut table",
                 good[..good.len() - 1].to_vec(),
@@ -325,9 +470,9 @@ mod tests {
                 ModelError::NotAModelImage,
             ),
             (
-                "version 2",
-                with(&good, |b| put(b, 8, 2)),
-                ModelError::UnsupportedVersion { found: 2 },
+                "version 1",
+                with(&good, |b| put(b, 8, 1)),
+                ModelError::UnsupportedVersion { found: 1 },
             ),
             (
                 "zero dim",
@@ -336,7 +481,7 @@ mod tests {
             ),
             (
                 "short table_len",
-                with(&good, |b| put(b, 40, 36)),
+                with(&good, |b| put(b, 56, 36)),
                 ModelError::InvalidShape,
             ),
             (
@@ -387,5 +532,170 @@ mod tests {
         for (name, bytes, expected) in cases {
             assert_eq!(load(bytes.clone()), Some(*expected), "{name}");
         }
+    }
+
+    #[test]
+    fn f32_images_load_in_every_build() {
+        let model = Model::from_bytes(image().leak()).unwrap();
+        assert_eq!(model.encoding(), Encoding::F32);
+    }
+
+    #[cfg(feature = "int8")]
+    #[test]
+    fn int8_scale_at_the_limit_decodes_the_largest_signed_magnitude() {
+        let max_scale = f32::MAX / 128.0;
+        let table = [128_u8, 0, 0, 0];
+        for (codes, scales) in [((2, 1), &[max_scale][..]), ((2, 2), &[max_scale, 0.0][..])] {
+            let model = Model::from_bytes(image_v2(codes, scales, &table).leak()).unwrap();
+            let mut embedder = crate::Embedder::new(model);
+            embedder.config_mut().normalize = false;
+            let mut out = [0.0; 2];
+            embedder.pool(&[0], &mut out);
+            assert_eq!(out, [-f32::MAX, 0.0]);
+            embedder.pool(&[0, 0], &mut out);
+            assert_eq!(out, [-f32::MAX, 0.0]);
+        }
+    }
+
+    #[cfg(feature = "int8")]
+    #[test]
+    fn v2_rejects_malformed_layouts() {
+        let row = image_v2((2, 2), &[0.5, 0.25], &[1, 2, 3, 4]);
+        let scales = get(&row, 44) as usize;
+        let cases: &[(&str, Vec<u8>, ModelError)] = &[
+            ("short v2 header", row[..63].to_vec(), ModelError::Truncated),
+            (
+                "f16 with row scales",
+                with(&row, |b| put(b, 36, 1)),
+                ModelError::UnsupportedEncoding {
+                    dtype: 1,
+                    scale_mode: 2,
+                },
+            ),
+            (
+                "unknown dtype",
+                with(&row, |b| put(b, 36, 7)),
+                ModelError::UnsupportedEncoding {
+                    dtype: 7,
+                    scale_mode: 2,
+                },
+            ),
+            (
+                "i8 without scales",
+                with(&row, |b| put(b, 40, 0)),
+                ModelError::UnsupportedEncoding {
+                    dtype: 2,
+                    scale_mode: 0,
+                },
+            ),
+            (
+                "table scale with row-sized scales",
+                with(&row, |b| put(b, 40, 1)),
+                ModelError::InvalidScales,
+            ),
+            (
+                "row scales too short",
+                with(&row, |b| put(b, 48, 4)),
+                ModelError::InvalidScales,
+            ),
+            (
+                "negative scale",
+                with(&row, |b| put_f32(b, scales, -1.0)),
+                ModelError::InvalidScales,
+            ),
+            (
+                "NaN scale",
+                with(&row, |b| put_f32(b, scales + 4, f32::NAN)),
+                ModelError::InvalidScales,
+            ),
+            (
+                "finite scale beyond the signed code range",
+                with(&row, |b| put_f32(b, scales, (f32::MAX / 128.0).next_up())),
+                ModelError::InvalidScales,
+            ),
+            (
+                "table_len for f32",
+                with(&row, |b| put(b, 56, 16)),
+                ModelError::InvalidShape,
+            ),
+            (
+                "misaligned scales",
+                with(&row, |b| put(b, 44, get(&row, 44) + 2)),
+                ModelError::InvalidShape,
+            ),
+            (
+                "table before scales",
+                with(&row, |b| put(b, 52, get(&row, 44))),
+                ModelError::InvalidShape,
+            ),
+            (
+                "cut table",
+                row[..row.len() - 1].to_vec(),
+                ModelError::Truncated,
+            ),
+        ];
+        for (name, bytes, expected) in cases {
+            assert_eq!(load(bytes.clone()), Some(*expected), "{name}");
+        }
+    }
+
+    #[cfg(not(feature = "int8"))]
+    #[test]
+    fn int8_images_need_the_int8_feature() {
+        let bytes = image_v2((2, 2), &[0.5, 0.25], &[1, 2, 3, 4]);
+        assert_eq!(
+            load(bytes),
+            Some(ModelError::EncodingDisabled {
+                encoding: Encoding::Int8PerRow
+            })
+        );
+    }
+
+    #[cfg(not(feature = "f16"))]
+    #[test]
+    fn f16_images_need_the_f16_feature() {
+        let bytes = image_v2((1, 0), &[], &[0; 8]);
+        assert_eq!(
+            load(bytes),
+            Some(ModelError::EncodingDisabled {
+                encoding: Encoding::F16
+            })
+        );
+    }
+
+    #[cfg(not(feature = "int8"))]
+    #[test]
+    #[should_panic(expected = "enable the `int8` feature of esp-agent-model")]
+    fn from_raw_rejects_a_disabled_encoding() {
+        let _model = model(RawModel {
+            file: &[0; 4],
+            tensor_start: 0,
+            tensor_end: 4,
+            scales: &[0; 8],
+            encoding: Encoding::Int8PerRow,
+            vocab: &[0; 4],
+            vocab_size: 2,
+            dim: 2,
+            unk_id: 0,
+            max_chars_per_word: 100,
+        });
+    }
+
+    #[cfg(feature = "int8")]
+    #[test]
+    #[should_panic(expected = "model scales do not match the encoding")]
+    fn from_raw_rejects_scales_of_the_wrong_size() {
+        let _model = model(RawModel {
+            file: &[0; 4],
+            tensor_start: 0,
+            tensor_end: 4,
+            scales: &[0; 4],
+            encoding: Encoding::Int8PerRow,
+            vocab: &[0; 4],
+            vocab_size: 2,
+            dim: 2,
+            unk_id: 0,
+            max_chars_per_word: 100,
+        });
     }
 }

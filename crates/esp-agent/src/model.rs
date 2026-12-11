@@ -2,6 +2,6 @@
 
 #[doc(inline)]
 pub use esp_agent_model::{
-    Embedder, EmbedderConfig, Model, ModelError, Scratch, WordPieceTokenizer, cosine_similarity,
-    model, normalize,
+    Embedder, EmbedderConfig, Encoding, Model, ModelError, Scratch, WordPieceTokenizer,
+    cosine_similarity, model, normalize,
 };

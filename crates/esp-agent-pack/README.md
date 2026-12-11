@@ -19,6 +19,16 @@ cargo install esp-agent-pack
 esp-agent-pack model/ potion-2M.bin
 ```
 
+`--encoding` stores the table in fewer bytes: `f16`, `int8-table` (one scale
+for the table), or `int8-row` (one scale per row). The default is `f32`:
+
+```sh
+esp-agent-pack --encoding int8-row model/ potion-2M-int8.bin
+```
+
+Firmware loads an `f16` image with the `f16` feature of `esp-agent`, and an
+8-bit image with its `int8` feature.
+
 Write the image to a flash partition, map the partition in the firmware, and
 load the bytes:
 

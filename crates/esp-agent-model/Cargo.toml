@@ -16,6 +16,10 @@ repository.workspace = true
 rust-version.workspace = true
 description = "Static embedding models for esp-agent: model loading, WordPiece tokenizer, and embedder for bare-metal ESP32 chips"
 
+[features]
+f16 = []
+int8 = []
+
 [dependencies]
 esp-agent-model-macros = { workspace = true }
 # Text pipeline (no_std): sqrt for L2 normalisation, NFD + Unicode categories for the BERT normalizer.
@@ -25,6 +29,7 @@ unicode-properties = { workspace = true, features = ["general-category"] }
 
 [dev-dependencies]
 esp-agent-pack = { workspace = true }
+half = { workspace = true }
 
 [lints.clippy]
 missing_errors_doc = "warn"

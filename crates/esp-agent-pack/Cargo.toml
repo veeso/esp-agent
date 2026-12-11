@@ -14,6 +14,7 @@ description = "Packs esp-agent models into one image that firmware loads from a 
 test-util = ["dep:tempfile"]
 
 [dependencies]
+half = { workspace = true, features = ["std"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 tempfile = { workspace = true, optional = true }

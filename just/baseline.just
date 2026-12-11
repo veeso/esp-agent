@@ -13,6 +13,9 @@ baseline_host args="": (bench_all args)
 # Every supported model, in the order of `MODELS` in examples/common/src/baseline.rs.
 baseline_models := "potion-base-2M pubmedbert-base-embeddings-2M potion-base-4M"
 
+# The µSEM research reference at each table encoding. These are not supported models.
+usem_variants := "usem-d64-f32 usem-d64-f16 usem-d64-int8-table usem-d64-int8-row"
+
 # Destination for saved images. The board recipe test uses its temporary directory.
 baseline_image_dir := "target"
 
@@ -31,12 +34,19 @@ baseline_s3 model="potion-base-2M" args="": download_bench_models
 
 # Build the baseline firmware of every model for the ESP32-S3 and print the flash image sizes as a Markdown table.
 [group('baseline')]
-baseline_sizes_s3: download_bench_models
+baseline_sizes_s3: download_bench_models (_baseline_sizes_s3 baseline_models)
+
+# Build the baseline firmware of the µSEM reference at each encoding for the ESP32-S3 and print the flash image sizes as a Markdown table.
+[group('baseline')]
+baseline_sizes_usem_s3: download_bench_models (_baseline_sizes_s3 usem_variants)
+
+[private]
+_baseline_sizes_s3 models:
   #!/usr/bin/env bash
   set -euo pipefail
   echo "| Model | Flash image |"
   echo "| --- | ---: |"
-  for model in {{ baseline_models }}; do
+  for model in {{ models }}; do
     image={{ quote(baseline_image_dir) }}/baseline-s3-"$model".bin
     just _baseline_image_s3 "$model" "$image" >&2
     echo "| $model | $(wc -c < "$image") bytes |"
@@ -67,8 +77,9 @@ _baseline_features model:
     potion-base-2M) echo "--features potion-2m" ;;
     pubmedbert-base-embeddings-2M) echo "--features pubmedbert-2m" ;;
     potion-base-4M) echo "--features potion-4m" ;;
+    usem-d64-f16 | usem-d64-f32 | usem-d64-int8-row | usem-d64-int8-table) echo "--features {{ model }}" ;;
     *)
-      echo "unknown model '{{ model }}', use one of: {{ baseline_models }}" >&2
+      echo "unknown model '{{ model }}', use one of: {{ baseline_models }} {{ usem_variants }}" >&2
       exit 1
       ;;
   esac

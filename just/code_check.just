@@ -39,12 +39,12 @@ clippy_p4 args="": download_test_model
 [group('code-check')]
 clippy args="": (clippy_s3 args) (clippy_s31 args) (clippy_c5 args) (clippy_c6 args) (clippy_p4 args)
 
-# Facade feature sets the feature checks cover: minimal, default, turns-only, chunker-only, classifier-only, search with turns, and all features.
+# Facade feature sets the feature checks cover: minimal, default, turns-only, chunker-only, classifier-only, search with turns, all layers, and the table encodings alone and with every layer.
 [private]
 _clippy_features cargo flags args:
   #!/usr/bin/env bash
   set -euo pipefail
-  for features in "--no-default-features" "" "--no-default-features --features turns" "--no-default-features --features chunker" "--no-default-features --features classifier" "--features turns" "--features chunker,classifier,turns"; do
+  for features in "--no-default-features" "" "--no-default-features --features turns" "--no-default-features --features chunker" "--no-default-features --features classifier" "--features turns" "--features chunker,classifier,turns" "--no-default-features --features f16" "--no-default-features --features int8" "--no-default-features --features f16,int8" "--features f16,int8,chunker,classifier,turns"; do
     echo "esp-agent: ${features:-default features}"
     {{ cargo }} clippy --locked --package esp-agent {{ flags }} $features {{ args }}
   done
@@ -90,47 +90,52 @@ clippy_pack args="":
 # Build the library documentation for the ESP32-S3 and deny warnings.
 [group('code-check')]
 doc_s3 args="":
-  RUSTDOCFLAGS="-D warnings" cargo doc --locked --release --no-deps --package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-model --package esp-agent-model-macros --package esp-agent-patterns --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros --features esp-agent/chunker,esp-agent/classifier,esp-agent/turns {{ args }}
+  RUSTDOCFLAGS="-D warnings" cargo doc --locked --release --no-deps --package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-model --package esp-agent-model-macros --package esp-agent-patterns --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros --features {{ library_features }} {{ args }}
 
 # Build the library documentation for the ESP32-S31 and deny warnings.
 [group('code-check')]
 doc_s31 args="":
-  RUSTDOCFLAGS="-D warnings" cargo doc --locked --release --no-deps --package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-model --package esp-agent-model-macros --package esp-agent-patterns --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros --features esp-agent/chunker,esp-agent/classifier,esp-agent/turns {{ s31_target }} {{ args }}
+  RUSTDOCFLAGS="-D warnings" cargo doc --locked --release --no-deps --package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-model --package esp-agent-model-macros --package esp-agent-patterns --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros --features {{ library_features }} {{ s31_target }} {{ args }}
 
 # Build the library documentation for the ESP32-C5 and deny warnings.
 [group('code-check')]
 doc_c5 args="":
-  RUSTDOCFLAGS="-D warnings" cargo doc --locked --release --no-deps --package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-model --package esp-agent-model-macros --package esp-agent-patterns --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros --features esp-agent/chunker,esp-agent/classifier,esp-agent/turns {{ c5_target }} {{ args }}
+  RUSTDOCFLAGS="-D warnings" cargo doc --locked --release --no-deps --package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-model --package esp-agent-model-macros --package esp-agent-patterns --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros --features {{ library_features }} {{ c5_target }} {{ args }}
 
 # Build the library documentation for the ESP32-C6 and deny warnings.
 [group('code-check')]
 doc_c6 args="":
-  RUSTDOCFLAGS="-D warnings" cargo doc --locked --release --no-deps --package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-model --package esp-agent-model-macros --package esp-agent-patterns --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros --features esp-agent/chunker,esp-agent/classifier,esp-agent/turns {{ c6_target }} {{ args }}
+  RUSTDOCFLAGS="-D warnings" cargo doc --locked --release --no-deps --package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-model --package esp-agent-model-macros --package esp-agent-patterns --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros --features {{ library_features }} {{ c6_target }} {{ args }}
 
 # Build the library documentation for the ESP32-P4 and deny warnings.
 [group('code-check')]
 doc_p4 args="":
-  RUSTDOCFLAGS="-D warnings" cargo doc --locked --release --no-deps --package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-model --package esp-agent-model-macros --package esp-agent-patterns --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros --features esp-agent/chunker,esp-agent/classifier,esp-agent/turns {{ p4_target }} {{ args }}
+  RUSTDOCFLAGS="-D warnings" cargo doc --locked --release --no-deps --package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-model --package esp-agent-model-macros --package esp-agent-patterns --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros --features {{ library_features }} {{ p4_target }} {{ args }}
 
 # Build the library documentation for every supported chip and deny warnings.
 [group('code-check')]
 doc args="": (doc_s3 args) (doc_s31 args) (doc_c5 args) (doc_c6 args) (doc_p4 args)
 
+# Run the model tests without the `f16` and `int8` features, which cover the rejection of those tables.
+[group('code-check')]
+test_minimal args="":
+  {{ host_cargo }} test --locked --package esp-agent-model --target host-tuple {{ args }}
+
 # Run the library tests on this computer with the standard Rust toolchain.
 [group('code-check')]
-test args="": download_test_model
-  {{ host_cargo }} test --locked {{ host_packages }} --features esp-agent/chunker,esp-agent/classifier,esp-agent/turns --target host-tuple {{ args }}
+test args="": download_test_model test_minimal
+  {{ host_cargo }} test --locked {{ host_packages }} --features {{ library_features }} --target host-tuple {{ args }}
 
 # Run the library tests on this computer with coverage and write an LCOV report.
 # cargo-llvm-cov does not accept `host-tuple`, so pass the host triple explicitly.
 [group('code-check')]
-coverage output="lcov.info" args="": download_test_model
-  {{ host_cargo }} llvm-cov test --locked {{ host_packages }} --features esp-agent/chunker,esp-agent/classifier,esp-agent/turns --target "$(rustc +{{ host_toolchain }} --print host-tuple)" --lcov --output-path {{ output }} {{ args }}
+coverage output="lcov.info" args="": download_test_model test_minimal
+  {{ host_cargo }} llvm-cov test --locked {{ host_packages }} --features {{ library_features }} --target "$(rustc +{{ host_toolchain }} --print host-tuple)" --lcov --output-path {{ output }} {{ args }}
 
-# Run the benchmark report tests on this computer with the standard Rust toolchain.
+# Run the benchmark report tests and the model fixture checks on this computer with the standard Rust toolchain.
 [group('code-check')]
 test_bench args="": download_bench_models
-  {{ host_cargo }} test --locked --package esp-agent-bench --lib --bins --target host-tuple {{ args }}
+  {{ host_cargo }} test --locked --package esp-agent-bench --lib --bins --tests --target host-tuple {{ args }}
 
 # Check advisories, licenses, bans, and dependency sources.
 [group('code-check')]

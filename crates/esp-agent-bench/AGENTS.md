@@ -11,6 +11,8 @@ Unpublished criterion benchmarks that run on regular computers.
 - `benches/`: one file per group (`tokenize`, `embed`, `search`, `chunker`).
 - `src/report.rs` and `src/bin/bench_report.rs`: render the criterion results
   as Markdown.
+- `tests/encodings.rs`: checks every table encoding against the µSEM host
+  fixtures and a potion-4M round trip, since only this crate downloads models.
 - `src/quality.rs` and `src/bin/baseline_report.rs`: score the frozen baseline
   cases of `examples/common/src/baseline.rs` and print the host baseline. The
   crate includes that file, `corpus.rs`, `console.rs`, and the home of
@@ -18,11 +20,14 @@ Unpublished criterion benchmarks that run on regular computers.
 
 ## Not here
 
-- Library code or tests of library behavior: the layer crates.
+- Library code or tests of library behavior that need no downloaded model: the
+  layer crates.
 
 ## Dependencies
 
-- Allowed: `esp-agent` (with its `turns` feature), `criterion`, `serde`, and `serde_json`.
+- Allowed: `esp-agent` (with its `turns`, `f16`, and `int8` features),
+  `criterion`, `serde`, and `serde_json`, plus `esp-agent-pack` and `half` for
+  the tests.
 - The crate is `publish = false`; never publish it.
 
 ## `no_std`
@@ -39,8 +44,8 @@ This crate uses `std`. The chip Clippy recipes exclude it.
 
 ## Tests
 
-`just test_bench` tests the report renderer and the baseline pass rules. `just bench_smoke` runs every
-benchmark once.
+`just test_bench` tests the report renderer, the baseline pass rules, and the
+table encodings. `just bench_smoke` runs every benchmark once.
 
 ## Checks
 

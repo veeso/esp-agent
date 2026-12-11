@@ -11,8 +11,9 @@ starts.
 
 ## Pack the model
 
-The `esp-agent-pack` command turns a model folder into one file that holds the
-vocabulary and the embedding table.
+The `esp-agent-pack` command turns a model folder into one file that holds a
+64-byte header, the vocabulary, the scales of an 8-bit table, and the embedding
+table.
 
 ```sh
 cargo install esp-agent-pack
@@ -22,6 +23,31 @@ esp-agent-pack path/to/model model.bin
 The folder holds `tokenizer.json` and `model.safetensors`, as for `model!`. In
 this repository, `just pack_model` packs the potion-2M example model into
 `target/potion-2M.bin`.
+
+The table keeps its `f32` weights unless you choose a smaller encoding with
+`--encoding`:
+
+```sh
+esp-agent-pack --encoding int8-row path/to/model model.bin
+```
+
+| `--encoding` | Table in the image                | Firmware feature |
+| ------------ | --------------------------------- | ---------------- |
+| `f32`        | 4 bytes per weight (default)      |                  |
+| `f16`        | 2 bytes per weight                | `f16`            |
+| `int8-table` | 1 byte per weight, one scale      | `int8`           |
+| `int8-row`   | 1 byte per weight, per-row scales | `int8`           |
+
+Packing reports an error if a weight rounds to infinity in `f16` or if an
+8-bit scale is too large to decode to finite weights.
+
+The header names the encoding, so the firmware loads every image the same way.
+It only needs the matching [feature](crates.md#table-encodings):
+
+```toml
+[dependencies]
+esp-agent = { version = "0.7", features = ["int8"] }
+```
 
 ## Add a partition
 
@@ -70,8 +96,8 @@ as you would a model from `model!`.
 
 ## Errors
 
-`Model::from_bytes` checks the header and the vocabulary and returns a
-`ModelError` instead of crashing.
+`Model::from_bytes` checks the header, the scales, and the vocabulary and
+returns a `ModelError` instead of crashing.
 
 | Error                          | Usual cause                                      |
 | ------------------------------ | ------------------------------------------------ |
@@ -80,6 +106,9 @@ as you would a model from `model!`.
 | `UnsupportedVersion { found }` | The image came from another `esp-agent-pack`     |
 | `InvalidShape`                 | The header is damaged                            |
 | `InvalidVocabulary`            | The vocabulary is damaged                        |
+| `UnsupportedEncoding { .. }`   | The header is damaged                            |
+| `EncodingDisabled { .. }`      | The firmware lacks the `f16` or `int8` feature   |
+| `InvalidScales`                | The scales are damaged                           |
 
 The demo prints how to flash the model when it gets one of these errors.
 
@@ -88,8 +117,8 @@ The demo prints how to flash the model when it gets one of these errors.
 - A model loaded with `from_bytes` and a `model!` model of the same folder are
   different models for `Agent::new`. A `Knowledge` store embedded with one is
   refused by an agent built with the other, with `AgentError::ModelMismatch`.
-- Damage inside the embedding table is not detected, only damage to the header
-  and the vocabulary.
+- Damage inside the embedding table is not detected, only damage to the header,
+  the scales, and the vocabulary.
 - Bytes after the end of the image, such as erased flash, are ignored.
 
 ## Try it
