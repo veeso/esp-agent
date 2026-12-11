@@ -34,12 +34,27 @@ mod home;
 // For more information see: <https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/app_image_format.html#application-description>
 esp_bootloader_esp_idf::esp_app_desc!();
 
-#[cfg(any(
-    all(feature = "potion-2m", feature = "potion-4m"),
-    all(feature = "potion-2m", feature = "pubmedbert-2m"),
-    all(feature = "potion-4m", feature = "pubmedbert-2m"),
-))]
-compile_error!("enable at most one model feature");
+/// Rejects a build that enables two of the model features.
+macro_rules! at_most_one_model {
+    ($first:literal $(, $rest:literal)*) => {
+        $(
+            #[cfg(all(feature = $first, feature = $rest))]
+            compile_error!("enable at most one model feature");
+        )*
+        at_most_one_model!($($rest),*);
+    };
+    () => {};
+}
+
+at_most_one_model!(
+    "potion-2m",
+    "potion-4m",
+    "pubmedbert-2m",
+    "usem-d64-f16",
+    "usem-d64-f32",
+    "usem-d64-int8-row",
+    "usem-d64-int8-table"
+);
 
 /// The static embedding model of this build, embedded in the firmware image and read in
 /// place from flash. The path is relative to this crate.
@@ -47,7 +62,27 @@ compile_error!("enable at most one model feature");
 static MODEL: Model = esp_agent::model::model!("../common/models/potion-base-4M");
 #[cfg(feature = "pubmedbert-2m")]
 static MODEL: Model = esp_agent::model::model!("../common/models/pubmedbert-base-embeddings-2M");
-#[cfg(not(any(feature = "potion-4m", feature = "pubmedbert-2m")))]
+#[cfg(feature = "usem-d64-f16")]
+static MODEL: Model =
+    esp_agent::model::model!("../common/models/usem-lab/reference", encoding = "f16");
+#[cfg(feature = "usem-d64-f32")]
+static MODEL: Model = esp_agent::model::model!("../common/models/usem-lab/reference");
+#[cfg(feature = "usem-d64-int8-row")]
+static MODEL: Model =
+    esp_agent::model::model!("../common/models/usem-lab/reference", encoding = "int8-row");
+#[cfg(feature = "usem-d64-int8-table")]
+static MODEL: Model = esp_agent::model::model!(
+    "../common/models/usem-lab/reference",
+    encoding = "int8-table"
+);
+#[cfg(not(any(
+    feature = "potion-4m",
+    feature = "pubmedbert-2m",
+    feature = "usem-d64-f16",
+    feature = "usem-d64-f32",
+    feature = "usem-d64-int8-row",
+    feature = "usem-d64-int8-table"
+)))]
 static MODEL: Model = esp_agent::model::model!("../common/model");
 
 /// The name, revision, and checksums of [`MODEL`].
@@ -55,7 +90,29 @@ static MODEL: Model = esp_agent::model::model!("../common/model");
 const SPEC: ModelSpec = example_common::baseline::POTION_BASE_4M;
 #[cfg(feature = "pubmedbert-2m")]
 const SPEC: ModelSpec = example_common::baseline::PUBMEDBERT_BASE_EMBEDDINGS_2M;
-#[cfg(not(any(feature = "potion-4m", feature = "pubmedbert-2m")))]
+/// The research reference that every µSEM encoding is built from. It is not one of the
+/// supported models, so it is described here.
+#[cfg(any(
+    feature = "usem-d64-f16",
+    feature = "usem-d64-f32",
+    feature = "usem-d64-int8-row",
+    feature = "usem-d64-int8-table"
+))]
+const SPEC: ModelSpec = ModelSpec {
+    name: "usem-lab-potion-2m-embedded-en/c3-embedded-adapted",
+    repository: "veeso/usem-lab-potion-2m-embedded-en",
+    revision: "24153ed1a280396342271b3163d1174b1764e4cb",
+    model_sha256: "6b4ff8a08a4b6d82afc1e641fe4efe0e3f8f478fb69875be49cd60dfe383b383",
+    tokenizer_sha256: "eb2851b9eb7b73b2194d5bc2866762a2d8d8b1c745491c5d870cd92b4e5d083c",
+};
+#[cfg(not(any(
+    feature = "potion-4m",
+    feature = "pubmedbert-2m",
+    feature = "usem-d64-f16",
+    feature = "usem-d64-f32",
+    feature = "usem-d64-int8-row",
+    feature = "usem-d64-int8-table"
+)))]
 const SPEC: ModelSpec = example_common::baseline::POTION_BASE_2M;
 
 /// The model feature of this build, if any.
@@ -65,6 +122,14 @@ const MODEL_FEATURE: &str = if cfg!(feature = "potion-2m") {
     ", potion-4m"
 } else if cfg!(feature = "pubmedbert-2m") {
     ", pubmedbert-2m"
+} else if cfg!(feature = "usem-d64-f16") {
+    ", usem-d64-f16"
+} else if cfg!(feature = "usem-d64-f32") {
+    ", usem-d64-f32"
+} else if cfg!(feature = "usem-d64-int8-row") {
+    ", usem-d64-int8-row"
+} else if cfg!(feature = "usem-d64-int8-table") {
+    ", usem-d64-int8-table"
 } else {
     ""
 };
@@ -160,6 +225,10 @@ fn search_pass<'a>(
 }
 
 /// Runs every turn case in a fresh conversation and times and counts only the replies.
+#[allow(
+    clippy::large_stack_frames,
+    reason = "each case builds its own conversation, and the board report measures the stack used"
+)]
 fn turn_pass(verdicts: &mut [bool; TURN_CASES.len()]) -> Pass {
     let mut pass = Pass::default();
     let mut first_line = true;
@@ -251,6 +320,7 @@ fn main() -> ! {
     );
     row("Model", SPEC.name);
     row("Model revision", SPEC.revision);
+    row("Model encoding", MODEL.encoding());
     row("max_length", config.max_length);
     row("normalize", config.normalize);
 
@@ -327,6 +397,31 @@ fn main() -> ! {
     }
     if none {
         println!("none");
+    }
+
+    #[cfg(any(
+        feature = "usem-d64-f16",
+        feature = "usem-d64-f32",
+        feature = "usem-d64-int8-row",
+        feature = "usem-d64-int8-table"
+    ))]
+    {
+        // Eight fixed token IDs spread over the reference model's 16,000 rows.
+        let ids = [42, 2095, 4079, 6037, 8081, 10039, 12049, 15999];
+        let mut pooler = embedder;
+        pooler.config_mut().normalize = false;
+        let mut out = alloc::vec![0.0; pooler.dim()];
+        pooler.pool(&ids, &mut out);
+        core::hint::black_box(&out[..]);
+        for batch in 1..=3 {
+            let start = Instant::now();
+            for _ in 0..256 {
+                pooler.pool(core::hint::black_box(&ids), &mut out);
+                core::hint::black_box(&out[..]);
+            }
+            let us = start.elapsed().as_micros();
+            println!("Pooling batch {batch}: {us} us for 256 pools of 8 rows");
+        }
     }
 
     let delay = Delay::new();

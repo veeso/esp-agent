@@ -9,8 +9,8 @@ use serde_json::Value;
 
 const MODEL: &str = r#"
 pub use esp_agent::model::{
-    Embedder, EmbedderConfig, Model, ModelError, Scratch, WordPieceTokenizer, cosine_similarity,
-    model, normalize,
+    Embedder, EmbedderConfig, Encoding, Model, ModelError, Scratch, WordPieceTokenizer,
+    cosine_similarity, model, normalize,
 };
 pub fn embed(model: Model, text: &str) -> Vec<f32> { Embedder::new(model).embed(text) }
 "#;
@@ -69,7 +69,7 @@ const TURNS_ONLY: &str = r#", default-features = false, features = ["turns"]"#;
 const CLASSIFIER_ONLY: &str = r#", default-features = false, features = ["classifier"]"#;
 const SEARCH_AND_TURNS: &str = r#", features = ["turns"]"#;
 const CHUNKER_ONLY: &str = r#", default-features = false, features = ["chunker"]"#;
-const ALL_FEATURES: &str = r#", features = ["chunker", "classifier", "turns"]"#;
+const ALL_FEATURES: &str = r#", features = ["chunker", "classifier", "f16", "int8", "turns"]"#;
 
 /// One feature set of the facade and the crates it must and must not compile.
 struct Case {
@@ -238,6 +238,64 @@ fn search_module_is_absent_without_the_search_feature() {
 }
 
 #[test]
+fn function_local_models_require_their_encoding_feature() {
+    let suite = tempfile::tempdir().unwrap();
+    let target = suite.path().join("target");
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../esp-agent-model/tests/fixtures/tiny-2d");
+    for (encoding, feature) in [("f16", "f16"), ("int8-table", "int8"), ("int8-row", "int8")] {
+        let root = suite.path().join(encoding);
+        let source = format!(
+            r#"use esp_agent::model::{{Model, model}};
+               pub fn load() -> Model {{ model!({fixture:?}, encoding = "{encoding}") }}"#
+        );
+        write_consumer(&root, MINIMAL, &source);
+        let output = check(&root, &target, true);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let expected = format!("enable the `{feature}` feature of esp-agent-model");
+        let missing_feature = stdout
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .any(|event| {
+                let diagnostic = &event["message"];
+                diagnostic["code"]["code"] == "E0080"
+                    && diagnostic["message"]
+                        .as_str()
+                        .is_some_and(|message| message.contains(&expected))
+            });
+        assert!(
+            !output.status.success() && missing_feature,
+            "{encoding}: expected {expected}\n{stdout}\n{stderr}"
+        );
+    }
+}
+
+#[test]
+fn single_encoding_features_enable_only_the_selected_decoder() {
+    let suite = tempfile::tempdir().unwrap();
+    let target = suite.path().join("target");
+    for (feature, f16, int8) in [("f16", true, false), ("int8", false, true)] {
+        let root = suite.path().join(feature);
+        let attributes = format!(r#", default-features = false, features = ["{feature}"]"#);
+        let source = format!(
+            "use esp_agent::model::Encoding;
+             const _: () = assert!(Encoding::F16.is_enabled() == {f16});
+             const _: () = assert!(Encoding::Int8PerRow.is_enabled() == {int8});
+             const _: () = assert!(Encoding::Int8PerTable.is_enabled() == {int8});"
+        );
+        write_consumer(&root, &attributes, &source);
+        let output = check(&root, &target, false);
+        assert!(
+            output.status.success(),
+            "{feature}: {stderr}",
+            stderr = String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    suite.close().expect("remove feature test directory");
+}
+
+#[test]
 fn items_are_not_exported_at_the_top_level() {
     const ROOT_ITEMS: &[&str] = &[
         "ActionSpec",
@@ -259,6 +317,7 @@ fn items_are_not_exported_at_the_top_level() {
         "DynamicTargetCatalog",
         "Embedder",
         "EmbedderConfig",
+        "Encoding",
         "Evidence",
         "Hit",
         "Index",

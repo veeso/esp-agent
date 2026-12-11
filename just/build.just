@@ -32,6 +32,9 @@ host_cargo := "cargo +" + host_toolchain
 # Library packages that build and test on regular computers.
 host_packages := "--package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-model --package esp-agent-model-macros --package esp-agent-pack --package esp-agent-patterns --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros"
 
+# Every facade feature the library tests and documentation enable.
+library_features := "esp-agent/chunker,esp-agent/classifier,esp-agent/f16,esp-agent/int8,esp-agent/turns"
+
 # Folder the example firmware and the tests embed the model from.
 example_model_dir := "examples/common/model"
 
@@ -45,21 +48,35 @@ bench_models_dir := "examples/common/models"
 [group('build')]
 download_test_model: (_download_model example_model_dir example_model_url "f95ffde02ad06f63ae38eb9d400038cd5ccaf8411ec3cb650c6025113f96cbb8" "e67e803f624fb4d67dea1c730d06e1067e1b14d830e2c2202569e3ef0f70bb50")
 
+# Folder that holds the µSEM research fixtures: the F32 reference model and its low-precision variants.
+usem_lab_dir := bench_models_dir + "/usem-lab"
+
+# Pinned Hugging Face revisions of the µSEM F32 reference and of its low-precision variants.
+usem_reference_url := "https://huggingface.co/veeso/usem-lab-potion-2m-embedded-en/resolve/24153ed1a280396342271b3163d1174b1764e4cb/c3-embedded-adapted"
+usem_lab_url := "https://huggingface.co/veeso/usem-lab-embedded-en-precision-width/resolve/5fc34580094be7c7b2da6e43f489a884649d4e46"
+
 # Download every supported model: the reference potion-2M model and the two models only the benchmarks embed.
+# The µSEM fixtures come with them.
 [group('build')]
-download_bench_models: download_test_model (_download_model (bench_models_dir + "/pubmedbert-base-embeddings-2M") "https://huggingface.co/NeuML/pubmedbert-base-embeddings-2M/resolve/175c20e200ec8780103bb998e1018df0b704a64b" "0f5f1fd6dbb25e22edc1bd1cf8ffa5089690a33cb29ab49896eed80ef687d110" "9355eae89d401cee6b1f7c9acaf4791191e3b22c918e5f616b6baea13b66e748") (_download_model (bench_models_dir + "/potion-base-4M") "https://huggingface.co/minishlab/potion-base-4M/resolve/9b3cff412d30be9ae8603fe10224c224f3401869" "8a7140edd17ffab30ddcff1135eda127df57abfae856203dbd7b3d061295c31a" "e67e803f624fb4d67dea1c730d06e1067e1b14d830e2c2202569e3ef0f70bb50")
+download_bench_models: download_test_model download_usem_lab (_download_model (bench_models_dir + "/pubmedbert-base-embeddings-2M") "https://huggingface.co/NeuML/pubmedbert-base-embeddings-2M/resolve/175c20e200ec8780103bb998e1018df0b704a64b" "0f5f1fd6dbb25e22edc1bd1cf8ffa5089690a33cb29ab49896eed80ef687d110" "9355eae89d401cee6b1f7c9acaf4791191e3b22c918e5f616b6baea13b66e748") (_download_model (bench_models_dir + "/potion-base-4M") "https://huggingface.co/minishlab/potion-base-4M/resolve/9b3cff412d30be9ae8603fe10224c224f3401869" "8a7140edd17ffab30ddcff1135eda127df57abfae856203dbd7b3d061295c31a" "e67e803f624fb4d67dea1c730d06e1067e1b14d830e2c2202569e3ef0f70bb50")
+
+# Download the µSEM reference model and its low-precision variants, with the host outputs of each.
+[group('build')]
+download_usem_lab: (_download_files (usem_lab_dir + "/reference") (usem_reference_url) "model.safetensors:6b4ff8a08a4b6d82afc1e641fe4efe0e3f8f478fb69875be49cd60dfe383b383" "tokenizer.json:eb2851b9eb7b73b2194d5bc2866762a2d8d8b1c745491c5d870cd92b4e5d083c") (_download_files (usem_lab_dir + "/d16-f32") (usem_lab_url + "/d16-f32") "model.safetensors:ea1cce3e9886b10e4802b0e85033d460185e69b3cbdcd03247e410dbddcb8d63" "tokenizer.json:eb2851b9eb7b73b2194d5bc2866762a2d8d8b1c745491c5d870cd92b4e5d083c" "reference.json:c21244f0db3d308f07dbcef48ff6d0dbb4d4bf22ca5b89f53cda6e79dbb3fe20") (_download_files (usem_lab_dir + "/d32-f32") (usem_lab_url + "/d32-f32") "model.safetensors:4b0cac5c83020150c4802095a2a45f1246061c2a7ae7c134818589a50da89c94" "tokenizer.json:eb2851b9eb7b73b2194d5bc2866762a2d8d8b1c745491c5d870cd92b4e5d083c" "reference.json:3e81881044ba8503c3e8a09b40767d19011a3915c85e218f0613feda22eadb93") (_download_files (usem_lab_dir + "/d16-f16") (usem_lab_url + "/d16-f16") "packed.bin:983af970bf113891bb83e79dbeea80d5aa69c4fb997e62c554e56b1f3a7a7d23" "reference.json:b8ccf6b469e9e344d0e1f2f84f6089ef4a029df18c168fd6ba9a8475d597b748") (_download_files (usem_lab_dir + "/d16-int8-table") (usem_lab_url + "/d16-int8-table") "packed.bin:a3540abd661ee84189d64a54e9716d15ff38ed6ca14b2ca9c3d909186435f7cb" "reference.json:84dafc365c6f040ade3defc0c7874668c5373acee940c244cebd19ec443e00ee") (_download_files (usem_lab_dir + "/d16-int8-row") (usem_lab_url + "/d16-int8-row") "packed.bin:a4e7f2ebdf05cd19525de001a6c76790fecf0b2576bfb50f7fc68fe13b69c16d" "reference.json:d4d824278e7846db974325945014033e93580664dd46ee48fb2b88a4571b94b6") (_download_files (usem_lab_dir + "/d32-f16") (usem_lab_url + "/d32-f16") "packed.bin:c7306f70931c70eed7509780f38835eccdc068dedea39023b4341c3b753c80f8" "reference.json:52323287806bc1cb41ca8e2a7207121d94e237dfb608d412785351c55da10174") (_download_files (usem_lab_dir + "/d32-int8-table") (usem_lab_url + "/d32-int8-table") "packed.bin:91b66c94e83557293772c273279d8a02d08052b46de3cdb9c5660b398381ef29" "reference.json:e0fcce07262f4e7a9a33c46ee2936d28f9b64e714cea4449471d332742428408") (_download_files (usem_lab_dir + "/d32-int8-row") (usem_lab_url + "/d32-int8-row") "packed.bin:7979ffbf0972be9a4a2e6790ba8b95d0ec57323e66020d6d494486c1d9a07991" "reference.json:b038dca0918de49b4c3452b6b9c7911f19fe9f7f4068325efb9c5a312b64cf2f") (_download_files (usem_lab_dir + "/d64-f16") (usem_lab_url + "/d64-f16") "packed.bin:77261addd391beb8872c0130b66eb602b7ee1cc82adc04af12b3eaad34dca897" "reference.json:1bc6bde8efa87d62ffd217285e1f0c7e514dccd751efbf6af8a090712feadb48") (_download_files (usem_lab_dir + "/d64-int8-table") (usem_lab_url + "/d64-int8-table") "packed.bin:231de599238207c83021c441dc03d2c3c19e7292ae50045826d4add9a89ddd31" "reference.json:33be4994a400ff885674b7ddeaed0cd2c9e3c7fdee117745c37ac99ef69e5b5a") (_download_files (usem_lab_dir + "/d64-int8-row") (usem_lab_url + "/d64-int8-row") "packed.bin:2ab62278384390c94d5c8a9ecd7e5bf48ba48e9e5ce49de20d492ad59457f5aa" "reference.json:a44ad1d281fb88ba0b95b56eba7ab22e587e847f240faea3efb95e34f0223999")
 
 # Download `model.safetensors` and `tokenizer.json` of one model into `dir`, and check their checksums.
 [private]
-_download_model dir url model_sha256 tokenizer_sha256:
+_download_model dir url model_sha256 tokenizer_sha256: (_download_files (dir) (url) ("model.safetensors:" + model_sha256) ("tokenizer.json:" + tokenizer_sha256))
+
+# Download files into `dir` from `url` and check their checksums. Each entry is `name:sha256`.
+[private]
+_download_files dir url +entries:
   #!/usr/bin/env bash
   set -euo pipefail
   mkdir -p "{{ dir }}"
-  for entry in \
-    "model.safetensors {{ model_sha256 }}" \
-    "tokenizer.json {{ tokenizer_sha256 }}"
-  do
-    read -r name checksum <<< "$entry"
+  for entry in {{ entries }}; do
+    name="${entry%%:*}"
+    checksum="${entry#*:}"
     path="{{ dir }}/$name"
     if [ -f "$path" ] && echo "$checksum  $path" | shasum -a 256 -c --status; then
       continue

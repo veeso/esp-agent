@@ -3,6 +3,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+use crate::encoding::Encoding;
 use crate::model::Model;
 use crate::scratch::Scratch;
 use crate::tokenizer::{NormalizedText, WordPieceTokenizer};
@@ -167,6 +168,56 @@ impl Embedder {
         self.pool(ids, out);
     }
 
+    /// Returns the `f32` scale at `index` of the model's scales.
+    #[cfg(feature = "int8")]
+    fn scale(&self, index: usize) -> f32 {
+        f32::from_le_bytes(self.model.scales().as_chunks::<4>().0[index])
+    }
+
+    /// Writes the mean of the rows of `ids` into the zeroed `out`.
+    ///
+    /// `decode` turns a row index and the bytes of that row into its values, and `factor`
+    /// multiplies every column sum once. Every caller gets its own copy of the loop, with
+    /// its decoder inlined.
+    fn mean_rows<R>(
+        &self,
+        ids: &[u32],
+        out: &mut [f32],
+        factor: f32,
+        decode: impl Fn(usize, &'static [u8]) -> R,
+    ) where
+        R: Iterator<Item = f32>,
+    {
+        let table = self.model.table();
+        let vocab_size = self.model.vocab_size();
+        let row_bytes = self.dim() * self.model.encoding().bytes_per_weight();
+        // Ids outside the table cannot happen with a vocab built against it: skip them.
+        let rows = ids.iter().filter_map(|&id| {
+            let id = id as usize;
+            (id < vocab_size).then_some(id)
+        });
+        let row = |id: usize| decode(id, &table[id * row_bytes..(id + 1) * row_bytes]);
+        for id in rows.clone() {
+            for (acc, value) in out.iter_mut().zip(row(id)) {
+                *acc += value;
+            }
+        }
+        for (column, sum) in out.iter_mut().enumerate() {
+            let scaled = *sum * factor;
+            if scaled.is_finite() {
+                *sum = scaled / ids.len() as f32;
+            } else {
+                // Retry just the overflowing column, keeping ordinary rows on the f32 fast path.
+                let wide_sum: f64 = rows
+                    .clone()
+                    .filter_map(|id| row(id).nth(column))
+                    .map(f64::from)
+                    .sum();
+                *sum = (wide_sum * f64::from(factor) / ids.len() as f64) as f32;
+            }
+        }
+    }
+
     /// Mean-pools the rows of `ids` into `out`, then optionally L2-normalizes.
     ///
     /// Supply an output buffer of [`dim`](Self::dim) floats for the full embedding.
@@ -178,29 +229,33 @@ impl Embedder {
         if ids.is_empty() {
             return;
         }
-        let table = self.model.table();
-        let vocab_size = self.model.vocab_size();
-        let row_bytes = self.dim() * size_of::<f32>();
-        // Ids outside the table cannot happen with a vocab built against it: skip them.
-        let rows = ids.iter().filter_map(|&id| {
-            let id = id as usize;
-            (id < vocab_size).then(|| &table[id * row_bytes..(id + 1) * row_bytes])
-        });
-        for row in rows.clone() {
-            for (acc, bytes) in out.iter_mut().zip(row.as_chunks::<4>().0) {
-                *acc += f32::from_le_bytes(*bytes);
-            }
-        }
-        for (column, sum) in out.iter_mut().enumerate() {
-            if sum.is_finite() {
-                *sum /= ids.len() as f32;
-            } else {
-                // Retry just the overflowing column, keeping ordinary rows on the f32 fast path.
-                let wide_sum: f64 = rows
-                    .clone()
-                    .map(|row| f64::from(f32::from_le_bytes(row.as_chunks::<4>().0[column])))
-                    .sum();
-                *sum = (wide_sum / ids.len() as f64) as f32;
+        match self.model.encoding() {
+            Encoding::F32 => self.mean_rows(ids, out, 1.0, |_, row| {
+                let values = row.as_chunks::<4>().0.iter();
+                values.map(|bytes| f32::from_le_bytes(*bytes))
+            }),
+            #[cfg(feature = "f16")]
+            Encoding::F16 => self.mean_rows(ids, out, 1.0, |_, row| {
+                let values = row.as_chunks::<2>().0.iter();
+                values.map(|bytes| crate::encoding::f16_to_f32(u16::from_le_bytes(*bytes)))
+            }),
+            // One scale covers the table, so the codes are summed and scaled once.
+            #[cfg(feature = "int8")]
+            Encoding::Int8PerTable => self.mean_rows(ids, out, self.scale(0), |_, row| {
+                row.iter().map(|code| f32::from(code.cast_signed()))
+            }),
+            #[cfg(feature = "int8")]
+            Encoding::Int8PerRow => self.mean_rows(ids, out, 1.0, |id, row| {
+                let scale = self.scale(id);
+                row.iter()
+                    .map(move |code| f32::from(code.cast_signed()) * scale)
+            }),
+            // `from_raw` and `from_bytes` reject a table whose feature is off.
+            #[cfg(not(feature = "f16"))]
+            Encoding::F16 => unreachable!("an f16 model needs the `f16` feature"),
+            #[cfg(not(feature = "int8"))]
+            Encoding::Int8PerTable | Encoding::Int8PerRow => {
+                unreachable!("an 8-bit model needs the `int8` feature")
             }
         }
         if self.config.normalize {
@@ -411,6 +466,62 @@ mod tests {
         assert_eq!(out, [0.5, 0.0]);
         embedder.pool(&[10, 4], &mut out);
         assert_eq!(out, [0.5, 0.0]);
+    }
+
+    /// An embedder that returns the plain mean of the rows of `model`.
+    #[cfg(any(feature = "f16", feature = "int8"))]
+    fn raw(model: crate::Model) -> Embedder {
+        Embedder::with_config(
+            model,
+            EmbedderConfig {
+                normalize: false,
+                ..EmbedderConfig::default()
+            },
+        )
+    }
+
+    #[cfg(feature = "int8")]
+    #[test]
+    fn int8_per_row_pools_scaled_codes() {
+        // Rows are [2, -4] * 0.5 and [127, -128] * 0.25: -128 is outside the symmetric range.
+        let weights = [2, (-4i8) as u8, 127, (-128i8) as u8];
+        let model = test_util::model_with(crate::Encoding::Int8PerRow, &[0.5, 0.25], &weights, 2);
+        let mut out = [0.0; 2];
+        raw(model).pool(&[0, 1], &mut out);
+        assert_eq!(out, [(1.0 + 31.75) / 2.0, (-2.0 - 32.0) / 2.0]);
+    }
+
+    #[cfg(feature = "int8")]
+    #[test]
+    fn int8_zero_rows_pool_to_zero() {
+        let model =
+            test_util::model_with(crate::Encoding::Int8PerRow, &[0.0, 1.0], &[0, 0, 3, 3], 2);
+        let mut out = [9.0; 2];
+        Embedder::new(model).pool(&[0, 0], &mut out);
+        assert_eq!(out, [0.0, 0.0]);
+    }
+
+    #[cfg(feature = "int8")]
+    #[test]
+    fn int8_per_table_applies_the_scale_once() {
+        let weights = [8, 16, 24, (-8i8) as u8];
+        let model = test_util::model_with(crate::Encoding::Int8PerTable, &[0.125], &weights, 2);
+        let mut out = [0.0; 2];
+        // Id 5 is outside the table and counts as a zero row.
+        raw(model).pool(&[0, 1, 5], &mut out);
+        assert_eq!(out, [32.0 * 0.125 / 3.0, 8.0 * 0.125 / 3.0]);
+    }
+
+    #[cfg(feature = "f16")]
+    #[test]
+    fn f16_pools_decoded_halves() {
+        let halves = [1.0f32, -2.0, 0.5, 4.0]
+            .map(|value| half::f16::from_f32(value).to_bits().to_le_bytes())
+            .concat();
+        let model = test_util::model_with(crate::Encoding::F16, &[], &halves, 2);
+        let mut out = [0.0; 2];
+        raw(model).pool(&[0, 1], &mut out);
+        assert_eq!(out, [0.75, 1.0]);
     }
 
     #[test]

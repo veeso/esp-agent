@@ -8,8 +8,11 @@ The `std` model compiler and the `esp-agent-pack` command.
 
 - `src/compile.rs`: validates a model folder and compiles its vocabulary, for
   `esp-agent-model-macros` and for the command.
+- `src/encode.rs`: stores a compiled table as `f32`, `f16`, or 8-bit codes, for
+  the command and for `model!`.
 - `src/image.rs`: packs a compiled model into one image.
-- `src/main.rs`: the `esp-agent-pack <MODEL_DIR> <OUTPUT>` command.
+- `src/main.rs`: the `esp-agent-pack [--encoding <NAME>] <MODEL_DIR> <OUTPUT>`
+  command.
 - `src/test_util.rs`: model folders for tests, behind the `test-util` feature.
 
 ## Not here
@@ -20,7 +23,8 @@ The `std` model compiler and the `esp-agent-pack` command.
 
 ## Dependencies
 
-- Allowed: `serde`, `serde_json`, and `tempfile` (optional, for `test-util`).
+- Allowed: `half`, `serde`, `serde_json`, and `tempfile` (optional, for
+  `test-util`).
 - Never: any `esp-agent` crate that depends on it.
 
 ## `no_std`
@@ -30,8 +34,8 @@ exclude it; `just clippy_pack` lints it on the host.
 
 ## API rules
 
-- The compiler items are internal and `#[doc(hidden)]`; only the command is
-  user-facing.
+- The compiler and macro helpers are internal and `#[doc(hidden)]`. The command,
+  packing functions, and their encoding selector are user-facing.
 - The image format must stay in step with `Model::from_bytes` in
   `esp-agent-model`: change both together.
 

@@ -12,7 +12,8 @@ Read the [documentation website](https://esp-agent.veeso.dev) for guides.
 ## Usage
 
 Add the following
-dependency to the firmware manifest. No library feature flags are required.
+dependency to the firmware manifest. No library feature flags are required for
+`f32` models.
 
 ```toml
 [dependencies]
@@ -32,6 +33,24 @@ let vector = embedder.embed("Replace the pump bearing when vibration rises above
 `model!` embeds the `tokenizer.json` and `model.safetensors` of a folder in the
 firmware. `Model::from_bytes` loads an image that the `esp-agent-pack` command
 wrote, for example from a flash partition.
+
+## Smaller tables
+
+The `f16` and `int8` features, both off by default, add the pooling of tables
+stored as `f16` weights or 8-bit codes:
+
+```toml
+[dependencies]
+esp-agent-model = { version = "0.7", features = ["int8"] }
+```
+
+```rust
+static SMALL: Model = model!("model", encoding = "int8-row");
+```
+
+The encodings are `f32`, `f16`, `int8-table` (one scale for the table), and
+`int8-row` (one scale per row). `esp-agent-pack --encoding` writes images of the
+same encodings.
 
 ## Credits
 

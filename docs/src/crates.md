@@ -17,7 +17,7 @@ conversation's action type can be chosen independently.
 | Crate                    | What it holds                                                                                                                                                                                                 | Depend on it directly when                             |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
 | `esp-agent`              | The `model`, `search`, `chunker`, `classifier`, and `turns` modules and the crate guide, with search behind `search`, turns behind `turns`, chunking behind `chunker`, and classification behind `classifier` | Use the layers through one dependency                  |
-| `esp-agent-model`        | `Model`, `Embedder`, the WordPiece tokenizer, `Scratch`, `model!`                                                                                                                                             | The firmware only embeds text                          |
+| `esp-agent-model`        | `Model`, `Encoding`, `Embedder`, the WordPiece tokenizer, `Scratch`, `model!`                                                                                                                                 | The firmware only embeds text                          |
 | `esp-agent-chunker`      | `Chunker`, `ChunkConfig`, `Passage`, `Section`, and `ChunkError` for splitting documents into token-bounded passages that trace to their source                                                               | Split text into passages without a document store      |
 | `esp-agent-classifier`   | `SemanticClassifier`, `ClassifiedResult`, `MatchPolicy`, and `ClassifierLimits` for classification, routing, and decisions                                                                                    | Add classification and routing without search or turns |
 | `esp-agent-retrieval`    | `Index`, `Knowledge`, and `Agent` for stored-text search                                                                                                                                                      | Add stored-text search                                 |
@@ -38,6 +38,8 @@ serves as input to recognition. Authorization is a firmware decision.
 | ------------ | ------------------------------------------------------------------------------------------------ | ------- |
 | `chunker`    | The `chunker` module: `Chunker`, `ChunkConfig`, `Passage`, `Section`, and `ChunkError`           |         |
 | `classifier` | The `classifier` module: `SemanticClassifier`, `ClassifiedResult`, `MatchPolicy`, and its limits |         |
+| `f16`        | Pooling of model tables stored as `f16` weights                                                  |         |
+| `int8`       | Pooling of model tables stored as 8-bit codes                                                    |         |
 | `search`     | The `search` module: `Knowledge`, `Index`, `Agent`, and their search methods                     | Yes     |
 | `turns`      | The `turns` module: `Conversation`, catalogs, vocabularies, and the turn macros                  |         |
 
@@ -63,6 +65,37 @@ A firmware that only recognizes commands, like the
 esp-agent = { version = "0.7", default-features = false, features = ["turns"] }
 ```
 
+## Table encodings
+
+A model's table holds `f32` weights, which every build reads. The `f16` and
+`int8` features add no layer, only the pooling of smaller tables, so they
+combine with any configuration above. This firmware only embeds text, from a
+table of 8-bit codes:
+
+```toml
+[dependencies]
+esp-agent = { version = "0.7", default-features = false, features = ["int8"] }
+```
+
+`model!` quantizes the table while the firmware compiles:
+
+```rust
+use esp_agent::model::{Model, model};
+
+static POTION: Model = model!("model", encoding = "int8-row");
+```
+
+| Encoding       | Table bytes per weight                        | Feature |
+| -------------- | --------------------------------------------- | ------- |
+| `"f32"`        | 4, as the model folder stores them (default)  |         |
+| `"f16"`        | 2                                             | `f16`   |
+| `"int8-table"` | 1, plus one 4-byte scale                      | `int8`  |
+| `"int8-row"`   | 1, plus 4 bytes of scale per vocabulary token | `int8`  |
+
+Smaller tables lose precision, so check the results on your own texts.
+For a flash partition with a smaller table, see
+[Model in a Flash Partition](partitions.md).
+
 ## Measuring the footprint
 
 `just size_s3` builds the `home-assistant` firmware for the ESP32-S3 without
@@ -82,6 +115,7 @@ firmware's image.
 
 Add the following
 dependencies to the firmware manifest. No library feature flags are required.
+For a smaller table, enable `f16` or `int8` on `esp-agent-model`.
 
 ```toml
 [dependencies]

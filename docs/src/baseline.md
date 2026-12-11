@@ -412,6 +412,12 @@ A turn case starts a fresh conversation, so its warmed allocations equal its
 first-use allocations: the pass never reuses a conversation. Only the search
 workload reuses its buffers between passes.
 
+The µSEM research builds also time mean pooling over eight fixed token IDs.
+Each build warms the rows and output buffer, then prints the elapsed microseconds
+for each of three batches of 256 pools. Divide a batch time by 256 for the cost
+of one eight-row pool. The timer includes row lookup, decoding, and averaging.
+Tokenization, L2 normalization, and search are outside this measurement.
+
 ### Firmware image size
 
 `just baseline_sizes_s3` builds the release `baseline` firmware once per model

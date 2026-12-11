@@ -4,6 +4,7 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use crate::_private::RawModel;
+use crate::encoding::Encoding;
 use crate::model::Model;
 use crate::tokenizer::{Vocab, WordPieceTokenizer};
 
@@ -71,6 +72,28 @@ pub(crate) fn table(rows: &[&[f32]]) -> &'static [u8] {
     Box::leak(bytes.into_boxed_slice())
 }
 
+/// A model over [`VOCAB`] whose table is `weights`, stored as `encoding` says, with `dim`
+/// columns.
+#[cfg(any(feature = "f16", feature = "int8"))]
+pub(crate) fn model_with(encoding: Encoding, scales: &[f32], weights: &[u8], dim: usize) -> Model {
+    let scales: Vec<u8> = scales
+        .iter()
+        .flat_map(|scale| scale.to_le_bytes())
+        .collect();
+    crate::_private::model(RawModel {
+        file: Box::leak(weights.to_vec().into_boxed_slice()),
+        tensor_start: 0,
+        tensor_end: weights.len(),
+        scales: Box::leak(scales.into_boxed_slice()),
+        encoding,
+        vocab: vocab_blob(VOCAB),
+        vocab_size: weights.len() / (dim * encoding.bytes_per_weight()),
+        dim,
+        unk_id: 0,
+        max_chars_per_word: 100,
+    })
+}
+
 /// A model over [`VOCAB`] whose table is `rows` and whose unknown id is 0.
 pub(crate) fn model(rows: &[&[f32]]) -> Model {
     let table = table(rows);
@@ -78,6 +101,8 @@ pub(crate) fn model(rows: &[&[f32]]) -> Model {
         file: table,
         tensor_start: 0,
         tensor_end: table.len(),
+        scales: &[],
+        encoding: Encoding::F32,
         vocab: vocab_blob(VOCAB),
         vocab_size: rows.len(),
         dim: rows.first().map_or(0, |row| row.len()),

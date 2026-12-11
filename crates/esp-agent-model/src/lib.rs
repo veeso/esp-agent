@@ -19,12 +19,22 @@
 //! The macro validates the folder while the firmware compiles, and its result can
 //! initialize a `static`. Call it once per model: the same firmware can embed several.
 //!
-//! The table is included as-is and stays in flash, where it is read in place. The
+//! The table is included as-is and stays in flash, where it is read in place. With
+//! `encoding = "..."`, [`model!`] stores it in fewer bytes instead. The
 //! vocabulary is compiled into a sorted binary blob that is also read in place.
 //! [`model!`] embeds the model in the app image, so the application partition must be
 //! large enough to hold every model: potion-2M takes about 7.2 MiB. [`Model::from_bytes`]
 //! loads a packed image from elsewhere, such as a flash partition of its own, as the
 //! [guide](https://esp-agent.veeso.dev/partitions.html) explains.
+//!
+//! # Feature flags
+//!
+//! | name   | description                      | default |
+//! | ------ | -------------------------------- | ------- |
+//! | `f16`  | Pool tables of `f16` weights.    |         |
+//! | `int8` | Pool tables of 8-bit codes.      |         |
+//!
+//! `f32` tables work in every build. [`Encoding`] names how a model stores its weights.
 //!
 //! # Embedding text
 //!
@@ -62,12 +72,15 @@
 extern crate alloc;
 
 mod embedder;
+mod encoding;
 mod model;
 mod scratch;
 mod tokenizer;
 
 #[doc(inline)]
 pub use embedder::{Embedder, EmbedderConfig, cosine_similarity};
+#[doc(inline)]
+pub use encoding::Encoding;
 #[doc(inline)]
 pub use model::{Model, ModelError};
 #[doc(inline)]
@@ -80,7 +93,7 @@ mod test_util;
 
 /// Embeds a WordPiece model folder in the firmware and evaluates to a `Model`.
 ///
-/// The argument is a string literal naming a folder that holds two files:
+/// The first argument is a string literal naming a folder that holds two files:
 ///
 /// * `tokenizer.json`: a Hugging Face WordPiece tokenizer whose continuing
 ///   subword prefix is `##`. Each vocabulary token must fit in 255 UTF-8 bytes.
@@ -97,17 +110,33 @@ mod test_util;
 /// The expansion is a constant expression, so it can initialize a `static`.
 /// The table stays in flash and is read in place.
 ///
+/// # Encodings
+///
+/// An optional `encoding = "..."` argument stores the table in fewer bytes. The macro
+/// quantizes the `f32` weights while the firmware compiles, and the result is the same as
+/// that of the `esp-agent-pack --encoding` command.
+///
+/// | encoding       | bytes per weight | feature |
+/// | -------------- | ---------------- | ------- |
+/// | `"f32"`        | 4                |         |
+/// | `"f16"`        | 2                | `f16`   |
+/// | `"int8-table"` | 1                | `int8`  |
+/// | `"int8-row"`   | 1                | `int8`  |
+///
+/// An encoding whose feature is not enabled is a compile error.
+///
 /// ```rust,ignore
 /// use esp_agent::model::{Model, model};
 /// // With a direct esp-agent-model dependency, use this import instead:
 /// // use esp_agent_model::{Model, model};
 ///
 /// static POTION: Model = model!("model");
+/// static SMALL: Model = model!("model", encoding = "int8-row");
 /// ```
 #[macro_export]
 macro_rules! model {
     ($($input:tt)*) => {{
-        use $crate::_private::RawModel;
+        use $crate::_private::{Encoding, RawModel};
         $crate::_private::model($crate::_private::compile_model!($($input)*))
     }};
 }
@@ -117,15 +146,22 @@ macro_rules! model {
 pub mod _private {
     pub use esp_agent_model_macros::compile_model;
 
+    pub use crate::Encoding;
+
     /// The pieces of a compiled model folder, as laid out by `model!`.
     #[derive(Debug)]
     pub struct RawModel {
-        /// The whole `model.safetensors` file, 4-byte aligned.
+        /// The bytes that hold the table, 4-byte aligned: the whole `model.safetensors`
+        /// file for `f32`, or the encoded weights.
         pub file: &'static [u8],
         /// Byte offset of the table inside `file`.
         pub tensor_start: usize,
         /// Byte offset one past the end of the table inside `file`.
         pub tensor_end: usize,
+        /// Little-endian `f32` scales: none, one, or one per row, as `encoding` says.
+        pub scales: &'static [u8],
+        /// How the table stores its weights.
+        pub encoding: Encoding,
         /// The sorted vocabulary blob.
         pub vocab: &'static [u8],
         /// Rows of the table.
@@ -142,8 +178,9 @@ pub mod _private {
     ///
     /// # Panics
     ///
-    /// Panics if the table's byte range is reversed or extends beyond the file,
-    /// or if the table does not hold `vocab_size * dim` `f32` values.
+    /// Panics if this build does not enable the encoding, if the table's byte range is
+    /// reversed or extends beyond the file, if the table does not hold `vocab_size * dim`
+    /// weights, or if the scales do not match the encoding.
     #[must_use]
     pub const fn model(raw: RawModel) -> crate::Model {
         crate::Model::from_raw(raw)

@@ -43,6 +43,36 @@ fn embed_scratch_matches_embed() {
     );
 }
 
+#[cfg(all(feature = "f16", feature = "int8"))]
+#[test]
+fn embedded_and_packed_quantized_models_embed_identically() {
+    use esp_agent_model::Encoding;
+    use esp_agent_pack::Encoding as Packed;
+
+    static ROW: Model = model!("tests/fixtures/tiny-3d", encoding = "int8-row");
+    static HALF: Model = model!("tests/fixtures/tiny-3d", encoding = "f16");
+
+    for (embedded, encoding, packed) in [
+        (ROW, Encoding::Int8PerRow, Packed::Int8PerRow),
+        (HALF, Encoding::F16, Packed::F16),
+    ] {
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/tiny-3d");
+        let image = esp_agent_pack::pack_with(folder.as_ref(), packed).unwrap();
+        let loaded = Model::from_bytes(image.leak()).unwrap();
+        assert_eq!(
+            (embedded.encoding(), loaded.encoding()),
+            (encoding, encoding)
+        );
+        for text in ["", "hello", "hello unknown hello"] {
+            assert_eq!(
+                Embedder::new(embedded).embed(text),
+                Embedder::new(loaded).embed(text),
+                "{encoding}: {text:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn same_as_tells_models_apart() {
     assert!(TINY_2D.same_as(&TINY_2D));

@@ -1,38 +1,43 @@
 //! Packs a model folder into the single image that `Model::from_bytes` loads.
 //!
-//! An image is little-endian: a 48-byte header, the vocabulary blob, zero padding up to a
-//! multiple of 4 bytes, then the `f32` embedding table.
+//! An image is little-endian: a 64-byte header, the vocabulary blob, the scales, and the
+//! embedding table, with zero padding up to a multiple of 4 bytes before the last two.
 //!
-//! | Offset | Size | Field                                            |
-//! | ------ | ---- | ------------------------------------------------ |
-//! | 0      | 8    | magic `b"ESPAGENT"`                              |
-//! | 8      | 4    | format version, `1`                              |
-//! | 12     | 4    | `vocab_size` (table rows)                        |
-//! | 16     | 4    | `dim` (table columns)                            |
-//! | 20     | 4    | `unk_id`                                         |
-//! | 24     | 4    | `max_chars_per_word`                             |
-//! | 28     | 4    | `vocab_offset` (from image start)                |
-//! | 32     | 4    | `vocab_len`                                      |
-//! | 36     | 4    | `table_offset` (from image start, multiple of 4) |
-//! | 40     | 4    | `table_len` (`vocab_size * dim * 4`)             |
-//! | 44     | 4    | reserved, written as `0`                         |
+//! | Offset | Size | Field                                                   |
+//! | ------ | ---- | ------------------------------------------------------- |
+//! | 0      | 8    | magic `b"ESPAGENT"`                                     |
+//! | 8      | 4    | format version, `2`                                     |
+//! | 12     | 4    | `vocab_size` (table rows)                               |
+//! | 16     | 4    | `dim` (table columns)                                   |
+//! | 20     | 4    | `unk_id`                                                |
+//! | 24     | 4    | `max_chars_per_word`                                    |
+//! | 28     | 4    | `vocab_offset` (from image start)                       |
+//! | 32     | 4    | `vocab_len`                                             |
+//! | 36     | 4    | `dtype`: 0 `f32`, 1 `f16`, 2 `i8`                       |
+//! | 40     | 4    | `scale_mode`: 0 none, 1 one per table, 2 one per row    |
+//! | 44     | 4    | `scales_offset` (from image start, multiple of 4)       |
+//! | 48     | 4    | `scales_len` (bytes of `f32` scales)                    |
+//! | 52     | 4    | `table_offset` (from image start, multiple of 4)        |
+//! | 56     | 4    | `table_len` (`vocab_size * dim * bytes per weight`)     |
+//! | 60     | 4    | reserved, written as `0`                                |
 
 use std::fmt;
 use std::path::Path;
 
 use crate::compile::{CompileError, CompiledModel, compile};
+use crate::encode::{Encoding, encode_table};
 
 /// The first eight bytes of every model image.
 pub const MAGIC: [u8; 8] = *b"ESPAGENT";
 
 /// The format version this crate writes.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// Bytes in the image header, which is also the offset of the vocabulary.
-pub const HEADER_LEN: usize = 48;
+pub const HEADER_LEN: usize = 64;
 
-/// Bytes the table is aligned to inside the image.
-const TABLE_ALIGN: usize = 4;
+/// Bytes the scales and the table are aligned to inside the image.
+const SECTION_ALIGN: usize = 4;
 
 /// Why a model folder cannot be packed.
 #[derive(Debug, PartialEq, Eq)]
@@ -40,10 +45,27 @@ const TABLE_ALIGN: usize = 4;
 pub enum PackError {
     /// The model folder cannot be compiled.
     Compile(CompileError),
+    /// An `f32` weight would round to infinity in `f16`.
+    F16WeightOutOfRange {
+        /// The row of the offending weight.
+        row: usize,
+        /// The column of the offending weight.
+        column: usize,
+    },
+    /// An 8-bit scale would decode a signed byte to infinity.
+    Int8ScaleOutOfRange {
+        /// The affected row, or `None` if the whole table shares the scale.
+        row: Option<usize>,
+    },
     /// A value does not fit its 32-bit header field.
     TooLarge {
         /// The name of the header field.
         field: &'static str,
+    },
+    /// The name of a table encoding is not known.
+    UnknownEncoding {
+        /// The name that was given.
+        found: String,
     },
 }
 
@@ -51,23 +73,30 @@ impl fmt::Display for PackError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Compile(error) => error.fmt(f),
+            Self::F16WeightOutOfRange { row, column } => {
+                write!(f, "the weight at row {row}, column {column} overflows f16")
+            }
+            Self::Int8ScaleOutOfRange { row: Some(row) } => {
+                write!(f, "the 8-bit scale for row {row} is out of range")
+            }
+            Self::Int8ScaleOutOfRange { row: None } => {
+                f.write_str("the 8-bit table scale is out of range")
+            }
             Self::TooLarge { field } => {
                 write!(
                     f,
                     "the model's {field} does not fit the 32-bit image header"
                 )
             }
+            Self::UnknownEncoding { found } => write!(
+                f,
+                "unknown encoding {found:?}: use f32, f16, int8-table, or int8-row"
+            ),
         }
     }
 }
 
-impl std::error::Error for PackError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Compile(_) | Self::TooLarge { .. } => None,
-        }
-    }
-}
+impl std::error::Error for PackError {}
 
 impl From<CompileError> for PackError {
     fn from(error: CompileError) -> Self {
@@ -75,7 +104,7 @@ impl From<CompileError> for PackError {
     }
 }
 
-/// Packs the model folder at `dir` into one model image.
+/// Packs the model folder at `dir` into one model image with an `f32` table.
 ///
 /// `dir` must hold `tokenizer.json` and `model.safetensors`, as for `model!`. The result is
 /// what `Model::from_bytes` expects.
@@ -85,15 +114,29 @@ impl From<CompileError> for PackError {
 /// Returns [`PackError::Compile`] when the folder is not a valid model and
 /// [`PackError::TooLarge`] when a value does not fit the 32-bit header.
 pub fn pack(dir: &Path) -> Result<Vec<u8>, PackError> {
-    encode(&compile(dir)?)
+    pack_with(dir, Encoding::F32)
 }
 
-/// Writes the vocabulary and table from a validated snapshot.
-fn encode(model: &CompiledModel) -> Result<Vec<u8>, PackError> {
-    let table = &model.model_file[model.tensor_start..model.tensor_end];
+/// Packs the model folder at `dir` into one model image with its table stored as `encoding`.
+///
+/// # Errors
+///
+/// Returns [`PackError::Compile`] when the folder is not a valid model,
+/// [`PackError::TooLarge`] when a value does not fit the 32-bit header,
+/// [`PackError::F16WeightOutOfRange`] when a weight rounds to infinity in `f16`, and
+/// [`PackError::Int8ScaleOutOfRange`] when a scale is too large for 8-bit decoding.
+pub fn pack_with(dir: &Path, encoding: Encoding) -> Result<Vec<u8>, PackError> {
+    encode(&compile(dir)?, encoding)
+}
 
-    let table_offset = (HEADER_LEN + model.vocab_blob.len()).next_multiple_of(TABLE_ALIGN);
-    let mut image = Vec::with_capacity(table_offset + table.len());
+/// Writes the vocabulary and the encoded table of a validated snapshot.
+fn encode(model: &CompiledModel, encoding: Encoding) -> Result<Vec<u8>, PackError> {
+    let table = encode_table(model, encoding)?;
+    let (dtype, scale_mode) = table.encoding.codes();
+
+    let scales_offset = (HEADER_LEN + model.vocab_blob.len()).next_multiple_of(SECTION_ALIGN);
+    let table_offset = (scales_offset + table.scales.len()).next_multiple_of(SECTION_ALIGN);
+    let mut image = Vec::with_capacity(table_offset + table.weights.len());
     image.extend_from_slice(&MAGIC);
     for value in [
         VERSION,
@@ -103,15 +146,21 @@ fn encode(model: &CompiledModel) -> Result<Vec<u8>, PackError> {
         to_u32(model.max_chars_per_word, "max_chars_per_word")?,
         to_u32(HEADER_LEN, "vocab_offset")?,
         to_u32(model.vocab_blob.len(), "vocab_len")?,
+        dtype,
+        scale_mode,
+        to_u32(scales_offset, "scales_offset")?,
+        to_u32(table.scales.len(), "scales_len")?,
         to_u32(table_offset, "table_offset")?,
-        to_u32(table.len(), "table_len")?,
+        to_u32(table.weights.len(), "table_len")?,
         0,
     ] {
         image.extend_from_slice(&value.to_le_bytes());
     }
     image.extend_from_slice(&model.vocab_blob);
+    image.resize(scales_offset, 0);
+    image.extend_from_slice(&table.scales);
     image.resize(table_offset, 0);
-    image.extend_from_slice(table);
+    image.extend_from_slice(&table.weights);
     Ok(image)
 }
 
@@ -123,11 +172,31 @@ fn to_u32(value: usize, field: &'static str) -> Result<u32, PackError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::compile;
     use crate::test_util::{valid, write_model};
+    use crate::{Encoding, compile};
 
     fn field(image: &[u8], at: usize) -> u32 {
         u32::from_le_bytes(image[at..at + 4].try_into().expect("four bytes"))
+    }
+
+    #[test]
+    fn packing_rejects_weights_outside_the_selected_encoding() {
+        let cases = [
+            (Encoding::F16, 65_520.0, "row 1, column 0"),
+            (Encoding::Int8PerTable, f32::MAX, "table scale"),
+            (Encoding::Int8PerRow, f32::MAX, "scale for row 1"),
+        ];
+        for (encoding, weight, context) in cases {
+            let (tokenizer, header, mut data) = valid();
+            data[8..12].copy_from_slice(&weight.to_le_bytes());
+            let folder = write_model("pack-weight-limit", tokenizer, header, &data);
+
+            pack(folder.path()).expect("the f32 table can be packed");
+            let error = pack_with(folder.path(), encoding)
+                .expect_err("the weights exceed the selected encoding")
+                .to_string();
+            assert!(error.contains(context), "{encoding:?}: {error}");
+        }
     }
 
     #[test]
@@ -138,18 +207,21 @@ mod tests {
         let model = compile(dir.path()).expect("the model compiles");
 
         assert_eq!(image[..8], MAGIC);
-        assert_eq!(field(&image, 8), VERSION);
+        assert_eq!(field(&image, 8), 2); // version
         assert_eq!(field(&image, 12), 2); // vocab_size
         assert_eq!(field(&image, 16), 2); // dim
         assert_eq!(field(&image, 20), 0); // unk_id
         assert_eq!(field(&image, 24), 100); // max_chars_per_word
-        assert_eq!(field(&image, 28), 48); // vocab_offset
+        assert_eq!(field(&image, 28), 64); // vocab_offset
         assert_eq!(field(&image, 32) as usize, model.vocab_blob.len());
-        let table_offset = field(&image, 36) as usize;
-        assert_eq!(table_offset % 4, 0);
-        assert!(table_offset >= 48 + model.vocab_blob.len());
-        assert_eq!(field(&image, 40), 16); // table_len
-        assert_eq!(field(&image, 44), 0); // reserved
+        assert_eq!(field(&image, 36), 0); // dtype
+        assert_eq!(field(&image, 40), 0); // scale_mode
+        let table_offset = (64 + model.vocab_blob.len()).next_multiple_of(4);
+        assert_eq!(field(&image, 44) as usize, table_offset); // scales_offset
+        assert_eq!(field(&image, 48), 0); // scales_len
+        assert_eq!(field(&image, 52) as usize, table_offset);
+        assert_eq!(field(&image, 56), 16); // table_len
+        assert_eq!(field(&image, 60), 0); // reserved
         assert_eq!(image.len(), table_offset + 16);
     }
 
@@ -160,12 +232,36 @@ mod tests {
         let model = compile(write_model("pack-sections", tokenizer, header, &data).path())
             .expect("the model compiles");
         // The temporary model folder has been removed. Only the validated bytes remain.
-        let image = encode(&model).expect("the snapshot packs");
+        let image = encode(&model, Encoding::F32).expect("the snapshot packs");
 
         let vocab_len = field(&image, 32) as usize;
-        assert_eq!(image[48..48 + vocab_len], model.vocab_blob[..]);
-        let table_offset = field(&image, 36) as usize;
+        assert_eq!(image[64..64 + vocab_len], model.vocab_blob[..]);
+        let table_offset = field(&image, 52) as usize;
         assert_eq!(image[table_offset..], data[..]);
+    }
+
+    #[test]
+    fn pack_writes_int8_row_sections() {
+        let (tokenizer, header, _) = valid();
+        let data: Vec<u8> = [127.0f32, -127.0, 254.0, 2.0]
+            .iter()
+            .flat_map(|value| value.to_le_bytes())
+            .collect();
+        let dir = write_model("pack-int8", tokenizer, header, &data);
+        let image = pack_with(dir.path(), Encoding::Int8PerRow).expect("the model packs");
+
+        assert_eq!(field(&image, 36), 2); // dtype
+        assert_eq!(field(&image, 40), 2); // scale_mode
+        let scales_offset = field(&image, 44) as usize;
+        assert_eq!(field(&image, 48), 8); // scales_len
+        let table_offset = field(&image, 52) as usize;
+        assert_eq!(table_offset, scales_offset + 8);
+        assert_eq!(field(&image, 56), 4); // table_len
+        assert_eq!(
+            image[scales_offset..table_offset],
+            [1.0f32.to_le_bytes(), 2.0f32.to_le_bytes()].concat()
+        );
+        assert_eq!(image[table_offset..], [127, 129, 127, 1]);
     }
 
     #[test]

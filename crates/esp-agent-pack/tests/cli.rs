@@ -20,20 +20,44 @@ fn packs_a_model_folder_into_the_output_file() {
         .status()
         .unwrap();
     assert!(status.success());
-    assert_eq!(
-        fs::read(&output).unwrap(),
-        esp_agent_pack::pack(Path::new(FIXTURE)).unwrap()
-    );
+    let image = fs::read(&output).unwrap();
+    assert_eq!(image, esp_agent_pack::pack(Path::new(FIXTURE)).unwrap());
+    assert_eq!(image[8..12], [2, 0, 0, 0]);
+    assert_eq!(image[36..44], [0; 8]);
+}
+
+#[test]
+fn encoding_selects_how_the_table_is_stored() {
+    let out = tempfile::tempdir().unwrap();
+    let output = out.path().join("model.bin");
+    let status = Command::new(BIN)
+        .args(["--encoding", "int8-row", FIXTURE])
+        .arg(&output)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let image = fs::read(&output).unwrap();
+    assert_eq!(image[8..12], [2, 0, 0, 0]);
+    assert_eq!(image[36..44], [2, 0, 0, 0, 2, 0, 0, 0]);
+
+    let rejected = out.path().join("rejected.bin");
+    let result = Command::new(BIN)
+        .args(["--encoding", "int4", FIXTURE])
+        .arg(&rejected)
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("unknown encoding \"int4\""));
+    assert!(!rejected.exists());
 }
 
 #[test]
 fn prints_usage_and_exits_2_without_arguments() {
     let result = Command::new(BIN).output().unwrap();
     assert_eq!(result.status.code(), Some(2));
-    assert!(
-        String::from_utf8_lossy(&result.stderr)
-            .contains("Usage: esp-agent-pack <MODEL_DIR> <OUTPUT>")
-    );
+    assert!(String::from_utf8_lossy(&result.stderr).contains(
+        "Usage: esp-agent-pack [--encoding <f32|f16|int8-table|int8-row>] <MODEL_DIR> <OUTPUT>"
+    ));
 }
 
 #[test]
@@ -54,10 +78,9 @@ fn reports_a_folder_that_is_not_a_model_and_exits_1() {
 fn help_prints_usage_on_stdout_and_exits_successfully() {
     let result = Command::new(BIN).arg("--help").output().unwrap();
     assert!(result.status.success());
-    assert!(
-        String::from_utf8_lossy(&result.stdout)
-            .contains("Usage: esp-agent-pack <MODEL_DIR> <OUTPUT>")
-    );
+    assert!(String::from_utf8_lossy(&result.stdout).contains(
+        "Usage: esp-agent-pack [--encoding <f32|f16|int8-table|int8-row>] <MODEL_DIR> <OUTPUT>"
+    ));
 }
 
 #[test]
