@@ -58,7 +58,7 @@ static POTION: Model = model!("model");
 
 let mut embedder = Embedder::new(POTION);
 embedder.config_mut().max_length = 128;
-let vector = embedder.embed("Qdrant is a vector search engine written in Rust.");
+let vector = embedder.embed("Replace the pump bearing when vibration rises above 7 millimeters per second.");
 ```
 
 To search text, insert it with a payload into a `Knowledge` store and query
@@ -71,10 +71,10 @@ use esp_agent::search::{Agent, Knowledge};
 static POTION: Model = model!("model");
 
 let mut knowledge = Knowledge::new(Embedder::new(POTION));
-knowledge.insert("Paris is the capital of France.", 1);
-knowledge.insert("Water boils at 100 degrees Celsius.", 2);
+knowledge.insert("The thermostat lowers the heating to 17 degrees at night.", 1);
+knowledge.insert("A watchdog reset in the log means the main task stopped responding.", 2);
 let agent = Agent::new(POTION, &knowledge).expect("the store is embedded with POTION");
-let best = agent.search("Which city is France's capital?", 1);
+let best = agent.search("What does a watchdog reset mean?", 1);
 ```
 
 To handle commands, build a `Conversation` with memory and pass your

@@ -105,7 +105,7 @@ static POTION: Model = model!("model");
 
 let mut embedder = Embedder::new(POTION);
 embedder.config_mut().max_length = 128;
-let vector = embedder.embed("Qdrant is a vector search engine written in Rust.");
+let vector = embedder.embed("Replace the pump bearing when vibration rises above 7 millimeters per second.");
 ```
 
 Then store texts in a `Knowledge` store and search them through an agent:
@@ -117,10 +117,10 @@ use esp_agent::search::{Agent, Knowledge};
 static POTION: Model = model!("model");
 
 let mut knowledge = Knowledge::new(Embedder::new(POTION));
-knowledge.insert("Paris is the capital of France.", 1);
-knowledge.insert("Water boils at 100 degrees Celsius.", 2);
+knowledge.insert("The thermostat lowers the heating to 17 degrees at night.", 1);
+knowledge.insert("A watchdog reset in the log means the main task stopped responding.", 2);
 let agent = Agent::new(POTION, &knowledge).expect("the store is embedded with POTION");
-let best = agent.search("Which city is France's capital?", 1);
+let best = agent.search("What does a watchdog reset mean?", 1);
 ```
 
 `Agent::new` fails with `AgentError::ModelMismatch` when the store was embedded
@@ -388,7 +388,7 @@ use esp_agent::model::Scratch;
 
 let mut scratch = Scratch::new();
 let mut hits = Vec::with_capacity(3);
-agent.search_with("Which city is France's capital?", 3, &mut scratch, &mut hits);
+agent.search_with("What does a watchdog reset mean?", 3, &mut scratch, &mut hits);
 ```
 
 `encode_with`, `embed_with`, `search_into`, and `search_with` allocate only when
@@ -684,15 +684,15 @@ potion ready: 29528 tokens x 64 dims, table 7382 KiB in flash
 indexed 8 sentences
 
 Indexed sentences:
-  - The quick brown fox jumps over the lazy dog.
-  - A fast auburn fox leaps above a sleepy hound.
+  - The pump motor stops when the bearing temperature exceeds 90 degrees Celsius.
+  - Replace the pump bearing when vibration rises above 7 millimeters per second.
   - ...
 
-> The quick brown fox jumps over the lazy dog.
+> Where do I type the Wi-Fi password?
 <timing> us
-  1. [<score>] The quick brown fox jumps over the lazy dog.
-  2. [<score>] A fast auburn fox leaps above a sleepy hound.
-  3. [<score>] ...
+  1. [0.810] Enter the Wi-Fi network name and password in the provisioning menu.
+  2. [0.172] Connect the display data line to GPIO 21 and the clock line to GPIO 22.
+  3. [0.131] After a crash, the firmware saves a core dump to flash for later analysis.
 
 >
 ```

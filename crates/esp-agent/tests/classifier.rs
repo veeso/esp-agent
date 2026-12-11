@@ -75,19 +75,22 @@ fn default_policy_separates_matches_ties_and_unsupported_text() -> Result<(), Po
             .expect("eight labels fit the default limits");
     }
     let strict = MatchPolicy::default();
-    let decision = classifier.decide("Which city is the capital of France?", &strict)?;
+    let decision = classifier.decide("What does a watchdog reset mean?", &strict)?;
     assert!(matches!(decision, MatchDecision::Matched(..)));
-    assert_eq!(labels(&decision), [5]);
-    // The baseline's labeled ties lead by 0.129 and 0.135, under the default 0.15.
-    let decision = classifier.decide("fox", &strict)?;
+    assert_eq!(labels(&decision), [6]);
+    // The baseline's labeled ties lead by 0.122 and 0.048, under the default 0.15. The robot
+    // arm sentence trails the crash tie by 0.146, so the classifier offers it too.
+    let decision = classifier.decide("pump bearing", &strict)?;
     assert!(matches!(decision, MatchDecision::Ambiguous(..)));
-    assert_eq!(labels(&decision), [0, 1]);
-    assert_eq!(
-        labels(&classifier.decide("Tell me about Rust", &strict)?),
-        [3, 7]
-    );
+    assert_eq!(labels(&decision), [1, 0]);
+    let decision = classifier.decide("find out why the device crashed", &strict)?;
+    assert!(matches!(decision, MatchDecision::Ambiguous(..)));
+    assert_eq!(labels(&decision), [7, 6, 5]);
     for (input, reason) in [
-        ("reform clubhouse", UnknownReason::BelowMinSimilarity),
+        (
+            "best chocolate cake recipe",
+            UnknownReason::BelowMinSimilarity,
+        ),
         ("", UnknownReason::EmptyInput),
         ("ᚠᚢᚦ ᚨᚱᚲ", UnknownReason::NoKnownTokens),
     ] {
@@ -96,16 +99,16 @@ fn default_policy_separates_matches_ties_and_unsupported_text() -> Result<(), Po
             "{input}"
         );
     }
-    // A looser policy for read-only lookups accepts the nearer fox.
-    let lookup = MatchPolicy::default().min_margin(0.08);
-    let decision = classifier.decide("fox", &lookup)?;
+    // A looser policy for read-only lookups accepts the nearer pump bearing sentence.
+    let lookup = MatchPolicy::default().min_margin(0.12);
+    let decision = classifier.decide("pump bearing", &lookup)?;
     assert!(matches!(decision, MatchDecision::Matched(..)));
-    assert_eq!(labels(&decision), [0]);
+    assert_eq!(labels(&decision), [1]);
     Ok(())
 }
 
-// The best score is -0.075, so no route comes close.
-const OFF_TOPIC: &str = "what is the capital of France";
+// The best score is 0.102, so no route comes close.
+const OFF_TOPIC: &str = "best chocolate cake recipe";
 // Device control scores 0.809 and manual lookup 0.733, a lead of 0.077 under the default 0.15.
 const BETWEEN_ROUTES: &str = "show the pump instructions";
 

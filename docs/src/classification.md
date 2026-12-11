@@ -109,15 +109,15 @@ DeviceControl 1.000
 lead over the next route: 0.534
 > show the pump instructions
 Did you mean DeviceControl or ManualLookup?
-> what is the capital of France
+> best chocolate cake recipe
 Not supported: no label is close enough in meaning
 ```
 
 The first request is one of the examples, so it matches exactly and leads the
 next route by a wide margin. The second scores 0.809 for device control and
 0.733 for the manual lookup. The lead of 0.077 is under the default margin of
-0.15, so the classifier asks instead of guessing. The third scores below zero for
-every route.
+0.15, so the classifier asks instead of guessing. The third scores at most 0.102
+for any route, under the 0.20 minimum.
 
 ## How labels are ranked
 
@@ -195,9 +195,12 @@ with potion-2M, not universal values. Measure them again on your own requests
 and on any other model.
 
 - 0.20 is the `MIN_SEARCH_SCORE` of the [baseline](baseline.md). The baseline's
-  off-topic query scores 0.054 at best.
-- 0.15 separates the baseline's two labeled ties, which lead by 0.129 and
-  0.135, from its clear matches, which lead by at least 0.38.
+  off-topic query scores 0.095 at best.
+- 0.15 makes the classifier ask on close calls. It asks on the baseline's two
+  labeled ties, which lead by 0.122 and 0.048, and on the two ranking questions
+  potion-2M gets wrong, which lead by 0.098 and 0.016. It also asks on one
+  question the model ranks right, which leads by 0.041, and matches the other
+  four, which lead by at least 0.16.
 - 0.5 requires at least half of all tokens emitted by WordPiece to be known.
   Each known piece and each unknown token counts once. The classifier rejects
   queries with no tokens or no known tokens before checking this ratio.

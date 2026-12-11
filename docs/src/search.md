@@ -32,7 +32,7 @@ its `score`, insertion `index`, and `payload`. When you already have a
 index.
 
 ```rust
-let query = knowledge.embedder().embed("Which city is France's capital?");
+let query = knowledge.embedder().embed("What does a watchdog reset mean?");
 for hit in knowledge.index().search(&query, 3) {
     let text = knowledge.text(hit.index);
     // hit.score, hit.payload, text
@@ -44,7 +44,7 @@ the store's embedder and returns `TextHit` values with the `score`, `index`,
 `text`, and `payload`.
 
 ```rust
-for hit in agent.search("Which city is France's capital?", 3) {
+for hit in agent.search("What does a watchdog reset mean?", 3) {
     // hit.score, hit.text, hit.payload
 }
 ```
@@ -72,7 +72,7 @@ use esp_agent::model::Scratch;
 
 let mut scratch = Scratch::new();
 let mut hits = Vec::with_capacity(3);
-agent.search_with("Which city is France's capital?", 3, &mut scratch, &mut hits);
+agent.search_with("What does a watchdog reset mean?", 3, &mut scratch, &mut hits);
 ```
 
 ## Example with the semantic search console
@@ -112,15 +112,15 @@ potion ready: 29528 tokens x 64 dims, table 7382 KiB in flash
 indexed 8 sentences
 
 Indexed sentences:
-  - The quick brown fox jumps over the lazy dog.
-  - A fast auburn fox leaps above a sleepy hound.
+  - The pump motor stops when the bearing temperature exceeds 90 degrees Celsius.
+  - Replace the pump bearing when vibration rises above 7 millimeters per second.
   - ...
 
-> The quick brown fox jumps over the lazy dog.
+> Where do I type the Wi-Fi password?
 <timing> us
-  1. [<score>] The quick brown fox jumps over the lazy dog.
-  2. [<score>] A fast auburn fox leaps above a sleepy hound.
-  3. [<score>] ...
+  1. [0.810] Enter the Wi-Fi network name and password in the provisioning menu.
+  2. [0.172] Connect the display data line to GPIO 21 and the clock line to GPIO 22.
+  3. [0.131] After a crash, the firmware saves a core dump to flash for later analysis.
 
 >
 ```

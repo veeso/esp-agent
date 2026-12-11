@@ -3,6 +3,7 @@
 //! The host report and the `baseline` firmware both run these cases against every supported
 //! model, so their results compare directly. A label is the human truth: changing a case
 //! changes the baseline, so do it only in a release that republishes the results.
+//! The search cases are about the embedded areas of the corpus.
 //!
 //! This file imports nothing from `esp_agent` or `esp_hal`, so the host benchmarks include it
 //! by path.
@@ -136,46 +137,46 @@ const WHICH: &str = "Which lamp, the desk lamp or the floor lamp?";
 /// The search cases. Indexes refer to `CORPUS` of the `corpus` module.
 pub const SEARCH_CASES: [SearchCase; 12] = [
     SearchCase {
-        label: "capital-of-france",
+        label: "motor-overheat",
         kind: CaseKind::Ranking,
-        query: "Which city is the capital of France?",
-        expect: SearchExpect::Top(5),
+        query: "Why does the motor shut down when it gets hot?",
+        expect: SearchExpect::Top(0),
     },
     SearchCase {
-        label: "exact-auburn-fox",
+        label: "bearing-replace",
         kind: CaseKind::Ranking,
-        query: "A fast auburn fox leaps above a sleepy hound.",
+        query: "When should I change the bearing?",
         expect: SearchExpect::Top(1),
     },
     SearchCase {
-        label: "boiling-water",
+        label: "night-heating",
         kind: CaseKind::Ranking,
-        query: "At what temperature does water boil?",
-        expect: SearchExpect::Top(6),
-    },
-    SearchCase {
-        label: "wifi-chip",
-        kind: CaseKind::Ranking,
-        query: "Which chip has Wi-Fi and Bluetooth?",
-        expect: SearchExpect::Top(4),
-    },
-    SearchCase {
-        label: "revenue-growth",
-        kind: CaseKind::Ranking,
-        query: "How much did revenue grow this year?",
+        query: "How warm is the house kept at night?",
         expect: SearchExpect::Top(2),
     },
     SearchCase {
-        label: "vector-engine",
+        label: "wire-display",
         kind: CaseKind::Ranking,
-        query: "Which engine searches vectors?",
+        query: "Which pins does the screen use?",
         expect: SearchExpect::Top(3),
     },
     SearchCase {
-        label: "memory-safety",
+        label: "wifi-password",
         kind: CaseKind::Ranking,
-        query: "Which language is memory safe without a garbage collector?",
-        expect: SearchExpect::Top(7),
+        query: "Where do I type the Wi-Fi password?",
+        expect: SearchExpect::Top(4),
+    },
+    SearchCase {
+        label: "arm-after-stop",
+        kind: CaseKind::Ranking,
+        query: "What does the arm do after an emergency stop?",
+        expect: SearchExpect::Top(5),
+    },
+    SearchCase {
+        label: "watchdog-meaning",
+        kind: CaseKind::Ranking,
+        query: "What does a watchdog reset mean?",
+        expect: SearchExpect::Top(6),
     },
     SearchCase {
         label: "empty",
@@ -192,20 +193,20 @@ pub const SEARCH_CASES: [SearchCase; 12] = [
     SearchCase {
         label: "off-topic",
         kind: CaseKind::Unsupported,
-        query: "reform clubhouse",
+        query: "best chocolate cake recipe",
         expect: SearchExpect::NoMatch,
     },
     SearchCase {
-        label: "two-foxes",
+        label: "pump-bearing",
         kind: CaseKind::Ambiguous,
-        query: "fox",
+        query: "pump bearing",
         expect: SearchExpect::Tie(0, 1),
     },
     SearchCase {
-        label: "two-rust-texts",
+        label: "crash-diagnosis",
         kind: CaseKind::Ambiguous,
-        query: "Tell me about Rust",
-        expect: SearchExpect::Tie(3, 7),
+        query: "find out why the device crashed",
+        expect: SearchExpect::Tie(6, 7),
     },
 ];
 // ANCHOR_END: search_cases
