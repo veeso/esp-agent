@@ -1,7 +1,9 @@
 //! Checks that an agent searches a knowledge store through a real model folder.
 
+use std::cell::Cell;
+
 use esp_agent_model::{Embedder, Model, Scratch, model};
-use esp_agent_retrieval::{Agent, AgentError, Knowledge};
+use esp_agent_retrieval::{Agent, AgentError, Knowledge, SearchQuery, TextHit};
 
 static TINY_2D: Model = model!("../esp-agent-model/tests/fixtures/tiny-2d");
 static TINY_3D: Model = model!("../esp-agent-model/tests/fixtures/tiny-3d");
@@ -29,7 +31,7 @@ fn three_docs() -> Knowledge<Doc> {
 fn agent_returns_closest_texts_first() {
     let knowledge = three_docs();
     let agent = Agent::new(TINY_2D, &knowledge).unwrap();
-    let hits = agent.search("hello", usize::MAX);
+    let hits = agent.search(SearchQuery::new("hello", usize::MAX));
 
     let docs: Vec<_> = hits.iter().map(|hit| (hit.text, hit.payload.id)).collect();
     let scores: Vec<f32> = hits.iter().map(|hit| hit.score).collect();
@@ -44,7 +46,7 @@ fn agent_returns_closest_texts_first() {
 fn search_without_known_words_returns_hits_in_insertion_order() {
     let knowledge = three_docs();
     let agent = Agent::new(TINY_2D, &knowledge).unwrap();
-    let hits = agent.search("xyz", 2);
+    let hits = agent.search(SearchQuery::new("xyz", 2));
 
     let indices: Vec<usize> = hits.iter().map(|hit| hit.index).collect();
     let scores: Vec<f32> = hits.iter().map(|hit| hit.score).collect();
@@ -64,7 +66,11 @@ fn one_scratch_serves_agents_of_different_dimensions() {
     let mut hits = Vec::new();
 
     for agent in [&flat_agent, &deep_agent, &flat_agent] {
-        agent.search_with("hello", 1, &mut scratch, &mut hits);
+        agent.search(
+            SearchQuery::new("hello", 1)
+                .scratch(&mut scratch)
+                .context_hits(&mut hits),
+        );
         assert_eq!(hits.len(), 1);
         let score = hits[0].score;
         assert!((score - 1.0).abs() < 1e-6, "score was {score}");
@@ -80,9 +86,17 @@ fn empty_search_results_replace_previous_hits() {
     let mut scratch = Scratch::new();
     let mut hits = Vec::new();
     for (next, k) in [(&full_agent, 0), (&empty_agent, 1)] {
-        full_agent.search_with("hello", 1, &mut scratch, &mut hits);
+        full_agent.search(
+            SearchQuery::new("hello", 1)
+                .scratch(&mut scratch)
+                .context_hits(&mut hits),
+        );
         assert_eq!(hits.len(), 1);
-        next.search_with("hello", k, &mut scratch, &mut hits);
+        next.search(
+            SearchQuery::new("hello", k)
+                .scratch(&mut scratch)
+                .context_hits(&mut hits),
+        );
         assert!(hits.is_empty());
     }
 }
@@ -93,7 +107,11 @@ fn reused_hits_can_read_text_owned_by_the_store() {
     let agent = Agent::new(TINY_2D, &knowledge).unwrap();
     let mut scratch = Scratch::new();
     let mut hits = Vec::new();
-    agent.search_with("hello", 1, &mut scratch, &mut hits);
+    agent.search(
+        SearchQuery::new("hello", 1)
+            .scratch(&mut scratch)
+            .context_hits(&mut hits),
+    );
 
     assert_eq!(agent.knowledge().text(hits[0].index), Some("hello"));
     assert_eq!(agent.knowledge().text(agent.knowledge().len()), None);
@@ -123,7 +141,7 @@ fn search_over_an_empty_store_returns_no_hits() {
     let store = Knowledge::<()>::new(Embedder::new(TINY_2D));
     let agent = Agent::new(TINY_2D, &store).unwrap();
 
-    assert!(agent.search("hello", 3).is_empty());
+    assert!(agent.search(SearchQuery::new("hello", 3)).is_empty());
 }
 
 #[test]
@@ -131,7 +149,7 @@ fn hits_outlive_the_agent() {
     let knowledge = three_docs();
     let hits = {
         let agent = Agent::new(TINY_2D, &knowledge).unwrap();
-        agent.search("hello", 1)
+        agent.search(SearchQuery::new("hello", 1))
     };
 
     assert_eq!(hits[0].text, "hello");
@@ -155,7 +173,7 @@ fn search_for_zero_results_returns_no_hits() {
     let knowledge = three_docs();
     let agent = Agent::new(TINY_2D, &knowledge).unwrap();
 
-    assert!(agent.search("hello", 0).is_empty());
+    assert!(agent.search(SearchQuery::new("hello", 0)).is_empty());
 }
 
 #[test]
@@ -166,7 +184,7 @@ fn search_keeps_insertion_order_for_equal_nonzero_scores() {
     knowledge.insert("hello", Doc { id: 3 });
     let agent = Agent::new(TINY_2D, &knowledge).unwrap();
 
-    let hits = agent.search("hello", 2);
+    let hits = agent.search(SearchQuery::new("hello", 2));
 
     let ids: Vec<u32> = hits.iter().map(|hit| hit.payload.id).collect();
     assert_eq!(ids, [1, 3]);
@@ -174,15 +192,23 @@ fn search_keeps_insertion_order_for_equal_nonzero_scores() {
 }
 
 #[test]
-fn search_with_returns_the_hits_of_search() {
+fn buffered_queries_match_plain_search() {
     let knowledge = three_docs();
     let agent = Agent::new(TINY_2D, &knowledge).unwrap();
     let mut scratch = Scratch::new();
     let mut hits = Vec::new();
+    let expected = agent.search(SearchQuery::new("hello fox", usize::MAX));
 
-    agent.search_with("hello fox", usize::MAX, &mut scratch, &mut hits);
-    let expected = agent.search("hello fox", usize::MAX);
+    let scratch_only =
+        agent.search(SearchQuery::new("hello fox", usize::MAX).scratch(&mut scratch));
+    let returned = agent.search(
+        SearchQuery::new("hello fox", usize::MAX)
+            .scratch(&mut scratch)
+            .context_hits(&mut hits),
+    );
 
+    assert_eq!(scratch_only, expected);
+    assert!(returned.is_empty());
     let got: Vec<_> = hits
         .iter()
         .map(|hit| (hit.index, hit.score, hit.payload.id))
@@ -192,4 +218,174 @@ fn search_with_returns_the_hits_of_search() {
         .map(|hit| (hit.index, hit.score, hit.payload.id))
         .collect();
     assert_eq!(got, want);
+
+    let returned = agent.search(SearchQuery::new("world", 2).context_hits(&mut hits));
+    assert!(returned.is_empty());
+    assert!(hits.iter().map(|hit| hit.payload.id).eq([3, 2]));
+}
+
+#[derive(Debug, PartialEq)]
+struct Manual {
+    id: u32,
+    revision: u8,
+    error: u16,
+}
+
+/// "hello" scores 1.0, "fox" about 0.707, and "world" 0.0 against "hello".
+fn manuals() -> Knowledge<Manual> {
+    let mut knowledge = Knowledge::new(Embedder::new(TINY_2D));
+    knowledge.insert(
+        "hello",
+        Manual {
+            id: 1,
+            revision: 2,
+            error: 7,
+        },
+    );
+    knowledge.insert(
+        "fox",
+        Manual {
+            id: 2,
+            revision: 1,
+            error: 9,
+        },
+    );
+    knowledge.insert(
+        "world",
+        Manual {
+            id: 3,
+            revision: 1,
+            error: 7,
+        },
+    );
+    knowledge
+}
+
+fn ids(hits: &[TextHit<'_, Manual>]) -> Vec<u32> {
+    hits.iter().map(|hit| hit.payload.id).collect()
+}
+
+#[test]
+fn filter_keeps_an_eligible_passage_below_closer_ones() {
+    let knowledge = manuals();
+    let agent = Agent::new(TINY_2D, &knowledge).unwrap();
+    let (revision, error) = (1, 7);
+
+    let query = SearchQuery::new("hello", 1)
+        .filter(|m: &Manual| m.revision == revision && m.error == error);
+    let hits = agent.search(query);
+
+    assert_eq!(ids(&hits), [3]);
+    assert_eq!(hits[0].score, 0.0);
+    let all =
+        agent.search(SearchQuery::new("hello", usize::MAX).filter(|m: &Manual| m.revision == 1));
+    assert_eq!(ids(&all), [2, 3]);
+}
+
+#[test]
+fn filter_without_eligible_passages_returns_no_hits() {
+    let knowledge = manuals();
+    let agent = Agent::new(TINY_2D, &knowledge).unwrap();
+    let none = |m: &Manual| m.revision == 3;
+
+    assert!(
+        agent
+            .search(SearchQuery::new("hello", 3).filter(none))
+            .is_empty()
+    );
+
+    let mut scratch = Scratch::new();
+    let mut hits = Vec::new();
+    agent.search(
+        SearchQuery::new("hello", 3)
+            .scratch(&mut scratch)
+            .context_hits(&mut hits),
+    );
+    assert_eq!(hits.len(), 3);
+    agent.search(
+        SearchQuery::new("hello", 3)
+            .filter(none)
+            .scratch(&mut scratch)
+            .context_hits(&mut hits),
+    );
+    assert!(hits.is_empty());
+}
+
+#[test]
+fn hint_ranks_matching_passages_first() {
+    let knowledge = manuals();
+    let agent = Agent::new(TINY_2D, &knowledge).unwrap();
+
+    let top_two = agent.search(SearchQuery::new("hello", 2).hint(|m: &Manual| m.error == 7));
+    assert_eq!(ids(&top_two), [1, 3]);
+    let all = agent.search(SearchQuery::new("hello", 3).hint(|m: &Manual| m.error == 9));
+    assert_eq!(ids(&all), [2, 1, 3]);
+    assert!((all[0].score - core::f32::consts::FRAC_1_SQRT_2).abs() < 1e-6);
+}
+
+#[test]
+fn hint_cannot_widen_a_strict_filter() {
+    let knowledge = manuals();
+    let agent = Agent::new(TINY_2D, &knowledge).unwrap();
+
+    let query = SearchQuery::new("hello", 3)
+        .filter(|m: &Manual| m.revision == 1)
+        .hint(|m: &Manual| m.revision == 2);
+
+    assert_eq!(ids(&agent.search(query)), [2, 3]);
+}
+
+#[test]
+fn hint_samples_changing_state_once_per_eligible_entry() {
+    let mut knowledge = manuals();
+    knowledge.insert(
+        "hello",
+        Manual {
+            id: 4,
+            revision: 1,
+            error: 7,
+        },
+    );
+    let agent = Agent::new(TINY_2D, &knowledge).unwrap();
+    let error = Cell::new(0);
+    let calls = Cell::new(0);
+    let query = SearchQuery::new("hello", 2)
+        .filter(|m: &Manual| m.revision == 1)
+        .hint(|m: &Manual| {
+            calls.set(calls.get() + 1);
+            m.error == error.replace(7)
+        });
+
+    assert_eq!(ids(&agent.search(query)), [4, 3]);
+    assert_eq!(calls.get(), 3);
+}
+
+#[test]
+fn latest_filter_and_hint_apply_in_either_order_across_a_tie() {
+    let mut knowledge = manuals();
+    for id in [4, 5] {
+        knowledge.insert(
+            "world",
+            Manual {
+                id,
+                revision: 1,
+                error: 7,
+            },
+        );
+    }
+    let agent = Agent::new(TINY_2D, &knowledge).unwrap();
+    let eligible = |m: &Manual| m.revision == 1;
+    let preferred = |m: &Manual| m.error == 7;
+    let filter_first = SearchQuery::new("hello", 2)
+        .filter(eligible)
+        .hint(|m: &Manual| m.error == 9)
+        .hint(preferred);
+    let hint_first = SearchQuery::new("hello", 2)
+        .hint(preferred)
+        .filter(|m: &Manual| m.revision == 2)
+        .filter(eligible);
+
+    for query in [filter_first, hint_first] {
+        assert_eq!(ids(&agent.search(query)), [3, 4]);
+    }
 }

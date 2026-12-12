@@ -6,7 +6,7 @@ extern crate alloc;
 mod manual;
 
 use esp_agent::model::{Model, model};
-use esp_agent::search::Agent;
+use esp_agent::search::{Agent, SearchQuery};
 use esp_backtrace as _;
 use esp_hal::main;
 use example_common::board::{self, PROMPT};
@@ -39,7 +39,7 @@ fn main() -> ! {
             continue;
         }
         // ANCHOR: trace
-        for hit in agent.search(question.trim(), 1) {
+        for hit in agent.search(SearchQuery::new(question.trim(), 1)) {
             let manual::Payload {
                 metadata,
                 reference,

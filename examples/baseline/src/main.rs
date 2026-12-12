@@ -11,7 +11,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use esp_agent::model::{Embedder, Model, Scratch};
-use esp_agent::search::{Agent, Hit, Knowledge};
+use esp_agent::search::{Agent, Hit, Knowledge, SearchQuery};
 use esp_agent::turns::Conversation;
 use esp_backtrace as _;
 use esp_hal::clock::CpuClock;
@@ -208,7 +208,11 @@ fn search_pass<'a>(
     let allocations = measure::allocations();
     for (position, case) in SEARCH_CASES.iter().enumerate() {
         let start = Instant::now();
-        agent.search_with(case.query, TOP_K, scratch, hits);
+        agent.search(
+            SearchQuery::new(case.query, TOP_K)
+                .scratch(scratch)
+                .context_hits(hits),
+        );
         let us = start.elapsed().as_micros();
         if position == 0 {
             pass.first_us = us;

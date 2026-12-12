@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 use core::fmt::Display;
 
 use esp_agent::model::{Embedder, Model, Scratch};
-use esp_agent::search::{Agent, Hit, Knowledge};
+use esp_agent::search::{Agent, Hit, Knowledge, SearchQuery};
 use esp_backtrace as _;
 use esp_bootloader_esp_idf::partitions::{PARTITION_TABLE_MAX_LEN, read_partition_table};
 use esp_hal::flash::{Config as FlashConfig, Flash};
@@ -122,7 +122,11 @@ fn answer<'a>(
     hits: &mut Vec<Hit<'a, ()>>,
 ) {
     let start = Instant::now();
-    agent.search_with(query, TOP_K, scratch, hits);
+    agent.search(
+        SearchQuery::new(query, TOP_K)
+            .scratch(scratch)
+            .context_hits(hits),
+    );
     let total_us = start.elapsed().as_micros();
 
     println!("{total_us} us");

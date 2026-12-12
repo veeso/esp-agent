@@ -2,7 +2,7 @@ use std::hint::black_box;
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use esp_agent::model::{Embedder, Scratch, cosine_similarity};
-use esp_agent::search::{Agent, Knowledge};
+use esp_agent::search::{Agent, Knowledge, SearchQuery};
 use esp_agent_bench::{CORPUS_SENTENCES, MODELS, SENTENCE, corpus};
 
 /// Number of stored texts that the search benchmarks cover. 8 is the corpus of the example
@@ -35,7 +35,7 @@ fn search(c: &mut Criterion) {
             .collect();
 
         // The query is the first stored text without its suffix, so it must be among the hits.
-        let hits = agents[0].search(SENTENCE, TOP_K);
+        let hits = agents[0].search(SearchQuery::new(SENTENCE, TOP_K));
         assert_eq!(hits.len(), TOP_K, "{name}");
         assert!(hits.iter().any(|hit| hit.index == 0), "{name}");
 
@@ -58,13 +58,17 @@ fn search(c: &mut Criterion) {
         }
         for (agent, len) in agents.iter().zip(SIZES) {
             group.bench_function(BenchmarkId::new("agent_search", len), |bencher| {
-                bencher.iter(|| agent.search(black_box(SENTENCE), TOP_K));
+                bencher.iter(|| agent.search(SearchQuery::new(black_box(SENTENCE), TOP_K)));
             });
-            group.bench_function(BenchmarkId::new("agent_search_with", len), |bencher| {
+            group.bench_function(BenchmarkId::new("agent_search_reused", len), |bencher| {
                 let mut scratch = Scratch::new();
                 let mut hits = Vec::with_capacity(TOP_K);
                 bencher.iter(|| {
-                    agent.search_with(black_box(SENTENCE), TOP_K, &mut scratch, &mut hits);
+                    agent.search(
+                        SearchQuery::new(black_box(SENTENCE), TOP_K)
+                            .scratch(&mut scratch)
+                            .context_hits(&mut hits),
+                    );
                     hits.len()
                 });
             });

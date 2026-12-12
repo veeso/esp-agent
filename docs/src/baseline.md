@@ -160,11 +160,11 @@ Compiler: rustc 1.100.1 (20ddd0171 2026-11-25)
 
 #### Allocations
 
-| Path                                    | First use | Warmed |
-| --------------------------------------- | --------: | -----: |
-| Embedder::embed_with (SENTENCE)         |         8 |      0 |
-| Agent::search_with (8 texts, top 3)     |         9 |      0 |
-| Home::respond ("turn on the desk lamp") |        10 |      9 |
+| Path                                           | First use | Warmed |
+| ---------------------------------------------- | --------: | -----: |
+| Embedder::embed_with (SENTENCE)                |         8 |      0 |
+| Agent::search, reused buffers (8 texts, top 3) |         9 |      0 |
+| Home::respond ("turn on the desk lamp")        |        10 |      9 |
 
 #### Timing
 
@@ -179,9 +179,9 @@ Compiler: rustc 1.100.1 (20ddd0171 2026-11-25)
 | search/agent_search/1024          |  84.79 µs |   83.96 µs to 85.73 µs |
 | search/agent_search/4096          | 316.17 µs | 312.60 µs to 320.02 µs |
 | search/agent_search/8             |   5.74 µs |     5.71 µs to 5.80 µs |
-| search/agent_search_with/1024     |  84.16 µs |   83.39 µs to 84.97 µs |
-| search/agent_search_with/4096     | 307.13 µs | 304.03 µs to 310.72 µs |
-| search/agent_search_with/8        |   5.55 µs |     5.52 µs to 5.59 µs |
+| search/agent_search_reused/1024   |  84.16 µs |   83.39 µs to 84.97 µs |
+| search/agent_search_reused/4096   | 307.13 µs | 304.03 µs to 310.72 µs |
+| search/agent_search_reused/8      |   5.55 µs |     5.52 µs to 5.59 µs |
 | search/cosine_similarity/dim64    |  57.53 ns |   57.14 ns to 58.07 ns |
 | search/index_search/1024          |  78.11 µs |   77.23 µs to 79.09 µs |
 | search/index_search/4096          | 304.35 µs | 301.29 µs to 307.79 µs |
@@ -255,11 +255,11 @@ Compiler: rustc 1.100.1 (20ddd0171 2026-11-25)
 
 #### Allocations
 
-| Path                                    | First use | Warmed |
-| --------------------------------------- | --------: | -----: |
-| Embedder::embed_with (SENTENCE)         |         8 |      0 |
-| Agent::search_with (8 texts, top 3)     |         9 |      0 |
-| Home::respond ("turn on the desk lamp") |        10 |      9 |
+| Path                                           | First use | Warmed |
+| ---------------------------------------------- | --------: | -----: |
+| Embedder::embed_with (SENTENCE)                |         8 |      0 |
+| Agent::search, reused buffers (8 texts, top 3) |         9 |      0 |
+| Home::respond ("turn on the desk lamp")        |        10 |      9 |
 
 #### Timing
 
@@ -274,9 +274,9 @@ Compiler: rustc 1.100.1 (20ddd0171 2026-11-25)
 | search/agent_search/1024          |  84.31 µs |   83.48 µs to 85.30 µs |
 | search/agent_search/4096          | 318.24 µs | 314.38 µs to 322.36 µs |
 | search/agent_search/8             |   5.70 µs |     5.66 µs to 5.75 µs |
-| search/agent_search_with/1024     |  81.56 µs |   80.85 µs to 82.35 µs |
-| search/agent_search_with/4096     | 315.21 µs | 311.99 µs to 318.35 µs |
-| search/agent_search_with/8        |   5.48 µs |     5.44 µs to 5.53 µs |
+| search/agent_search_reused/1024   |  81.56 µs |   80.85 µs to 82.35 µs |
+| search/agent_search_reused/4096   | 315.21 µs | 311.99 µs to 318.35 µs |
+| search/agent_search_reused/8      |   5.48 µs |     5.44 µs to 5.53 µs |
 | search/cosine_similarity/dim64    |  57.35 ns |   56.93 ns to 57.90 ns |
 | search/index_search/1024          |  77.92 µs |   77.02 µs to 78.93 µs |
 | search/index_search/4096          | 314.67 µs | 311.09 µs to 318.50 µs |
@@ -350,11 +350,11 @@ Compiler: rustc 1.100.1 (20ddd0171 2026-11-25)
 
 #### Allocations
 
-| Path                                    | First use | Warmed |
-| --------------------------------------- | --------: | -----: |
-| Embedder::embed_with (SENTENCE)         |         8 |      0 |
-| Agent::search_with (8 texts, top 3)     |         9 |      0 |
-| Home::respond ("turn on the desk lamp") |        10 |      9 |
+| Path                                           | First use | Warmed |
+| ---------------------------------------------- | --------: | -----: |
+| Embedder::embed_with (SENTENCE)                |         8 |      0 |
+| Agent::search, reused buffers (8 texts, top 3) |         9 |      0 |
+| Home::respond ("turn on the desk lamp")        |        10 |      9 |
 
 #### Timing
 
@@ -369,9 +369,9 @@ Compiler: rustc 1.100.1 (20ddd0171 2026-11-25)
 | search/agent_search/1024          | 161.04 µs | 159.72 µs to 162.71 µs |
 | search/agent_search/4096          | 627.73 µs | 623.59 µs to 632.65 µs |
 | search/agent_search/8             |   6.91 µs |     6.87 µs to 6.98 µs |
-| search/agent_search_with/1024     | 158.28 µs | 156.92 µs to 159.74 µs |
-| search/agent_search_with/4096     | 624.02 µs | 618.57 µs to 630.65 µs |
-| search/agent_search_with/8        |   6.64 µs |     6.59 µs to 6.70 µs |
+| search/agent_search_reused/1024   | 158.28 µs | 156.92 µs to 159.74 µs |
+| search/agent_search_reused/4096   | 624.02 µs | 618.57 µs to 630.65 µs |
+| search/agent_search_reused/8      |   6.64 µs |     6.59 µs to 6.70 µs |
 | search/cosine_similarity/dim128   | 151.01 ns | 150.08 ns to 152.14 ns |
 | search/index_search/1024          | 153.61 µs | 152.55 µs to 154.90 µs |
 | search/index_search/4096          | 621.42 µs | 616.90 µs to 627.09 µs |

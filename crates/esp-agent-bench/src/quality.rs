@@ -6,7 +6,7 @@
 use std::fmt::Write as _;
 
 use esp_agent::model::{Embedder, Model, Scratch};
-use esp_agent::search::{Agent, Knowledge};
+use esp_agent::search::{Agent, Knowledge, SearchQuery};
 use esp_agent::turns::Conversation;
 
 use crate::baseline::{CaseKind, SEARCH_CASES, TURN_CASES, search_passes, turn_passes};
@@ -38,7 +38,11 @@ pub fn run_search(model: Model) -> Vec<CaseResult> {
     SEARCH_CASES
         .iter()
         .map(|case| {
-            agent.search_with(case.query, TOP_K, &mut scratch, &mut hits);
+            agent.search(
+                SearchQuery::new(case.query, TOP_K)
+                    .scratch(&mut scratch)
+                    .context_hits(&mut hits),
+            );
             let ranked: Vec<(usize, f32)> = hits.iter().map(|hit| (hit.index, hit.score)).collect();
             CaseResult {
                 label: case.label,

@@ -37,8 +37,8 @@ supported chip.
   `Embedder::embed_scratch`; never reach into `Scratch` fields.
 - `Agent` holds a model and a reference only, so it stays `Copy` for every
   payload type.
-- Keep `Agent::search_with` and `Index::search_into` allocation-free once the
-  buffers are warm.
+- Keep `Agent::search` with a warm `scratch` and `context_hits`, and
+  `Index::search_into`, allocation-free.
 
 ## Tests
 

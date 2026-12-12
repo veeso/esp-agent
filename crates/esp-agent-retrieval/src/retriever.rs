@@ -5,7 +5,8 @@ use alloc::vec::Vec;
 
 use esp_agent_model::{Embedder, Scratch};
 
-use crate::index::{Hit, Index};
+use crate::index::Index;
+use crate::query::SearchQuery;
 
 /// A stored text and its associated payload, returned by [`Agent::search`](crate::Agent::search).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -23,9 +24,10 @@ pub struct TextHit<'a, T> {
 /// Stores texts with a payload each and returns the ones closest in meaning to a query.
 ///
 /// A retriever embeds every text it is given with its [`Embedder`], keeps the vector in
-/// an [`Index`], and embeds each query the same way. Hits come back by descending cosine
-/// similarity, and equal scores keep their insertion order. A query with no known words
-/// scores every entry `0.0`, so the hits are the first entries in insertion order.
+/// an [`Index`], and embeds each query the same way. A plain search ranks hits by descending cosine similarity, breaking
+/// ties by insertion order. A query with no known words scores each eligible entry
+/// `0.0`. A filter excludes entries before scoring. A hint puts preferred entries
+/// first and preserves the same ranking within each group.
 ///
 /// The embedder is read-only: changing its configuration after inserting texts would mix
 /// vectors built with different settings.
@@ -96,15 +98,53 @@ impl<T> Retriever<T> {
         self.texts.push(text.into());
     }
 
-    /// Returns the `k` stored texts closest to `query`, best first.
+    /// Returns the stored texts that answer `query`, best first.
     ///
-    /// Fewer than `k` hits come back when fewer texts are stored, and none when `k` is
-    /// zero.
-    #[must_use]
-    pub(crate) fn search(&self, query: &str, k: usize) -> Vec<TextHit<'_, T>> {
-        let mut hits = Vec::with_capacity(k.min(self.len()));
-        self.search_with(query, k, &mut Scratch::new(), &mut hits);
-        hits.into_iter()
+    /// The filter of the query keeps entries out of the result before the best ones are
+    /// chosen, and its hint ranks the entries it accepts first. Fewer than `top_k` hits
+    /// come back when fewer entries qualify, and none when `top_k` is zero. With
+    /// `context_hits` set, the call fills that vector and returns an empty one; with a warm
+    /// `scratch` and room for `top_k` hits, it is allocation-free. Pass a hit's
+    /// [`index`](crate::Hit::index) to [`text`](Self::text) to borrow the original text.
+    pub(crate) fn search<'k, F, H>(
+        &'k self,
+        query: SearchQuery<'_, 'k, T, F, H>,
+    ) -> Vec<TextHit<'k, T>>
+    where
+        F: Fn(&T) -> bool,
+        H: Fn(&T) -> bool,
+    {
+        let SearchQuery {
+            text,
+            top_k,
+            filter,
+            hint,
+            context_hits,
+            scratch,
+        } = query;
+        let mut owned_scratch = Scratch::new();
+        let scratch = scratch.unwrap_or(&mut owned_scratch);
+        let mut owned_hits = Vec::new();
+        let buffered = context_hits.is_some();
+        let hits = context_hits.unwrap_or(&mut owned_hits);
+
+        if top_k == 0 || self.is_empty() {
+            hits.clear();
+        } else {
+            let vector = self.embedder.embed_scratch(text, scratch);
+            self.index.search_filtered_into(
+                vector,
+                top_k,
+                |payload| filter.as_ref().is_none_or(|accepts| accepts(payload)),
+                |payload| hint.as_ref().is_some_and(|prefers| prefers(payload)),
+                hits,
+            );
+        }
+        if buffered {
+            return Vec::new();
+        }
+        owned_hits
+            .into_iter()
             .map(|hit| TextHit {
                 score: hit.score,
                 index: hit.index,
@@ -112,29 +152,6 @@ impl<T> Retriever<T> {
                 payload: hit.payload,
             })
             .collect()
-    }
-
-    /// Replaces the contents of `hits` with the `k` stored texts closest to `query`, best
-    /// first.
-    ///
-    /// Like [`search`](Self::search), but embeds the query in the buffers of `scratch` and
-    /// fills a vector you keep. With a warm `scratch` and a `hits` that has room for `k`
-    /// hits, the call is allocation-free. One `scratch` can serve retrievers of different
-    /// dimensions. Pass a hit's [`index`](Hit::index) to [`text`](Self::text) to borrow
-    /// the original text.
-    pub(crate) fn search_with<'a>(
-        &'a self,
-        query: &str,
-        k: usize,
-        scratch: &mut Scratch,
-        hits: &mut Vec<Hit<'a, T>>,
-    ) {
-        if k == 0 || self.is_empty() {
-            hits.clear();
-            return;
-        }
-        let vector = self.embedder.embed_scratch(query, scratch);
-        self.index.search_into(vector, k, hits);
     }
 }
 
