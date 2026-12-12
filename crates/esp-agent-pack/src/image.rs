@@ -1,12 +1,12 @@
 //! Packs a model folder into the single image that `Model::from_bytes` loads.
 //!
-//! An image is little-endian: a 64-byte header, the vocabulary blob, the scales, and the
+//! An image is little-endian: a 72-byte header, the vocabulary blob, the scales, and the
 //! embedding table, with zero padding up to a multiple of 4 bytes before the last two.
 //!
 //! | Offset | Size | Field                                                   |
 //! | ------ | ---- | ------------------------------------------------------- |
 //! | 0      | 8    | magic `b"ESPAGENT"`                                     |
-//! | 8      | 4    | format version, `2`                                     |
+//! | 8      | 4    | format version, `3`                                     |
 //! | 12     | 4    | `vocab_size` (table rows)                               |
 //! | 16     | 4    | `dim` (table columns)                                   |
 //! | 20     | 4    | `unk_id`                                                |
@@ -19,25 +19,67 @@
 //! | 48     | 4    | `scales_len` (bytes of `f32` scales)                    |
 //! | 52     | 4    | `table_offset` (from image start, multiple of 4)        |
 //! | 56     | 4    | `table_len` (`vocab_size * dim * bytes per weight`)     |
-//! | 60     | 4    | reserved, written as `0`                                |
+//! | 60     | 8    | `fingerprint` (FNV-1a 64 of the model's content)        |
+//! | 68     | 4    | reserved, written as `0`                                |
+//!
+//! The reference page `Model Image Format` of the documentation defines the fingerprint.
 
 use std::fmt;
 use std::path::Path;
 
 use crate::compile::{CompileError, CompiledModel, compile};
-use crate::encode::{Encoding, encode_table};
+use crate::encode::{EncodedTable, Encoding, encode_table};
 
 /// The first eight bytes of every model image.
 pub const MAGIC: [u8; 8] = *b"ESPAGENT";
 
 /// The format version this crate writes.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 /// Bytes in the image header, which is also the offset of the vocabulary.
-pub const HEADER_LEN: usize = 64;
+pub const HEADER_LEN: usize = 72;
 
 /// Bytes the scales and the table are aligned to inside the image.
 const SECTION_ALIGN: usize = 4;
+
+/// The FNV-1a 64 offset basis.
+const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+
+/// The FNV-1a 64 prime.
+const FNV_PRIME: u64 = 0x100_0000_01b3;
+
+/// Folds `bytes` into an FNV-1a 64 `hash`.
+fn fnv1a(hash: u64, bytes: &[u8]) -> u64 {
+    bytes.iter().fold(hash, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(FNV_PRIME)
+    })
+}
+
+/// Returns the 64-bit FNV-1a fingerprint of a model's content.
+///
+/// It hashes `vocab_size`, `dim`, `unk_id`, `max_chars_per_word`, `dtype`, and `scale_mode`, each
+/// as a little-endian `u64`, then the vocabulary blob, the scales, and the table. It leaves
+/// out offsets and padding, so a packed image and a `model!` expansion of the same folder
+/// and encoding get the same value. `Model::from_bytes` recomputes it.
+#[doc(hidden)]
+#[must_use]
+pub fn fingerprint(model: &CompiledModel, table: &EncodedTable<'_>) -> u64 {
+    let (dtype, scale_mode) = table.encoding.codes();
+    let fields = [
+        model.vocab_size as u64,
+        model.dim as u64,
+        u64::from(model.unk_id),
+        model.max_chars_per_word as u64,
+        u64::from(dtype),
+        u64::from(scale_mode),
+    ];
+    let hash = fields
+        .iter()
+        .fold(FNV_OFFSET, |hash, field| fnv1a(hash, &field.to_le_bytes()));
+    let hash = fnv1a(hash, &model.vocab_blob);
+    let hash = fnv1a(hash, &table.scales);
+    fnv1a(hash, &table.weights)
+}
 
 /// Why a model folder cannot be packed.
 #[derive(Debug, PartialEq, Eq)]
@@ -152,10 +194,11 @@ fn encode(model: &CompiledModel, encoding: Encoding) -> Result<Vec<u8>, PackErro
         to_u32(table.scales.len(), "scales_len")?,
         to_u32(table_offset, "table_offset")?,
         to_u32(table.weights.len(), "table_len")?,
-        0,
     ] {
         image.extend_from_slice(&value.to_le_bytes());
     }
+    image.extend_from_slice(&fingerprint(model, &table).to_le_bytes());
+    image.extend_from_slice(&0_u32.to_le_bytes());
     image.extend_from_slice(&model.vocab_blob);
     image.resize(scales_offset, 0);
     image.extend_from_slice(&table.scales);
@@ -207,22 +250,57 @@ mod tests {
         let model = compile(dir.path()).expect("the model compiles");
 
         assert_eq!(image[..8], MAGIC);
-        assert_eq!(field(&image, 8), 2); // version
+        assert_eq!(field(&image, 8), 3); // version
         assert_eq!(field(&image, 12), 2); // vocab_size
         assert_eq!(field(&image, 16), 2); // dim
         assert_eq!(field(&image, 20), 0); // unk_id
         assert_eq!(field(&image, 24), 100); // max_chars_per_word
-        assert_eq!(field(&image, 28), 64); // vocab_offset
+        assert_eq!(field(&image, 28), 72); // vocab_offset
         assert_eq!(field(&image, 32) as usize, model.vocab_blob.len());
         assert_eq!(field(&image, 36), 0); // dtype
         assert_eq!(field(&image, 40), 0); // scale_mode
-        let table_offset = (64 + model.vocab_blob.len()).next_multiple_of(4);
+        let table_offset = (72 + model.vocab_blob.len()).next_multiple_of(4);
         assert_eq!(field(&image, 44) as usize, table_offset); // scales_offset
         assert_eq!(field(&image, 48), 0); // scales_len
         assert_eq!(field(&image, 52) as usize, table_offset);
         assert_eq!(field(&image, 56), 16); // table_len
-        assert_eq!(field(&image, 60), 0); // reserved
+        let table = encode_table(&model, Encoding::F32).expect("the table encodes");
+        assert_eq!(
+            u64::from_le_bytes(image[60..68].try_into().unwrap()),
+            fingerprint(&model, &table)
+        );
+        assert_eq!(field(&image, 68), 0); // reserved
         assert_eq!(image.len(), table_offset + 16);
+    }
+
+    #[test]
+    fn fnv1a_matches_the_published_vectors() {
+        assert_eq!(fnv1a(FNV_OFFSET, b""), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(fnv1a(FNV_OFFSET, b"a"), 0xaf63_dc4c_8601_ec8c);
+        assert_eq!(fnv1a(FNV_OFFSET, b"foobar"), 0x8594_4171_f739_67e8);
+        // Hashing in two parts equals hashing the whole.
+        assert_eq!(
+            fnv1a(fnv1a(FNV_OFFSET, b"foo"), b"bar"),
+            0x8594_4171_f739_67e8
+        );
+    }
+
+    #[test]
+    fn fingerprint_tells_weights_and_encodings_apart() {
+        let (tokenizer, header, data) = valid();
+        let base =
+            compile(write_model("fp-a", tokenizer.clone(), header.clone(), &data).path()).unwrap();
+        let mut changed = data.clone();
+        changed[0] ^= 1;
+        let other = compile(write_model("fp-b", tokenizer, header, &changed).path()).unwrap();
+        let f32_table = encode_table(&base, Encoding::F32).unwrap();
+        let row_table = encode_table(&base, Encoding::Int8PerRow).unwrap();
+        let a = fingerprint(&base, &f32_table);
+        assert_ne!(
+            a,
+            fingerprint(&other, &encode_table(&other, Encoding::F32).unwrap())
+        );
+        assert_ne!(a, fingerprint(&base, &row_table));
     }
 
     #[test]
@@ -235,7 +313,7 @@ mod tests {
         let image = encode(&model, Encoding::F32).expect("the snapshot packs");
 
         let vocab_len = field(&image, 32) as usize;
-        assert_eq!(image[64..64 + vocab_len], model.vocab_blob[..]);
+        assert_eq!(image[72..72 + vocab_len], model.vocab_blob[..]);
         let table_offset = field(&image, 52) as usize;
         assert_eq!(image[table_offset..], data[..]);
     }

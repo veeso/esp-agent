@@ -56,8 +56,12 @@ fn labels_score_by_their_best_example_and_appear_once() {
 fn negative_scores_rank_the_closer_label_first() {
     let embedder = Embedder::new(TINY_2D);
     let mut classifier = SemanticClassifier::new(&embedder);
-    classifier.add_prototype("opposite", &[-1.0, 0.0]).unwrap();
-    classifier.add_prototype("diagonal", &[-1.0, 1.0]).unwrap();
+    classifier
+        .add_prototype("opposite", TINY_2D.fingerprint(), &[-1.0, 0.0])
+        .unwrap();
+    classifier
+        .add_prototype("diagonal", TINY_2D.fingerprint(), &[-1.0, 1.0])
+        .unwrap();
 
     let ranked = classifier.classify("hello", 2);
 
@@ -121,10 +125,10 @@ fn extreme_finite_prototypes_rank_by_direction() {
     let embedder = Embedder::new(TINY_2D);
     let mut classifier = SemanticClassifier::new(&embedder);
     classifier
-        .add_prototype("perpendicular", &[0.0, 1.0])
+        .add_prototype("perpendicular", TINY_2D.fingerprint(), &[0.0, 1.0])
         .unwrap();
     classifier
-        .add_prototype("parallel", &[f32::MAX, 0.0])
+        .add_prototype("parallel", TINY_2D.fingerprint(), &[f32::MAX, 0.0])
         .unwrap();
     let ranked = classifier.classify("hello", 2);
     assert_eq!(labels(&ranked), ["parallel", "perpendicular"]);
@@ -132,28 +136,51 @@ fn extreme_finite_prototypes_rank_by_direction() {
 }
 
 #[test]
+fn prototypes_of_another_model_are_refused_first() {
+    let embedder = Embedder::new(TINY_2D);
+    let mut classifier = SemanticClassifier::new(&embedder);
+    let fingerprint = TINY_2D.fingerprint();
+    for foreign in [fingerprint - 1, fingerprint + 1] {
+        let err = classifier
+            .add_prototype("a", foreign, &[1.0, 0.0])
+            .unwrap_err();
+        assert_eq!(err, ClassifierError::ModelMismatch);
+        let message = err.to_string();
+        assert!(message.contains("another model"), "{message}");
+        // The model check comes before the length check.
+        assert_eq!(
+            classifier.add_prototype("a", foreign, &[1.0, 0.0, 0.0]),
+            Err(ClassifierError::ModelMismatch)
+        );
+    }
+    assert!(classifier.classify("hello", 1).is_empty());
+}
+
+#[test]
 fn prototypes_must_match_the_model_dimension_and_be_finite() {
     let embedder = Embedder::new(TINY_2D);
     let mut classifier = SemanticClassifier::new(&embedder);
     assert_eq!(
-        classifier.add_prototype("a", &[1.0, 0.0, 0.0]),
+        classifier.add_prototype("a", TINY_2D.fingerprint(), &[1.0, 0.0, 0.0]),
         Err(ClassifierError::DimensionMismatch)
     );
     assert_eq!(
-        classifier.add_prototype("a", &[]),
+        classifier.add_prototype("a", TINY_2D.fingerprint(), &[]),
         Err(ClassifierError::DimensionMismatch)
     );
     assert_eq!(
-        classifier.add_prototype("a", &[f32::NAN, 0.0]),
+        classifier.add_prototype("a", TINY_2D.fingerprint(), &[f32::NAN, 0.0]),
         Err(ClassifierError::NonFiniteVector)
     );
     assert_eq!(
-        classifier.add_prototype("a", &[f32::INFINITY, 0.0]),
+        classifier.add_prototype("a", TINY_2D.fingerprint(), &[f32::INFINITY, 0.0]),
         Err(ClassifierError::NonFiniteVector)
     );
     assert!(classifier.classify("world", 3).is_empty());
 
-    classifier.add_prototype("place", &[0.0, 2.0]).unwrap();
+    classifier
+        .add_prototype("place", TINY_2D.fingerprint(), &[0.0, 2.0])
+        .unwrap();
     classifier.add_examples("greeting", &["hello"]).unwrap();
     let ranked = classifier.classify("world", 2);
 
@@ -183,7 +210,7 @@ fn limits_refuse_labels_and_examples_without_changing_the_classifier() {
         Err(ClassifierError::TooManyLabels)
     );
     assert_eq!(
-        classifier.add_prototype("b", &[0.0, 1.0]),
+        classifier.add_prototype("b", TINY_2D.fingerprint(), &[0.0, 1.0]),
         Err(ClassifierError::TooManyLabels)
     );
     assert_eq!(
@@ -197,7 +224,7 @@ fn limits_refuse_labels_and_examples_without_changing_the_classifier() {
 
     classifier.add_examples("a", &["world"]).unwrap();
     assert_eq!(
-        classifier.add_prototype("a", &[1.0, 1.0]),
+        classifier.add_prototype("a", TINY_2D.fingerprint(), &[1.0, 1.0]),
         Err(ClassifierError::TooManyExamples)
     );
     assert_close(classifier.classify("world", 1)[0].score, 1.0);

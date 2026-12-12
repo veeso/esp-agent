@@ -17,6 +17,7 @@
 # Reference
 
 - [Crates](crates.md)
+- [Model Image Format](reference/model-image.md)
 - [Turn macros](reference/turn-macros.md)
 - [Vocabularies](reference/vocabularies.md)
 

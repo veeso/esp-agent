@@ -22,7 +22,7 @@ fn packs_a_model_folder_into_the_output_file() {
     assert!(status.success());
     let image = fs::read(&output).unwrap();
     assert_eq!(image, esp_agent_pack::pack(Path::new(FIXTURE)).unwrap());
-    assert_eq!(image[8..12], [2, 0, 0, 0]);
+    assert_eq!(image[8..12], [3, 0, 0, 0]);
     assert_eq!(image[36..44], [0; 8]);
 }
 
@@ -37,7 +37,7 @@ fn encoding_selects_how_the_table_is_stored() {
         .unwrap();
     assert!(status.success());
     let image = fs::read(&output).unwrap();
-    assert_eq!(image[8..12], [2, 0, 0, 0]);
+    assert_eq!(image[8..12], [3, 0, 0, 0]);
     assert_eq!(image[36..44], [2, 0, 0, 0, 2, 0, 0, 0]);
 
     let rejected = out.path().join("rejected.bin");

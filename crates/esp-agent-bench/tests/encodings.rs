@@ -4,9 +4,11 @@
 use std::fs;
 use std::path::PathBuf;
 
+use esp_agent::classifier::{ClassifierError, SemanticClassifier};
 use esp_agent::model::{Embedder, Encoding as ModelEncoding, Model};
+use esp_agent::search::{Agent, AgentError, Knowledge};
 use esp_agent_bench::corpus::CORPUS;
-use esp_agent_pack::{Encoding, pack, pack_with};
+use esp_agent_pack::{Encoding, HEADER_LEN, pack, pack_with};
 use serde_json::Value;
 
 /// The largest difference the published tolerance allows between a vector component and
@@ -45,14 +47,19 @@ fn packing_reproduces_the_usem_images() {
     for (variant, source, encoding) in CASES {
         let ours = pack_with(&lab(source), encoding.parse().unwrap()).unwrap();
         let theirs = fs::read(lab(variant).join("packed.bin")).unwrap();
-        assert!(ours == theirs, "{variant}");
+        // The published images are format v2 with a 64-byte header. Everything after the
+        // header, and the header fields that hold no offsets, must match.
+        assert!(ours[HEADER_LEN..] == theirs[64..], "{variant}");
+        for range in [12..28, 32..44, 48..52, 56..60] {
+            assert!(ours[range.clone()] == theirs[range], "{variant}");
+        }
     }
 }
 
 #[test]
 fn usem_images_embed_their_reference_vectors() {
-    let packed = CASES.iter().map(|(variant, _, encoding)| {
-        let image = fs::read(lab(variant).join("packed.bin")).unwrap();
+    let packed = CASES.iter().map(|(variant, source, encoding)| {
+        let image = pack_with(&lab(source), encoding.parse().unwrap()).unwrap();
         (variant, *encoding, image)
     });
     let f32s = F32_VARIANTS
@@ -96,6 +103,68 @@ fn largest_difference(vector: &[f32], expected: &[f32]) -> f32 {
             worst.max(difference)
         }
     })
+}
+
+fn shapes(folder: &str) -> PathBuf {
+    models().join("usem-shapes").join(folder)
+}
+
+/// Two models with the same vocabulary size and width, before and after training.
+fn equal_width_models() -> [Model; 2] {
+    [
+        "v8k-d64-copied-start-int8-row",
+        "v8k-d64-copied-trained-int8-row",
+    ]
+    .map(|folder| {
+        let image = pack_with(&shapes(folder), Encoding::Int8PerRow).unwrap();
+        Model::from_bytes(image.leak()).unwrap()
+    })
+}
+
+#[test]
+fn equal_width_index_of_another_model_is_refused() {
+    let [old, new] = equal_width_models();
+    assert_eq!((old.dim(), old.vocab_size()), (new.dim(), new.vocab_size()));
+    let mut index = Knowledge::with_capacity(Embedder::new(old), CORPUS.len());
+    index.extend(CORPUS.map(|text| (text, ())));
+    assert!(Agent::new(old, &index).is_ok());
+    assert_eq!(
+        Agent::new(new, &index).err(),
+        Some(AgentError::ModelMismatch)
+    );
+}
+
+#[test]
+fn equal_width_prototype_of_another_model_is_refused() {
+    let [old, new] = equal_width_models();
+    assert_ne!(old.fingerprint(), new.fingerprint());
+    let text = CORPUS[0];
+    let old_embedder = Embedder::new(old);
+    let stale = old_embedder.embed(text);
+    let embedder = Embedder::new(new);
+    // ANCHOR: save_prototype
+    let saved_prototype = (embedder.model().fingerprint(), embedder.embed(text));
+    // ANCHOR_END: save_prototype
+    assert_ne!(stale, saved_prototype.1);
+    let mut classifier = SemanticClassifier::new(&embedder);
+
+    // A prototype made by the current model still works.
+    // ANCHOR: restore_prototype
+    let (saved_fingerprint, vector) = saved_prototype;
+    let result = classifier.add_prototype("greeting", saved_fingerprint, &vector);
+    // ANCHOR_END: restore_prototype
+    assert_eq!(result, Ok(()));
+
+    // The models refuse each other's prototypes, regardless of fingerprint ordering.
+    assert_eq!(
+        classifier.add_prototype("stale", old.fingerprint(), &stale),
+        Err(ClassifierError::ModelMismatch)
+    );
+    let mut old_classifier = SemanticClassifier::new(&old_embedder);
+    assert_eq!(
+        old_classifier.add_prototype("greeting", saved_fingerprint, &vector),
+        Err(ClassifierError::ModelMismatch)
+    );
 }
 
 #[test]

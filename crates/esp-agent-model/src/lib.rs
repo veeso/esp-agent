@@ -151,10 +151,9 @@ pub mod _private {
     /// The pieces of a compiled model folder, as laid out by `model!`.
     #[derive(Debug)]
     pub struct RawModel {
-        /// The bytes that hold the table, 4-byte aligned: the whole `model.safetensors`
-        /// file for `f32`, or the encoded weights.
+        /// The validated weight bytes for the selected encoding, 4-byte aligned.
         pub file: &'static [u8],
-        /// Byte offset of the table inside `file`.
+        /// Byte offset of the table inside `file`, set to zero by `model!`.
         pub tensor_start: usize,
         /// Byte offset one past the end of the table inside `file`.
         pub tensor_end: usize,
@@ -172,6 +171,8 @@ pub mod _private {
         pub unk_id: u32,
         /// Words longer than this many chars become the unknown token.
         pub max_chars_per_word: usize,
+        /// FNV-1a 64 fingerprint of the model's content.
+        pub fingerprint: u64,
     }
 
     /// Builds a [`Model`](crate::Model) from the pieces `model!` compiled.

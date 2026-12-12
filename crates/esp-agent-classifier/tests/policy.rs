@@ -228,7 +228,9 @@ fn ambiguity_holds_only_the_labels_within_the_margin() {
     let embedder = Embedder::new(TINY_2D);
     let mut classifier = greetings(&embedder);
     classifier.add_examples("place", &["world"]).unwrap();
-    classifier.add_prototype("near", &[2.0, 1.0]).unwrap();
+    classifier
+        .add_prototype("near", TINY_2D.fingerprint(), &[2.0, 1.0])
+        .unwrap();
     // All four labels are viable. Only the orthogonal "place" falls outside the margin.
     let policy = MatchPolicy::default().min_similarity(0.0).min_margin(0.5);
     let MatchDecision::Ambiguous(results, _) = classifier.decide("hello", &policy).unwrap() else {
@@ -271,8 +273,12 @@ fn invalid_thresholds_fail_before_the_input_is_read() {
 fn negative_prototype_scores_are_below_min_similarity() {
     let embedder = Embedder::new(TINY_2D);
     let mut classifier = SemanticClassifier::new(&embedder);
-    classifier.add_prototype("opposite", &[-1.0, 0.0]).unwrap();
-    classifier.add_prototype("diagonal", &[-1.0, 1.0]).unwrap();
+    classifier
+        .add_prototype("opposite", TINY_2D.fingerprint(), &[-1.0, 0.0])
+        .unwrap();
+    classifier
+        .add_prototype("diagonal", TINY_2D.fingerprint(), &[-1.0, 1.0])
+        .unwrap();
     let loose = MatchPolicy::default().min_similarity(0.0).min_margin(0.0);
     let (reason, evidence) = unknown(classifier.decide("hello", &loose).unwrap());
     assert_eq!(reason, UnknownReason::BelowMinSimilarity);

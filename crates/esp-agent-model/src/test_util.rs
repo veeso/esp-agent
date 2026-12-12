@@ -91,6 +91,7 @@ pub(crate) fn model_with(encoding: Encoding, scales: &[f32], weights: &[u8], dim
         dim,
         unk_id: 0,
         max_chars_per_word: 100,
+        fingerprint: 0,
     })
 }
 
@@ -108,5 +109,6 @@ pub(crate) fn model(rows: &[&[f32]]) -> Model {
         dim: rows.first().map_or(0, |row| row.len()),
         unk_id: 0,
         max_chars_per_word: 100,
+        fingerprint: 0,
     })
 }
