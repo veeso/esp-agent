@@ -63,6 +63,7 @@ fn embedded_and_packed_quantized_models_embed_identically() {
             (embedded.encoding(), loaded.encoding()),
             (encoding, encoding)
         );
+        assert_eq!(embedded.fingerprint(), loaded.fingerprint(), "{encoding}");
         for text in ["", "hello", "hello unknown hello"] {
             assert_eq!(
                 Embedder::new(embedded).embed(text),
@@ -71,6 +72,28 @@ fn embedded_and_packed_quantized_models_embed_identically() {
             );
         }
     }
+}
+
+#[test]
+fn packed_and_embedded_models_share_their_fingerprint() {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/tiny-2d");
+    let loaded = Model::from_bytes(esp_agent_pack::pack(folder.as_ref()).unwrap().leak()).unwrap();
+    assert_eq!(loaded.fingerprint(), TINY_2D.fingerprint());
+}
+
+#[cfg(feature = "int8")]
+#[test]
+fn int8_table_fingerprint_is_stable() {
+    // Persisted prototypes must keep matching this model across builds.
+    const EXPECTED: u64 = 0x1889_690e_496c_4a52;
+    let embedded = model!("tests/fixtures/tiny-3d", encoding = "int8-table");
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/tiny-3d");
+    let image =
+        esp_agent_pack::pack_with(folder.as_ref(), esp_agent_pack::Encoding::Int8PerTable).unwrap();
+    let loaded = Model::from_bytes(image.leak()).unwrap();
+
+    assert_eq!(embedded.fingerprint(), EXPECTED, "embedded model");
+    assert_eq!(loaded.fingerprint(), EXPECTED, "packed model");
 }
 
 #[test]

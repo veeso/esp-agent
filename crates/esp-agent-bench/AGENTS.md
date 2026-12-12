@@ -25,8 +25,8 @@ Unpublished criterion benchmarks that run on regular computers.
 
 ## Dependencies
 
-- Allowed: `esp-agent` (with its `turns`, `f16`, and `int8` features),
-  `criterion`, `serde`, and `serde_json`, plus `esp-agent-pack` and `half` for
+- Allowed: `esp-agent` (with its `classifier`, `turns`, `f16`, and `int8`
+  features), `criterion`, `serde`, and `serde_json`, plus `esp-agent-pack` and `half` for
   the tests.
 - The crate is `publish = false`; never publish it.
 

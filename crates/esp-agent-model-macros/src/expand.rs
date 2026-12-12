@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use esp_agent_pack::{CompiledModel, Encoding, PackError, compile, encode_table};
+use esp_agent_pack::{CompiledModel, Encoding, PackError, compile, encode_table, fingerprint};
 use proc_macro2::{Literal, TokenStream};
 use quote::{format_ident, quote};
 use syn::parse::{Parse, ParseStream};
@@ -74,14 +74,13 @@ fn try_expand(input: TokenStream, manifest_dir: &Path) -> syn::Result<TokenStrea
     let tokenizer_path = utf8(&model.tokenizer_path)?;
     let Table {
         items,
-        tensor_start,
         tensor_end,
-        scales,
         encoding,
+        fingerprint,
     } = table(&model, encoding, &model_path)
         .map_err(|error| syn::Error::new(literal.span(), error))?;
+    let fingerprint = Literal::u64_suffixed(fingerprint);
     let vocab = Literal::byte_string(&model.vocab_blob);
-    let tensor_start = Literal::usize_suffixed(tensor_start);
     let tensor_end = Literal::usize_suffixed(tensor_end);
     let vocab_size = Literal::usize_suffixed(model.vocab_size);
     let dim = Literal::usize_suffixed(model.dim);
@@ -99,15 +98,16 @@ fn try_expand(input: TokenStream, manifest_dir: &Path) -> syn::Result<TokenStrea
             const _: &[::core::primitive::u8] = ::core::include_bytes!(#tokenizer_path);
             RawModel {
                 file: &TABLE.0,
-                tensor_start: #tensor_start,
+                tensor_start: 0,
                 tensor_end: #tensor_end,
-                scales: #scales,
+                scales: &SCALES.0,
                 encoding: Encoding::#encoding,
                 vocab: &VOCAB.0,
                 vocab_size: #vocab_size,
                 dim: #dim,
                 unk_id: #unk_id,
                 max_chars_per_word: #max_chars_per_word,
+                fingerprint: #fingerprint,
             }
         }
     })
@@ -117,15 +117,14 @@ fn try_expand(input: TokenStream, manifest_dir: &Path) -> syn::Result<TokenStrea
 struct Table {
     /// Declares `TABLE`, the bytes that hold the table, and whatever else it needs.
     items: TokenStream,
-    tensor_start: usize,
     tensor_end: usize,
-    /// The expression of the scales.
-    scales: TokenStream,
     /// The variant of `Encoding`.
     encoding: Ident,
+    /// The fingerprint of the model in this encoding.
+    fingerprint: u64,
 }
 
-/// Includes the model file as it is for `f32`, and embeds the quantized table otherwise.
+/// Embeds the weights and fingerprints the same validated snapshot for every encoding.
 fn table(model: &CompiledModel, encoding: Encoding, model_path: &str) -> Result<Table, PackError> {
     let (variant, feature) = match encoding {
         Encoding::F32 => ("F32", None),
@@ -134,35 +133,28 @@ fn table(model: &CompiledModel, encoding: Encoding, model_path: &str) -> Result<
         Encoding::Int8PerRow => ("Int8PerRow", Some("int8")),
     };
     let variant = format_ident!("{variant}");
-    let Some(feature) = feature else {
-        return Ok(Table {
-            items: quote! {
-                static TABLE: &Aligned<[::core::primitive::u8]> =
-                    &Aligned(*::core::include_bytes!(#model_path));
-            },
-            tensor_start: model.tensor_start,
-            tensor_end: model.tensor_end,
-            scales: quote!(&[]),
-            encoding: variant,
-        });
-    };
     let encoded = encode_table(model, encoding)?;
+    let fingerprint = fingerprint(model, &encoded);
     let weights = Literal::byte_string(&encoded.weights);
     let scales = Literal::byte_string(&encoded.scales);
-    let message = format!("enable the `{feature}` feature of esp-agent-model");
-    Ok(Table {
-        // The assertion fails the build even where the model is not built in a constant.
-        // The model file is still included, so that a change to it rebuilds the firmware.
-        items: quote! {
+    // The assertion fails the build even where the model is not built in a constant.
+    let require_feature = feature.map(|feature| {
+        let message = format!("enable the `{feature}` feature of esp-agent-model");
+        quote!(
             const _: () = ::core::assert!(Encoding::#variant.is_enabled(), #message);
+        )
+    });
+    Ok(Table {
+        // Track the input file for rebuilds, but do not link its contents or use them as weights.
+        items: quote! {
+            #require_feature
             const _: &[::core::primitive::u8] = ::core::include_bytes!(#model_path);
             static TABLE: &Aligned<[::core::primitive::u8]> = &Aligned(*#weights);
             static SCALES: &Aligned<[::core::primitive::u8]> = &Aligned(*#scales);
         },
-        tensor_start: 0,
         tensor_end: encoded.weights.len(),
-        scales: quote!(&SCALES.0),
         encoding: variant,
+        fingerprint,
     })
 }
 

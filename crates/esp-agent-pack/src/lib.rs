@@ -17,4 +17,6 @@ pub use compile::{CompileError, CompiledModel, DEFAULT_MAX_CHARS_PER_WORD, compi
 pub use encode::Encoding;
 #[doc(hidden)]
 pub use encode::{EncodedTable, encode_table};
+#[doc(hidden)]
+pub use image::fingerprint;
 pub use image::{HEADER_LEN, MAGIC, PackError, VERSION, pack, pack_with};

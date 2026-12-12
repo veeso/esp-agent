@@ -12,8 +12,8 @@ starts.
 ## Pack the model
 
 The `esp-agent-pack` command turns a model folder into one file that holds a
-64-byte header, the vocabulary, the scales of an 8-bit table, and the embedding
-table.
+72-byte header, the vocabulary, the scales of an 8-bit table, and the embedding
+table. The [Model Image Format](reference/model-image.md) describes the layout.
 
 ```sh
 cargo install esp-agent-pack
@@ -96,19 +96,20 @@ as you would a model from `model!`.
 
 ## Errors
 
-`Model::from_bytes` checks the header, the scales, and the vocabulary and
-returns a `ModelError` instead of crashing.
+`Model::from_bytes` validates the image structure and checks the model content
+against the fingerprint in the header. It returns a `ModelError` on failure.
 
-| Error                          | Usual cause                                      |
-| ------------------------------ | ------------------------------------------------ |
-| `Truncated`                    | The partition is smaller than the packed image   |
-| `NotAModelImage`               | The partition was never flashed, so it is erased |
-| `UnsupportedVersion { found }` | The image came from another `esp-agent-pack`     |
-| `InvalidShape`                 | The header is damaged                            |
-| `InvalidVocabulary`            | The vocabulary is damaged                        |
-| `UnsupportedEncoding { .. }`   | The header is damaged                            |
-| `EncodingDisabled { .. }`      | The firmware lacks the `f16` or `int8` feature   |
-| `InvalidScales`                | The scales are damaged                           |
+| Error                          | Usual cause                                                             |
+| ------------------------------ | ----------------------------------------------------------------------- |
+| `Truncated`                    | The partition is smaller than the packed image                          |
+| `NotAModelImage`               | The partition was never flashed, so it is erased                        |
+| `UnsupportedVersion { found }` | The image was packed by an `esp-agent-pack` with another format version |
+| `InvalidShape`                 | The header is damaged                                                   |
+| `InvalidVocabulary`            | The vocabulary is damaged                                               |
+| `UnsupportedEncoding { .. }`   | The header is damaged                                                   |
+| `EncodingDisabled { .. }`      | The firmware lacks the `f16` or `int8` feature                          |
+| `InvalidScales`                | The scales are damaged                                                  |
+| `FingerprintMismatch`          | The model content does not match the stored fingerprint                 |
 
 The demo prints how to flash the model when it gets one of these errors.
 
@@ -117,8 +118,9 @@ The demo prints how to flash the model when it gets one of these errors.
 - A model loaded with `from_bytes` and a `model!` model of the same folder are
   different models for `Agent::new`. A `Knowledge` store embedded with one is
   refused by an agent built with the other, with `AgentError::ModelMismatch`.
-- Damage inside the embedding table is not detected, only damage to the header,
-  the scales, and the vocabulary.
+- The loader hashes the model content, excluding alignment padding and reserved
+  header bytes. Loading takes longer for a larger model. See the
+  [model image format](reference/model-image.md#fingerprint) for what the hash covers.
 - Bytes after the end of the image, such as erased flash, are ignored.
 
 ## Try it

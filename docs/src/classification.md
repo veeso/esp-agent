@@ -219,13 +219,18 @@ should keep the stricter default and ask when in doubt.
 
 ## Vectors computed elsewhere
 
-`add_prototype(label, &vector)` stores a vector you embedded ahead of time as
-one example of a label, so the firmware does not embed the phrase. Embed it
-with the same model and `EmbedderConfig`, or the scores mean nothing. The
-classifier refuses a vector that cannot be compared:
+`add_prototype(label, saved_fingerprint, &vector)` stores a vector you
+embedded ahead of time as one example of a label, so the firmware does not
+embed the phrase. When you save a vector, store the embedding model's
+`fingerprint()` in the same record. When you restore the vector, read
+`saved_fingerprint` from that record, not from the currently loaded model.
+The [fingerprint](reference/model-image.md#fingerprint) covers only the model,
+so embed with the same `EmbedderConfig` as the classifier. The classifier
+refuses a vector that cannot be compared:
 
 | Error               | Cause                                                      |
 | ------------------- | ---------------------------------------------------------- |
+| `ModelMismatch`     | The vector was embedded by another model.                  |
 | `DimensionMismatch` | The vector length differs from the model's embedding size. |
 | `NonFiniteVector`   | The vector holds a `NaN` or an infinity.                   |
 

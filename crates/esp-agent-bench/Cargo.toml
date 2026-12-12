@@ -17,6 +17,7 @@ serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 
 [dev-dependencies]
+esp-agent = { workspace = true, features = ["classifier"] }
 esp-agent-pack = { workspace = true }
 half = { workspace = true }
 tempfile = { workspace = true }

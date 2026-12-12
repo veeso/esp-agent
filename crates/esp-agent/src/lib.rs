@@ -237,7 +237,8 @@
 //! cosine similarity, and labels with equal scores keep the order in which they were first
 //! added. A `top_k` of zero, or a classifier with no labels, returns no results.
 //! `SemanticClassifier::similarity` compares two texts, and
-//! `SemanticClassifier::add_prototype` stores a vector you computed elsewhere.
+//! `SemanticClassifier::add_prototype` stores a vector you computed elsewhere and refuses
+//! one that another model embedded.
 //!
 //! `ClassifierLimits` bound the classifier: 16 labels and 64 examples by default. An
 //! addition that would exceed a limit returns a `ClassifierError` and stores nothing. Each

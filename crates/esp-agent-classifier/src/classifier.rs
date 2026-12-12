@@ -14,6 +14,8 @@ use crate::policy::{Evidence, MatchDecision, MatchPolicy, PolicyError, UnknownRe
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ClassifierError {
+    /// A precomputed vector was embedded by another model than the classifier's.
+    ModelMismatch,
     /// A precomputed vector does not have as many floats as the model's embeddings.
     DimensionMismatch,
     /// A precomputed vector holds a `NaN` or an infinity.
@@ -27,6 +29,7 @@ pub enum ClassifierError {
 impl fmt::Display for ClassifierError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::ModelMismatch => f.write_str("the vector was embedded by another model"),
             Self::DimensionMismatch => {
                 f.write_str("the vector does not have as many floats as the model's embeddings")
             }
@@ -164,17 +167,29 @@ impl<'a, K: Eq> SemanticClassifier<'a, K> {
 
     /// Adds a vector computed elsewhere as one example of `label`.
     ///
-    /// Compute the vector with the same model and [`EmbedderConfig`](esp_agent_model::EmbedderConfig)
-    /// as the classifier. The classifier checks the length and finiteness of the components.
-    /// A refused vector leaves the classifier unchanged.
+    /// Pass the [`fingerprint`](esp_agent_model::Model::fingerprint) of the model that
+    /// embedded the vector, which you stored next to it. The classifier refuses a differing
+    /// fingerprint even when the vector has the expected length. The fingerprint covers the
+    /// model, not the [`EmbedderConfig`](esp_agent_model::EmbedderConfig), which must match that
+    /// of the classifier too. The classifier also checks the length and finiteness of the
+    /// components. A refused vector leaves the classifier unchanged.
     ///
     /// # Errors
     ///
-    /// Returns [`ClassifierError::DimensionMismatch`] when `vector` does not have
-    /// [`dim`](Embedder::dim) floats, and [`ClassifierError::NonFiniteVector`] when it holds
-    /// a `NaN` or an infinity. It returns the limit errors of
+    /// Returns [`ClassifierError::ModelMismatch`] when `fingerprint` is not the fingerprint
+    /// of the classifier's model, [`ClassifierError::DimensionMismatch`] when `vector` does
+    /// not have [`dim`](Embedder::dim) floats, and [`ClassifierError::NonFiniteVector`] when
+    /// it holds a `NaN` or an infinity. It returns the limit errors of
     /// [`add_examples`](Self::add_examples) for a vector that would not fit.
-    pub fn add_prototype(&mut self, label: K, vector: &[f32]) -> Result<(), ClassifierError> {
+    pub fn add_prototype(
+        &mut self,
+        label: K,
+        fingerprint: u64,
+        vector: &[f32],
+    ) -> Result<(), ClassifierError> {
+        if fingerprint != self.embedder.model().fingerprint() {
+            return Err(ClassifierError::ModelMismatch);
+        }
         if vector.len() != self.embedder.dim() {
             return Err(ClassifierError::DimensionMismatch);
         }

@@ -85,7 +85,8 @@
 //! Each example keeps its embedding, so it costs `dim * 4 + 4` bytes on the chips: 260 bytes
 //! with potion-2M, and about 16.3 KiB for the 64 default examples. Results are bounded by
 //! the number of labels. [`SemanticClassifier::add_prototype`] stores a vector you computed
-//! elsewhere and refuses one of the wrong length or with a `NaN` or an infinity.
+//! elsewhere and refuses one from another model, one of the wrong length, or one with a
+//! `NaN` or an infinity.
 #![no_std]
 #![doc(html_logo_url = "https://esp-agent.veeso.dev/logo-200.png")]
 
