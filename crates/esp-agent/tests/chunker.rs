@@ -4,7 +4,7 @@ extern crate alloc;
 
 use esp_agent::chunker::{ChunkConfig, ChunkError, Chunker, Metadata, Section};
 use esp_agent::model::{Embedder, Model, model};
-use esp_agent::search::{Agent, Knowledge};
+use esp_agent::search::{Agent, Knowledge, SearchQuery};
 
 /// `hello` is `[1, 0]`, `world` is `[0, 1]`, `fox` is `[1, 1]`, and `hotdog` is `[0, 0]`.
 static TINY_2D: Model = model!("../esp-agent-model/tests/fixtures/tiny-2d");
@@ -83,7 +83,7 @@ fn search_hit_traces_back_to_its_section() {
     }
 
     let agent = Agent::new(TINY_2D, &knowledge).unwrap();
-    let hit = &agent.search("world", 1)[0];
+    let hit = &agent.search(SearchQuery::new("world", 1))[0];
 
     let Payload { metadata, page } = hit.payload;
     assert_eq!(
@@ -101,11 +101,36 @@ mod manual;
 fn sqlite_export_query_traces_to_the_procedure_within_its_chapter() {
     let knowledge = manual::index(POTION);
     let agent = Agent::new(POTION, &knowledge).unwrap();
-    let hits = agent.search(manual::QUERY, 1);
+    let hits = agent.search(SearchQuery::new(manual::QUERY, 1));
     let hit = &hits[0];
     assert_eq!(hit.payload.metadata.tag, Some("Export a CSV report"));
     assert!(hit.text.contains(".once report.csv"), "{hit:?}");
     assert_eq!(hit.text, &manual::TEXT[hit.payload.metadata.range.clone()]);
     assert!(hit.payload.metadata.range.start > manual::TEXT.find("Export a CSV report").unwrap());
     assert_eq!(hit.payload.reference, "https://www.sqlite.org/cli.html");
+}
+
+#[test]
+fn chapter_filter_keeps_the_sqlite_lookup_inside_one_chapter() {
+    let knowledge = manual::index(POTION);
+    let agent = Agent::new(POTION, &knowledge).unwrap();
+    // ANCHOR: chapter_filter
+    let backup = Some("Make and check a backup");
+
+    let hits = agent.search(
+        SearchQuery::new(manual::QUERY, 3).filter(|p: &manual::Payload| p.metadata.tag == backup),
+    );
+    let missing = agent.search(
+        SearchQuery::new(manual::QUERY, 3)
+            .filter(|p: &manual::Payload| p.metadata.tag == Some("Calibrate the sensor")),
+    );
+
+    assert!(missing.is_empty());
+    // ANCHOR_END: chapter_filter
+
+    assert!(!hits.is_empty());
+    assert!(
+        hits.iter().all(|hit| hit.payload.metadata.tag == backup),
+        "{hits:?}"
+    );
 }

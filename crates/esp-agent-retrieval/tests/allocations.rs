@@ -5,7 +5,7 @@ mod allocation_counter;
 
 use allocation_counter::allocations_during;
 use esp_agent_model::{Embedder, Model, Scratch, model};
-use esp_agent_retrieval::{Agent, Index, Knowledge};
+use esp_agent_retrieval::{Agent, Index, Knowledge, SearchQuery};
 
 static TINY_2D: Model = model!("../esp-agent-model/tests/fixtures/tiny-2d");
 
@@ -29,20 +29,32 @@ fn search_into_with_enough_capacity_does_not_allocate() {
 }
 
 #[test]
-fn agent_search_with_a_warm_scratch_does_not_allocate() {
-    let mut knowledge = Knowledge::with_capacity(Embedder::new(TINY_2D), 3);
-    knowledge.extend([("hello", ()), ("world", ()), ("dog", ())]);
+fn agent_search_with_warm_buffers_does_not_allocate() {
+    let mut knowledge = Knowledge::with_capacity(Embedder::new(TINY_2D), 4);
+    knowledge.extend([("hello", 0_u8), ("hello", 1), ("fox", 2), ("world", 3)]);
     let agent = Agent::new(TINY_2D, &knowledge).unwrap();
     let mut scratch = Scratch::new();
-    let mut hits = Vec::with_capacity(3);
-    agent.search_with("hello world fox dog", 3, &mut scratch, &mut hits);
+    let mut hits = Vec::with_capacity(2);
+    let (excluded, wanted) = (0_u8, 3_u8);
+    agent.search(
+        SearchQuery::new("hello world fox dog", 2)
+            .scratch(&mut scratch)
+            .context_hits(&mut hits),
+    );
 
     let allocations = allocations_during(|| {
-        agent.search_with("fox dog", 3, &mut scratch, &mut hits);
+        let returned = agent.search(
+            SearchQuery::new("hello", 2)
+                .filter(|id: &u8| *id != excluded)
+                .hint(|id: &u8| *id == wanted)
+                .scratch(&mut scratch)
+                .context_hits(&mut hits),
+        );
+        assert!(returned.is_empty());
     });
 
     assert_eq!(allocations, 0);
-    assert_eq!(hits.len(), 3);
+    assert!(hits.iter().map(|hit| *hit.payload).eq([wanted, 1]));
 }
 
 #[test]
@@ -56,14 +68,22 @@ fn repeated_unicode_embedding_and_search_do_not_allocate() {
     let mut hits = Vec::with_capacity(1);
     let mut scratch = Scratch::new();
     let text = "hel\u{0301}\u{0301}\u{0301}\u{0301}lo \u{302e}\u{1b44}";
-    agent.search_with(text, 1, &mut scratch, &mut hits);
+    agent.search(
+        SearchQuery::new(text, 1)
+            .scratch(&mut scratch)
+            .context_hits(&mut hits),
+    );
 
     let allocations = allocations_during(|| {
         for _ in 0..2 {
             knowledge
                 .embedder()
                 .embed_with(text, &mut scratch, &mut out);
-            agent.search_with(text, 1, &mut scratch, &mut hits);
+            agent.search(
+                SearchQuery::new(text, 1)
+                    .scratch(&mut scratch)
+                    .context_hits(&mut hits),
+            );
         }
     });
     assert_eq!(allocations, 0);

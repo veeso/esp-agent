@@ -5,7 +5,7 @@ use std::path::Path;
 use esp_agent::model::{
     Embedder, EmbedderConfig, Model, Scratch, WordPieceTokenizer, cosine_similarity, model,
 };
-use esp_agent::search::{Agent, AgentError, Knowledge};
+use esp_agent::search::{Agent, AgentError, Knowledge, SearchQuery};
 
 #[path = "../../../examples/common/src/corpus.rs"]
 mod corpus;
@@ -81,7 +81,11 @@ fn potion_matches_the_firmware_ranking() {
         ),
     ] {
         let mut hits = Vec::with_capacity(TOP_K);
-        agent.search_with(question, TOP_K, &mut scratch, &mut hits);
+        agent.search(
+            SearchQuery::new(question, TOP_K)
+                .scratch(&mut scratch)
+                .context_hits(&mut hits),
+        );
         let mut lines = Vec::new();
         results::render_hits(&hits, &CORPUS, |line| lines.push(line.to_string()));
         let expected_lines: Vec<_> = (1..)
@@ -110,4 +114,54 @@ fn packed_potion_answers_like_the_embedded_one() {
             "{text}"
         );
     }
+}
+
+#[test]
+fn manual_lookup_respects_the_device_revision_and_active_error() {
+    // ANCHOR: manual_lookup
+    struct Manual {
+        revision: u8,
+        error: u16,
+    }
+
+    let mut manuals = Knowledge::new(Embedder::new(POTION));
+    manuals.insert(
+        "Press Reset.",
+        Manual {
+            revision: 1,
+            error: 7,
+        },
+    );
+    manuals.insert(
+        "Hold Reset.",
+        Manual {
+            revision: 2,
+            error: 7,
+        },
+    );
+    manuals.insert(
+        "Check the cable.",
+        Manual {
+            revision: 2,
+            error: 9,
+        },
+    );
+    let agent = Agent::new(POTION, &manuals).unwrap();
+    let lookup = |revision| {
+        agent.search(SearchQuery::new("Reset", 1).filter(|m: &Manual| m.revision == revision))
+    };
+    assert_eq!(lookup(2)[0].text, "Hold Reset.");
+    assert!(lookup(3).is_empty());
+    // ANCHOR_END: manual_lookup
+
+    // ANCHOR: manual_hint
+    let error = 9;
+    let hits = agent.search(
+        SearchQuery::new("Reset", 2)
+            .filter(|m: &Manual| m.revision == 2)
+            .hint(|m: &Manual| m.error == error),
+    );
+    // ANCHOR_END: manual_hint
+    assert_eq!(hits[0].text, "Check the cable.");
+    assert_eq!(hits[1].text, "Hold Reset.");
 }

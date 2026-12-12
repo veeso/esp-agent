@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use esp_agent::model::{Embedder, Scratch};
-use esp_agent::search::{Agent, Knowledge};
+use esp_agent::search::{Agent, Knowledge, SearchQuery};
 use esp_agent::turns::Conversation;
 use esp_agent_bench::baseline::SEARCH_CASES;
 use esp_agent_bench::console::SubmittedLine;
@@ -76,7 +76,13 @@ fn allocations(bench: &BenchModel) -> String {
     let agent = Agent::new(model, &knowledge).expect("the corpus is embedded with the model");
     let mut scratch = Scratch::new();
     let mut hits = Vec::with_capacity(TOP_K);
-    let search = first_and_warmed(|| agent.search_with(SENTENCE, TOP_K, &mut scratch, &mut hits));
+    let search = first_and_warmed(|| {
+        agent.search(
+            SearchQuery::new(SENTENCE, TOP_K)
+                .scratch(&mut scratch)
+                .context_hits(&mut hits),
+        );
+    });
 
     let mut conversation = Conversation::builder(embedder).context(2).build();
     let mut home = Home::new();
@@ -89,7 +95,7 @@ fn allocations(bench: &BenchModel) -> String {
         String::from("### Allocations\n\n| Path | First use | Warmed |\n| --- | ---: | ---: |\n");
     for (path, (first, warmed)) in [
         ("Embedder::embed_with (SENTENCE)", embed),
-        ("Agent::search_with (8 texts, top 3)", search),
+        ("Agent::search, reused buffers (8 texts, top 3)", search),
         ("Home::respond (\"turn on the desk lamp\")", turn),
     ] {
         table.push_str(&format!("| {path} | {first} | {warmed} |\n"));

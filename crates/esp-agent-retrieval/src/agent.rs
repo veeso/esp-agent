@@ -3,10 +3,10 @@
 use alloc::vec::Vec;
 use core::fmt;
 
-use esp_agent_model::{Model, Scratch};
+use esp_agent_model::Model;
 
-use crate::index::Hit;
 use crate::knowledge::Knowledge;
+use crate::query::SearchQuery;
 use crate::retriever::TextHit;
 
 /// The reason an [`Agent`] could not be built.
@@ -36,10 +36,11 @@ impl core::error::Error for AgentError {}
 ///
 /// An agent holds its [`Model`] and borrows a store, so any number of agents can share
 /// one store without copying it. Build it with [`Agent::new`], which checks that the store
-/// was embedded with the same model, then search it with [`search`](Self::search) or
-/// [`search_with`](Self::search_with). Hits come back by descending cosine similarity, and
-/// equal scores keep their insertion order. A query with no known words scores every entry
-/// `0.0`, so the hits are the first entries in insertion order.
+/// was embedded with the same model, then search it with [`search`](Self::search) and a
+/// [`SearchQuery`]. A plain search ranks hits by descending cosine similarity, breaking
+/// ties by insertion order. A query with no known words scores each eligible entry
+/// `0.0`. A filter excludes entries before scoring. A hint puts preferred entries
+/// first and preserves the same ranking within each group.
 ///
 /// Hits borrow the store, not the agent, so they stay valid after the agent is dropped. An
 /// agent is `Copy` whatever its payload, since it only holds a model and a reference.
@@ -81,34 +82,23 @@ impl<'k, T> Agent<'k, T> {
         }
     }
 
-    /// Returns the `k` stored texts closest in meaning to `text`, best first.
+    /// Returns the stored texts that answer `query`, best first.
     ///
-    /// `text` is embedded with the store's embedder, so it uses the settings that built
-    /// the stored vectors. Fewer than `k` hits come back when fewer texts are stored, and
-    /// none when `k` is zero.
-    #[must_use]
-    pub fn search(&self, text: &str, k: usize) -> Vec<TextHit<'k, T>> {
-        self.knowledge.retriever().search(text, k)
-    }
-
-    /// Replaces the contents of `hits` with the `k` stored texts closest in meaning to
-    /// `text`, best first.
+    /// The text of the query is embedded with the store's embedder, so it uses the settings
+    /// that built the stored vectors. The strict filter of the query runs before the best
+    /// hits are chosen, so entries it rejects never appear and an empty result stays empty.
+    /// Its hint ranks the entries it accepts first without widening the filter. Fewer than
+    /// `top_k` hits come back when fewer entries qualify, and none when `top_k` is zero.
     ///
-    /// Like [`search`](Self::search), but embeds `text` in the buffers of `scratch` and
-    /// fills a vector you keep. With a warm `scratch` and a `hits` that has room for `k`
-    /// hits, the call is allocation-free. One `scratch` can serve agents of different
-    /// dimensions. Pass a hit's [`index`](Hit::index) to [`Knowledge::text`] to borrow the
-    /// original text.
-    pub fn search_with(
-        &self,
-        text: &str,
-        k: usize,
-        scratch: &mut Scratch,
-        hits: &mut Vec<Hit<'k, T>>,
-    ) {
-        self.knowledge
-            .retriever()
-            .search_with(text, k, scratch, hits);
+    /// With [`context_hits`](SearchQuery::context_hits) set, the call fills that vector and
+    /// returns an empty one. With a warm [`scratch`](SearchQuery::scratch) and room for
+    /// `top_k` hits, the call is allocation-free.
+    pub fn search<F, H>(&self, query: SearchQuery<'_, 'k, T, F, H>) -> Vec<TextHit<'k, T>>
+    where
+        F: Fn(&T) -> bool,
+        H: Fn(&T) -> bool,
+    {
+        self.knowledge.retriever().search(query)
     }
 
     /// Returns the model the agent was built with.

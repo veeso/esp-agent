@@ -23,7 +23,7 @@ esp-agent-retrieval = "0.7"
 
 ```rust
 use esp_agent_model::{Embedder, Model, model};
-use esp_agent_retrieval::{Agent, Knowledge};
+use esp_agent_retrieval::{Agent, Knowledge, SearchQuery};
 
 static POTION: Model = model!("model");
 
@@ -31,21 +31,52 @@ let mut knowledge = Knowledge::new(Embedder::new(POTION));
 knowledge.insert("The thermostat lowers the heating to 17 degrees at night.", 1);
 knowledge.insert("A watchdog reset in the log means the main task stopped responding.", 2);
 let agent = Agent::new(POTION, &knowledge).expect("the store is embedded with POTION");
-let best = agent.search("What does a watchdog reset mean?", 1);
+let best = agent.search(SearchQuery::new("What does a watchdog reset mean?", 1));
 ```
 
 `Agent::new` fails with `AgentError::ModelMismatch` when the store was embedded
 with another model. Any number of agents can borrow the same store.
 
 To search without allocating in a firmware loop, keep one `Scratch` and one
-hits vector and pass them to `search_with`:
+hits vector and pass them to the query as `scratch` and `context_hits`:
 
 ```rust
 use esp_agent_model::Scratch;
+use esp_agent_retrieval::SearchQuery;
 
 let mut scratch = Scratch::new();
 let mut hits = Vec::with_capacity(3);
-agent.search_with("What does a watchdog reset mean?", 3, &mut scratch, &mut hits);
+agent.search(
+    SearchQuery::new("What does a watchdog reset mean?", 3)
+        .scratch(&mut scratch)
+        .context_hits(&mut hits),
+);
+```
+
+## Filter by device context
+
+The filter excludes passages for other revisions before ranking. A missing
+revision returns no hits. A hint puts preferred eligible passages first.
+Within each group, hits rank by descending cosine similarity and ties keep
+insertion order. Using the same `POTION` model as above, look up the reset
+instructions for revision 2 and check what happens for revision 3.
+
+```rust
+struct Manual {
+    revision: u8,
+    error: u16,
+}
+
+let mut manuals = Knowledge::new(Embedder::new(POTION));
+manuals.insert("Press Reset.", Manual { revision: 1, error: 7 });
+manuals.insert("Hold Reset.", Manual { revision: 2, error: 7 });
+manuals.insert("Check the cable.", Manual { revision: 2, error: 9 });
+let agent = Agent::new(POTION, &manuals).unwrap();
+let lookup = |revision| {
+    agent.search(SearchQuery::new("Reset", 1).filter(|m: &Manual| m.revision == revision))
+};
+assert_eq!(lookup(2)[0].text, "Hold Reset.");
+assert!(lookup(3).is_empty());
 ```
 
 ## License

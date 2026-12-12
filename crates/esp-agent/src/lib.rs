@@ -123,7 +123,7 @@
 //!
 //! ```rust,ignore
 //! use esp_agent::model::{Embedder, Model, model};
-//! use esp_agent::search::{Agent, Knowledge};
+//! use esp_agent::search::{Agent, Knowledge, SearchQuery};
 //!
 //! static POTION: Model = model!("model");
 //!
@@ -131,18 +131,44 @@
 //! knowledge.insert("The thermostat lowers the heating to 17 degrees at night.", 1);
 //! knowledge.insert("A watchdog reset in the log means the main task stopped responding.", 2);
 //! let agent = Agent::new(POTION, &knowledge).expect("the store is embedded with POTION");
-//! let best = agent.search("What does a watchdog reset mean?", 1);
+//! let best = agent.search(SearchQuery::new("What does a watchdog reset mean?", 1));
 //! ```
 //!
 //! [`Agent::new`](search::Agent::new) returns [`AgentError::ModelMismatch`](search::AgentError::ModelMismatch) when the store was embedded with
 //! another model, since vectors of two models cannot be compared.
 //!
-//! A search scores every stored entry by cosine similarity, so scores stay correct when
+//! A plain search scores every stored entry by cosine similarity, so scores stay correct when
 //! the embedder's `normalize` setting is off. Hits come back by descending score, and
 //! entries with equal scores keep their insertion order. A `k` larger than the number of
 //! entries returns every entry, and a `k` of zero returns none. A query with no known
 //! words scores every entry `0.0`, so the hits are the first entries in insertion order.
 //! An [`Index`](search::Index) stores vectors you computed yourself in the same way.
+//!
+//! # Filtering by device context
+//!
+//! The filter excludes passages for other revisions before ranking. A missing
+//! revision returns no hits. A hint puts preferred eligible passages first.
+//! Within each group, hits rank by descending cosine similarity and ties keep
+//! insertion order. Using the same `POTION` model as above, look up the reset
+//! instructions for revision 2 and check what happens for revision 3.
+//!
+//! ```rust,ignore
+//! struct Manual {
+//!     revision: u8,
+//!     error: u16,
+//! }
+//!
+//! let mut manuals = Knowledge::new(Embedder::new(POTION));
+//! manuals.insert("Press Reset.", Manual { revision: 1, error: 7 });
+//! manuals.insert("Hold Reset.", Manual { revision: 2, error: 7 });
+//! manuals.insert("Check the cable.", Manual { revision: 2, error: 9 });
+//! let agent = Agent::new(POTION, &manuals).unwrap();
+//! let lookup = |revision| {
+//!     agent.search(SearchQuery::new("Reset", 1).filter(|m: &Manual| m.revision == revision))
+//! };
+//! assert_eq!(lookup(2)[0].text, "Hold Reset.");
+//! assert!(lookup(3).is_empty());
+//! ```
 //!
 //! # Splitting documents into passages
 //!
@@ -369,12 +395,16 @@
 //!
 //! use alloc::vec::Vec;
 //! use esp_agent::model::Scratch;
-//! use esp_agent::search::Hit;
+//! use esp_agent::search::{Hit, SearchQuery};
 //!
 //! let mut scratch = Scratch::new();
 //! let mut hits: Vec<Hit<'_, u32>> = Vec::with_capacity(3);
 //! loop {
-//!     agent.search_with(&next_question(), 3, &mut scratch, &mut hits);
+//!     agent.search(
+//!         SearchQuery::new(&next_question(), 3)
+//!             .scratch(&mut scratch)
+//!             .context_hits(&mut hits),
+//!     );
 //!     for hit in &hits {
 //!         let text = agent.knowledge().text(hit.index).unwrap();
 //!     }
@@ -382,12 +412,12 @@
 //! ```
 //!
 //! Once the buffers are warm, [`WordPieceTokenizer::encode_with`](model::WordPieceTokenizer::encode_with), [`Embedder::embed_with`](model::Embedder::embed_with),
-//! [`Index::search_into`](search::Index::search_into), and [`Agent::search_with`](search::Agent::search_with) reuse their buffers. A call
-//! allocates only if the scratch or hits vector needs to grow. Reserving room for `k`
-//! hits covers any search returning up to `k` entries. Use [`Knowledge::text`](search::Knowledge::text) to borrow
+//! [`Index::search_into`](search::Index::search_into), and [`Agent::search`](search::Agent::search) with the `scratch` and `context_hits` of a [`SearchQuery`](search::SearchQuery) reuse their buffers. A call
+//! allocates only if the scratch or hits vector needs to grow. Reserve room for
+//! `top_k.min(knowledge.len())` hits, even if fewer entries pass the filter. Use [`Knowledge::text`](search::Knowledge::text) to borrow
 //! the original text at a hit's insertion position.
 //!
-//! [`Index::search_into`](search::Index::search_into), [`Agent::search_with`](search::Agent::search_with), and [`Knowledge::text`](search::Knowledge::text) need the
+//! [`Index::search_into`](search::Index::search_into), [`Agent::search`](search::Agent::search), and [`Knowledge::text`](search::Knowledge::text) need the
 //! `search` feature, while the tokenizer and embedder calls work in every configuration.
 #![no_std]
 #![cfg_attr(docsrs, feature(doc_cfg))]

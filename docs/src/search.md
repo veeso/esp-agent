@@ -39,12 +39,14 @@ for hit in knowledge.index().search(&query, 3) {
 }
 ```
 
-`Agent::search(text, k)` does that lookup for you. It embeds the query using
-the store's embedder and returns `TextHit` values with the `score`, `index`,
-`text`, and `payload`.
+`Agent::search` does that lookup for you. It takes a `SearchQuery` with the
+text and the number of hits, embeds the text using the store's embedder, and
+returns `TextHit` values with the `score`, `index`, `text`, and `payload`.
 
 ```rust
-for hit in agent.search("What does a watchdog reset mean?", 3) {
+use esp_agent::search::SearchQuery;
+
+for hit in agent.search(SearchQuery::new("What does a watchdog reset mean?", 3)) {
     // hit.score, hit.text, hit.payload
 }
 ```
@@ -54,25 +56,76 @@ for hit in agent.search("What does a watchdog reset mean?", 3) {
 The index ranks entries by descending cosine similarity and keeps insertion
 order when scores tie. A `k` larger than the store returns every entry. A `k`
 of zero returns no hits. A query with no known words scores every entry `0.0`,
-so the first entries inserted appear first.
+so the first entries inserted appear first. A query without a filter or a hint
+ranks exactly like this.
 
-## Search without allocating
+## Advanced search options
+
+`SearchQuery::new(text, top_k)` is the plain query. Its builder methods add
+constraints and buffers, and each one is optional.
+
+### Reuse buffers
 
 Keep a `Scratch` for the embedding buffers and a `Vec::with_capacity(k)` for
-the hits. `Agent::search_with` fills both, and `Index::search_into` fills the
-hits vector when you already have a query vector. Calls reuse the buffers and
-allocate only if they need to grow. Use `agent.knowledge().text(hit.index)` to
-borrow the original text for a hit from `search_with`.
+the hits, and pass them as `scratch` and `context_hits`. The search reserves
+`k.min(knowledge.len())` slots before filtering, even if fewer entries qualify.
+It fills the hits vector and returns an empty one. `Index::search_into` fills
+the hits vector when you already have a query vector. Calls reuse the buffers and allocate only
+if they need to grow. Use `agent.knowledge().text(hit.index)` to borrow the
+original text for a hit in `context_hits`.
 
 ```rust
 extern crate alloc;
 
 use alloc::vec::Vec;
 use esp_agent::model::Scratch;
+use esp_agent::search::SearchQuery;
 
 let mut scratch = Scratch::new();
 let mut hits = Vec::with_capacity(3);
-agent.search_with("What does a watchdog reset mean?", 3, &mut scratch, &mut hits);
+agent.search(
+    SearchQuery::new("What does a watchdog reset mean?", 3)
+        .scratch(&mut scratch)
+        .context_hits(&mut hits),
+);
+```
+
+### Strict filters
+
+`filter` takes a closure that reads the payload of an entry. It runs before the
+best `k` are chosen, so an entry it rejects never appears, even when it scores
+higher than every entry it accepts. When nothing qualifies, the result is empty:
+the search never falls back to entries outside the filter. The closure can
+capture the state of the device.
+
+Use the imports and `POTION` model from the [quick start](index.md). Revision
+2 has its own reset instructions. Revision 3 has no matching manual.
+
+```rust
+{{#include ../../crates/esp-agent/tests/potion.rs:manual_lookup}}
+```
+
+### Context hints
+
+`hint` takes a closure too, but it only orders the entries the filter accepts.
+The search evaluates it once per eligible entry for a nonzero limit.
+Matching entries rank first. Within each group, scores descend and ties keep
+insertion order. A hint can change which entries make the top `k`, and it
+never adds an entry the filter rejected. Here error 9 puts the cable check
+first for revision 2.
+
+```rust
+{{#include ../../crates/esp-agent/tests/potion.rs:manual_hint}}
+```
+
+### Look up one chapter of a manual
+
+The SQLite guide from [Splitting Documents](chunker.md) tags every passage with
+its chapter. A filter on `metadata.tag` keeps the lookup inside one chapter, and
+a chapter with no passages returns no hits.
+
+```rust
+{{#include ../../crates/esp-agent/tests/chunker.rs:chapter_filter}}
 ```
 
 ## Example with the semantic search console

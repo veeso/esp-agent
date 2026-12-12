@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use esp_agent_model::{Embedder, Model, model};
-use esp_agent_retrieval::{Agent, AgentError, Knowledge};
+use esp_agent_retrieval::{Agent, AgentError, Knowledge, SearchQuery};
 
 static EMBEDDED: Model = model!("../esp-agent-model/tests/fixtures/tiny-2d");
 
@@ -48,7 +48,7 @@ fn packed_model_loads_from_an_erased_partition() {
     knowledge.insert("hello", 1);
     knowledge.insert("world", 2);
     let agent = Agent::new(loaded, &knowledge).unwrap();
-    let hits = agent.search("hello", 1);
+    let hits = agent.search(SearchQuery::new("hello", 1));
     assert_eq!(*hits[0].payload, 1);
     assert!(matches!(
         Agent::new(EMBEDDED, &knowledge),

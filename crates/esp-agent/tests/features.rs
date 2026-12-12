@@ -16,9 +16,9 @@ pub fn embed(model: Model, text: &str) -> Vec<f32> { Embedder::new(model).embed(
 "#;
 
 const SEARCH: &str = r#"
-pub use esp_agent::search::{Agent, AgentError, Hit, Index, Knowledge, TextHit};
+pub use esp_agent::search::{Agent, AgentError, Hit, Index, Knowledge, SearchQuery, TextHit};
 pub fn store(model: Model) -> Knowledge<u32> { Knowledge::new(Embedder::new(model)) }
-pub fn best(agent: &Agent<'_, u32>, query: &str) -> usize { agent.search(query, 1).len() }
+pub fn best(agent: &Agent<'_, u32>, query: &str) -> usize { agent.search(SearchQuery::new(query, 1)).len() }
 "#;
 
 const TURNS: &str = r#"

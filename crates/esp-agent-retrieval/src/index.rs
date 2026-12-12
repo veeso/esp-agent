@@ -1,6 +1,7 @@
 //! A brute-force in-memory vector index with a payload per entry.
 
 use alloc::vec::Vec;
+use core::cmp::Ordering;
 
 /// A stored vector with its payload, found by [`Index::search`].
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -108,6 +109,30 @@ impl<T> Index<T> {
     ///
     /// Panics if `query.len()` is not equal to [`dim`](Self::dim).
     pub fn search_into<'a>(&'a self, query: &[f32], k: usize, hits: &mut Vec<Hit<'a, T>>) {
+        self.search_filtered_into(query, k, |_| true, |_| false, hits);
+    }
+
+    /// Replaces the contents of `hits` with the `k` best eligible entries for `query`.
+    ///
+    /// Entries whose payload fails `eligible` are skipped before they are scored, so they
+    /// never compete for a place. Among the eligible ones, entries that pass `preferred`
+    /// rank ahead of the rest, then the order is descending score and ascending insertion
+    /// position.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `query.len()` is not equal to [`dim`](Self::dim).
+    pub(crate) fn search_filtered_into<'a, E, P>(
+        &'a self,
+        query: &[f32],
+        k: usize,
+        eligible: E,
+        preferred: P,
+        hits: &mut Vec<Hit<'a, T>>,
+    ) where
+        E: Fn(&T) -> bool,
+        P: Fn(&T) -> bool,
+    {
         assert_eq!(query.len(), self.dim, "query must have `dim` components");
         hits.clear();
         let limit = k.min(self.len());
@@ -115,11 +140,18 @@ impl<T> Index<T> {
             return;
         }
         hits.reserve(limit);
+        // Keep ordinary hits before preferred hits so the boundary records each
+        // hint decision without extra storage or calling the predicate during sorting.
+        let mut ordinary = 0;
 
         let query_squared_norm = dot(query, query);
         let query_norm = libm::sqrtf(query_squared_norm);
         let mut wide_query_norm = None;
-        for index in 0..self.len() {
+        let mut heapified = false;
+        for (index, payload) in self.payloads.iter().enumerate() {
+            if !eligible(payload) {
+                continue;
+            }
             let row = self.row(index);
             let row_squared_norm = dot(row, row);
             let score = if query_squared_norm.is_normal() && row_squared_norm.is_normal() {
@@ -140,24 +172,47 @@ impl<T> Index<T> {
             let hit = Hit {
                 score,
                 index,
-                payload: &self.payloads[index],
+                payload,
             };
-            if index < limit {
+            let hinted = preferred(payload);
+            if hits.len() < limit {
                 hits.push(hit);
+                if !hinted {
+                    let last = hits.len() - 1;
+                    hits.swap(ordinary, last);
+                    ordinary += 1;
+                }
                 continue;
             }
-            if index == limit {
-                // Heapify only when more than k entries compete for the output buffer.
-                for root in (0..limit / 2).rev() {
-                    sift_down(hits, root);
-                }
+
+            // Only the group containing the worst hit needs a heap.
+            if ordinary == 0 && !hinted {
+                continue;
             }
-            if rank(&hit, &hits[0]).is_lt() {
-                hits[0] = hit;
-                sift_down(hits, 0);
+            let heap_len = if ordinary == 0 { limit } else { ordinary };
+            let heap = &mut hits[..heap_len];
+            if !heapified {
+                for root in (0..heap_len / 2).rev() {
+                    sift_down(heap, root);
+                }
+                heapified = true;
+            }
+            if hinted && ordinary > 0 {
+                // Evict the worst ordinary hit and extend the preferred suffix.
+                ordinary -= 1;
+                heap.swap(0, ordinary);
+                heap[ordinary] = hit;
+                sift_down(&mut heap[..ordinary], 0);
+                // Once the last ordinary hit leaves, the preferred group takes over.
+                heapified = ordinary > 0;
+            } else if rank(&hit, &heap[0]).is_lt() {
+                heap[0] = hit;
+                sift_down(heap, 0);
             }
         }
-        hits.sort_unstable_by(rank);
+        hits[..ordinary].sort_unstable_by(rank);
+        hits[ordinary..].sort_unstable_by(rank);
+        hits.rotate_left(ordinary);
     }
 
     /// Returns the vector of entry `index`.
@@ -167,7 +222,7 @@ impl<T> Index<T> {
 }
 
 /// Orders best first, breaking ties by insertion position.
-fn rank<T>(a: &Hit<'_, T>, b: &Hit<'_, T>) -> core::cmp::Ordering {
+fn rank<T>(a: &Hit<'_, T>, b: &Hit<'_, T>) -> Ordering {
     b.score
         .total_cmp(&a.score)
         .then_with(|| a.index.cmp(&b.index))
@@ -412,6 +467,37 @@ mod tests {
     #[should_panic(expected = "query must have `dim` components")]
     fn search_rejects_queries_of_another_dimension() {
         let _ = Index::<char>::new(2).search(&[1.0], 1);
+    }
+
+    #[test]
+    fn filtered_search_matches_the_full_ranking_of_eligible_entries() {
+        let mut index = Index::new(2);
+        for id in 0..64_u32 {
+            // 37 is coprime with 64, so every entry gets a distinct direction.
+            let a = (id * 37 % 64) as f32;
+            index.insert(&[a, 64.0 - a], id);
+        }
+        let query = [1.0, 0.25];
+        let full = index.search(&query, usize::MAX);
+        let eligible = |id: &u32| id % 3 == 0;
+        let preferences: [fn(&u32) -> bool; 2] = [|_| false, |id| id % 2 == 1];
+        let mut hits = Vec::new();
+        for preferred in preferences {
+            for k in [0, 1, 5, 15, 40] {
+                index.search_filtered_into(&query, k, eligible, preferred, &mut hits);
+
+                let ranked = full.iter().filter(|hit| eligible(hit.payload));
+                let want: Vec<usize> = ranked
+                    .clone()
+                    .filter(|hit| preferred(hit.payload))
+                    .chain(ranked.filter(|hit| !preferred(hit.payload)))
+                    .take(k)
+                    .map(|hit| hit.index)
+                    .collect();
+                let got: Vec<usize> = hits.iter().map(|hit| hit.index).collect();
+                assert_eq!(got, want, "k = {k}");
+            }
+        }
     }
 
     #[test]

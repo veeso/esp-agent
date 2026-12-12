@@ -2,7 +2,7 @@
 //! conversation work side by side with their own payload and action types.
 
 use esp_agent::model::{Embedder, Model, model};
-use esp_agent::search::{Agent, Knowledge};
+use esp_agent::search::{Agent, Knowledge, SearchQuery};
 use esp_agent::turns::{Conversation, TargetCatalog, TargetId, TurnCommands, TurnOutcome, targets};
 
 static TINY: Model = model!("../esp-agent-model/tests/fixtures/tiny-2d");
@@ -51,7 +51,10 @@ fn agent_and_conversation_use_different_types() {
     let agent = Agent::new(TINY, &knowledge).unwrap();
     let mut conversation = Conversation::new(Embedder::new(TINY));
 
-    assert_eq!(*agent.search("hello", 1)[0].payload, "greeting");
+    assert_eq!(
+        *agent.search(SearchQuery::new("hello", 1))[0].payload,
+        "greeting"
+    );
     assert_eq!(
         say(&mut conversation, "turn on desk lamp"),
         TurnOutcome::Executed((Action::TurnOn, vec![1]))
