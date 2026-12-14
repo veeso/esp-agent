@@ -1,4 +1,4 @@
-//! Holds conversations and recognizes declared commands. Re-exports `esp-agent-turns`.
+//! Holds conversations and recognizes declared commands. Re-exports [`esp-agent-turns`](esp_agent_turns).
 //!
 //! This module needs the `turns` feature. A [`Conversation`] dispatches the commands it
 //! recognizes to a firmware-provided [`TurnHandler`], and keeps a bounded memory so that a

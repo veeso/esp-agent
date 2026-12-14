@@ -1,5 +1,5 @@
 //! Ranks firmware-defined labels by meaning and decides on the ranking, to classify text and
-//! route requests. Re-exports `esp-agent-classifier`.
+//! route requests. Re-exports [`esp-agent-classifier`](esp_agent_classifier).
 //!
 //! This module needs the `classifier` feature.
 //!

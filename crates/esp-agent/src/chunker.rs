@@ -1,5 +1,5 @@
 //! Splits documents into traceable, token-bounded passages that firmware can index. Re-exports
-//! `esp-agent-chunker`.
+//! [`esp-agent-chunker`](esp_agent_chunker).
 //!
 //! This module needs the `chunker` feature. It does not need `search`, but its passages are
 //! ready to index in a [`Knowledge`](crate::search::Knowledge) store.

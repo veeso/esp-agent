@@ -1,4 +1,4 @@
-//! Stores texts and searches them by meaning. Re-exports `esp-agent-retrieval`.
+//! Stores texts and searches them by meaning. Re-exports [`esp-agent-retrieval`](esp_agent_retrieval).
 //!
 //! This module needs the `search` feature, which is on by default. A [`Knowledge`] store holds
 //! texts with a payload each, and any number of [`Agent`]s borrow it to return the stored texts

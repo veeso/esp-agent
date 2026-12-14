@@ -1,4 +1,4 @@
-//! Opens a model and turns text into vectors. Re-exports `esp-agent-model`.
+//! Opens a model and turns text into vectors. Re-exports [`esp-agent-model`](esp_agent_model).
 //!
 //! This module is always available, and every other module builds on it. Firmware embeds its
 //! own model with [`model!`], pairs it with an [`Embedder`], and gets one vector per text.

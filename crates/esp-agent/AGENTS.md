@@ -45,7 +45,7 @@ The facade that firmware depends on.
   the layer's `X`.
 - The crate root holds only modules: never re-export an item at the top level.
 - Open every module file with a `//!` guide that mirrors the matching sections of the
-  crate-level guide in `src/lib.rs`: the first sentence stays, the feature that enables
+  crate-level guide in `src/lib.rs`: the first sentence stays and links the re-exported layer crate, the feature that enables
   the module comes next, and one section per capability follows, each with a
   `rust,ignore` example taken from the crate-level guide. Link to the items of the module
   by name. Add the same guide to the file of every new module, and update it with the
