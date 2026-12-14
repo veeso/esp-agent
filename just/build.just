@@ -219,6 +219,24 @@ size_s3: download_test_model
   echo "home-assistant with search:    ${with} bytes"
   echo "difference:                    $((with - without)) bytes"
 
+# Compare the ESP32-S3 semantic-search image without and with the `hybrid` feature, which adds a lexical index.
+[group('build')]
+size_hybrid_s3: download_test_model
+  #!/usr/bin/env bash
+  set -euo pipefail
+  elf="target/xtensa-esp32s3-none-elf/release/semantic-search"
+  out="target/size"
+  mkdir -p "$out"
+  cargo build --locked --release --package semantic-search
+  espflash save-image --chip esp32s3 --flash-size 16mb "$elf" "$out/semantic.bin"
+  cargo build --locked --release --package semantic-search --features hybrid
+  espflash save-image --chip esp32s3 --flash-size 16mb "$elf" "$out/semantic-hybrid.bin"
+  without=$(wc -c < "$out/semantic.bin" | tr -d ' ')
+  with=$(wc -c < "$out/semantic-hybrid.bin" | tr -d ' ')
+  echo "semantic-search without hybrid: ${without} bytes"
+  echo "semantic-search with hybrid:    ${with} bytes"
+  echo "difference:                     $((with - without)) bytes"
+
 # Remove Cargo build artifacts.
 [group('build')]
 [confirm("Are you sure you want to clean the build artifacts?")]

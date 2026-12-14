@@ -6,7 +6,7 @@ use core::fmt;
 use esp_agent_model::Model;
 
 use crate::knowledge::Knowledge;
-use crate::query::SearchQuery;
+use crate::query::{SearchError, SearchQuery};
 use crate::retriever::TextHit;
 
 /// The reason an [`Agent`] could not be built.
@@ -84,16 +84,29 @@ impl<'k, T> Agent<'k, T> {
 
     /// Returns the stored texts that answer `query`, best first.
     ///
-    /// The text of the query is embedded with the store's embedder, so it uses the settings
-    /// that built the stored vectors. The strict filter of the query runs before the best
-    /// hits are chosen, so entries it rejects never appear and an empty result stays empty.
+    /// Semantic and hybrid searches embed the query with the same settings used to build
+    /// the stored vectors. Lexical search skips query embedding.
+    ///
+    /// The query's strict filter runs before the search selects the best
+    /// hits, so entries it rejects never appear and an empty result stays empty.
     /// Its hint ranks the entries it accepts first without widening the filter. Fewer than
     /// `top_k` hits come back when fewer entries qualify, and none when `top_k` is zero.
     ///
     /// With [`context_hits`](SearchQuery::context_hits) set, the call fills that vector and
-    /// returns an empty one. With a warm [`scratch`](SearchQuery::scratch) and room for
-    /// `top_k` hits, the call is allocation-free.
-    pub fn search<F, H>(&self, query: SearchQuery<'_, 'k, T, F, H>) -> Vec<TextHit<'k, T>>
+    /// returns an empty one. To avoid allocations, reserve room for `top_k` hits and warm
+    /// [`scratch`](SearchQuery::scratch) for semantic and hybrid searches and
+    /// [`lexical_scratch`](SearchQuery::lexical_scratch) for lexical and hybrid searches.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SearchError::MissingLexicalIndex`] when the strategy of the query needs a
+    /// lexical index that the store lacks, and [`SearchError::InvalidWeight`] when a
+    /// weighted fusion has a weight that is not a finite number between 0 and 1. A
+    /// [`Semantic`](crate::SearchStrategy::Semantic) search cannot fail.
+    pub fn search<F, H>(
+        &self,
+        query: SearchQuery<'_, 'k, T, F, H>,
+    ) -> Result<Vec<TextHit<'k, T>>, SearchError>
     where
         F: Fn(&T) -> bool,
         H: Fn(&T) -> bool,

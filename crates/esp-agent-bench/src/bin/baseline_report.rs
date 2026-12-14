@@ -10,14 +10,15 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use esp_agent::model::{Embedder, Model, Scratch};
-use esp_agent::search::{Agent, Knowledge, SearchQuery};
+use esp_agent::search::{Agent, Knowledge, LexicalConfig, SearchQuery};
 use esp_agent::turns::Conversation;
 use esp_agent_bench::baseline::SEARCH_CASES;
 use esp_agent_bench::console::SubmittedLine;
 use esp_agent_bench::corpus::{CORPUS, TOP_K};
+use esp_agent_bench::exact_terms::{EXACT_CASES, EXACT_CORPUS};
 use esp_agent_bench::home::Home;
 use esp_agent_bench::search_workload::{SearchWorkload, TRANSLATION_COUNT};
-use esp_agent_bench::{BenchModel, MODELS, SENTENCE, quality, report};
+use esp_agent_bench::{BenchModel, MODELS, SENTENCE, corpus, quality, report};
 
 // The counter replaces the global allocator of this binary only, never of the benchmarks.
 #[path = "../../../esp-agent-model/tests/support/allocation_counter.rs"]
@@ -82,11 +83,13 @@ fn allocations(bench: &BenchModel) -> String {
     let mut scratch = Scratch::new();
     let mut hits = Vec::with_capacity(TOP_K);
     let search = first_and_warmed(|| {
-        agent.search(
-            SearchQuery::new(SENTENCE, TOP_K)
-                .scratch(&mut scratch)
-                .context_hits(&mut hits),
-        );
+        agent
+            .search(
+                SearchQuery::new(SENTENCE, TOP_K)
+                    .scratch(&mut scratch)
+                    .context_hits(&mut hits),
+            )
+            .expect("a semantic search cannot fail");
     });
 
     let mut conversation = Conversation::builder(embedder).context(2).build();
@@ -104,6 +107,57 @@ fn allocations(bench: &BenchModel) -> String {
         ("Home::respond (\"turn on the desk lamp\")", turn),
     ] {
         table.push_str(&format!("| {path} | {first} | {warmed} |\n"));
+    }
+    table
+}
+
+/// Prints how many cases of the baseline and of the exact-term workload each strategy passes.
+fn strategies(bench: &BenchModel) -> String {
+    let mut table = String::from(
+        "### Search strategies\n\n| Strategy | Baseline passed | Exact terms passed |\n| --- | ---: | ---: |\n",
+    );
+    for (name, strategy) in quality::STRATEGIES {
+        let passed = |results: Vec<quality::CaseResult>| {
+            format!(
+                "{passed} of {total}",
+                passed = results.iter().filter(|case| case.passed).count(),
+                total = results.len()
+            )
+        };
+        let baseline = quality::run_search_strategy(bench.model, &CORPUS, &SEARCH_CASES, strategy);
+        let exact =
+            quality::run_search_strategy(bench.model, &EXACT_CORPUS, &EXACT_CASES, strategy);
+        table.push_str(&format!(
+            "| {name} | {baseline} | {exact} |\n",
+            baseline = passed(baseline),
+            exact = passed(exact),
+        ));
+    }
+    table
+}
+
+/// Prints the heap that a lexical index holds next to the vectors of the first model.
+fn lexical_index() -> String {
+    let bench = &MODELS[0];
+    let mut table = format!(
+        "### Lexical index\n\n| Texts | Terms | Lexical index (bytes) | Vectors of {name} (bytes) |\n| ---: | ---: | ---: | ---: |\n",
+        name = bench.spec.name
+    );
+    let small: Vec<String> = CORPUS.iter().map(|text| (*text).to_string()).collect();
+    for texts in [small, corpus(1024), corpus(4096)] {
+        let mut knowledge = Knowledge::with_capacity(Embedder::new(bench.model), texts.len())
+            .with_lexical_index(LexicalConfig::default());
+        knowledge.extend(texts.iter().map(|text| (text.as_str(), ())));
+        let lexical = knowledge
+            .lexical_index()
+            .expect("the store has a lexical index");
+        table.push_str(&format!(
+            "| {texts} | {terms} | {heap} | {vectors} |\n",
+            texts = texts.len(),
+            terms = lexical.terms(),
+            heap = lexical.heap_size(),
+            vectors = texts.len() * bench.model.dim() * size_of::<f32>(),
+        ));
     }
     table
 }
@@ -166,10 +220,12 @@ fn print_report() -> io::Result<()> {
         .collect();
     println!("## Host baseline\n");
     println!("{summary}", summary = models(&results));
+    println!("{lexical}", lexical = lexical_index());
     for ((bench, results), timing) in MODELS.iter().zip(&results).zip(&timings) {
         println!("## {name}\n", name = bench.spec.name);
         println!("{configuration}", configuration = configuration(bench));
         println!("{quality}", quality = quality::markdown(results));
+        println!("{strategies}", strategies = strategies(bench));
         println!("{allocations}", allocations = allocations(bench));
         println!("### Timing\n\n{timing}");
     }

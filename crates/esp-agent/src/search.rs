@@ -19,7 +19,7 @@
 //! knowledge.insert("The thermostat lowers the heating to 17 degrees at night.", 1);
 //! knowledge.insert("A watchdog reset in the log means the main task stopped responding.", 2);
 //! let agent = Agent::new(USEM, &knowledge).expect("the store is embedded with USEM");
-//! let best = agent.search(SearchQuery::new("What does a watchdog reset mean?", 1));
+//! let best = agent.search(SearchQuery::new("What does a watchdog reset mean?", 1)).expect("a semantic search cannot fail");
 //! ```
 //!
 //! [`Agent::new`] returns [`AgentError::ModelMismatch`] when the store was embedded with
@@ -49,7 +49,7 @@
 //! manuals.insert("Check the cable.", Manual { revision: 2, error: 9 });
 //! let agent = Agent::new(USEM, &manuals).unwrap();
 //! let lookup = |revision| {
-//!     agent.search(SearchQuery::new("Reset", 1).filter(|m: &Manual| m.revision == revision))
+//!     agent.search(SearchQuery::new("Reset", 1).filter(|m: &Manual| m.revision == revision)).expect("a semantic search cannot fail")
 //! };
 //! assert_eq!(lookup(2)[0].text, "Hold Reset.");
 //! assert!(lookup(3).is_empty());
@@ -74,17 +74,48 @@
 //!         SearchQuery::new(&next_question(), 3)
 //!             .scratch(&mut scratch)
 //!             .context_hits(&mut hits),
-//!     );
+//!     ).expect("a semantic search cannot fail");
 //!     for hit in &hits {
 //!         let text = agent.knowledge().text(hit.index).unwrap();
 //!     }
 //! }
 //! ```
 //!
+//! For lexical and hybrid searches, also pass a [`LexicalScratch`]
+//! as [`lexical_scratch`](SearchQuery::lexical_scratch).
 //! Once the buffers are warm, [`Index::search_into`] and [`Agent::search`] reuse them and
 //! allocate only if the scratch or the hits vector needs to grow. Reserve room for
 //! `top_k.min(knowledge.len())` hits, even if fewer entries pass the filter. Use
 //! [`Knowledge::text`] to borrow the original text at a hit's insertion position.
+//!
+//! # Combining exact terms with meaning
+//!
+//! Embeddings can rank `E43` above `E42` for a question about `E42`, because a
+//! model knows little about codes. Build the store with a lexical index, which
+//! keeps codes, numbers, and units whole, and search with the hybrid strategy. The
+//! semantic and the lexical candidates are fused, filters apply to both, and every
+//! hit reports the rank and score for each branch that kept it. Semantic search
+//! stays the default.
+//!
+//! ```rust,ignore
+//! use esp_agent::search::{FusionConfig, LexicalConfig, SearchStrategy};
+//!
+//! let mut manual = Knowledge::new(Embedder::new(USEM)).with_lexical_index(LexicalConfig::default());
+//! manual.insert("Error E43 indicates excessive water temperature.", 43);
+//! manual.insert("Error E42 indicates excessive motor temperature.", 42);
+//! let agent = Agent::new(USEM, &manual).unwrap();
+//! let hits = agent.search(
+//!     SearchQuery::new("What should I do when I get error E42?", 2).with_strategy(
+//!         SearchStrategy::Hybrid(FusionConfig::Weighted { semantic_weight: 0.7 }),
+//!     ),
+//! )?;
+//! assert_eq!(*hits[0].payload, 42);
+//! ```
+//!
+//! See [`LexicalIndex::heap_size`] to size the index.
 
 #[doc(inline)]
-pub use esp_agent_retrieval::{Agent, AgentError, Hit, Index, Knowledge, SearchQuery, TextHit};
+pub use esp_agent_retrieval::{
+    Agent, AgentError, Component, FusionConfig, Hit, Index, Knowledge, LexicalConfig, LexicalIndex,
+    LexicalScratch, SearchError, SearchQuery, SearchStrategy, TextHit,
+};

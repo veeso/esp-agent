@@ -75,7 +75,7 @@ let mut knowledge = Knowledge::new(Embedder::new(USEM));
 knowledge.insert("The thermostat lowers the heating to 17 degrees at night.", 1);
 knowledge.insert("A watchdog reset in the log means the main task stopped responding.", 2);
 let agent = Agent::new(USEM, &knowledge).expect("the store is embedded with USEM");
-let best = agent.search(SearchQuery::new("What does a watchdog reset mean?", 1));
+let best = agent.search(SearchQuery::new("What does a watchdog reset mean?", 1)).expect("a semantic search cannot fail");
 ```
 
 To handle commands, build a `Conversation` with memory and pass your

@@ -4,7 +4,7 @@ use esp_agent::model::{
     Embedder, EmbedderConfig, Encoding, Model, Scratch, WordPieceTokenizer, cosine_similarity,
     model,
 };
-use esp_agent::search::{Agent, AgentError, Knowledge, SearchQuery};
+use esp_agent::search::{Agent, AgentError, Knowledge, SearchError, SearchQuery};
 
 #[path = "../../../examples/common/src/corpus.rs"]
 mod corpus;
@@ -81,11 +81,13 @@ fn default_model_matches_the_firmware_ranking() {
         ),
     ] {
         let mut hits = Vec::with_capacity(TOP_K);
-        agent.search(
-            SearchQuery::new(question, TOP_K)
-                .scratch(&mut scratch)
-                .context_hits(&mut hits),
-        );
+        agent
+            .search(
+                SearchQuery::new(question, TOP_K)
+                    .scratch(&mut scratch)
+                    .context_hits(&mut hits),
+            )
+            .unwrap();
         let mut lines = Vec::new();
         results::render_hits(&hits, &CORPUS, |line| lines.push(line.to_string()));
         let expected_lines: Vec<_> = (1..)
@@ -147,7 +149,9 @@ fn manual_lookup_respects_the_device_revision_and_active_error() {
     );
     let agent = Agent::new(USEM, &manuals).unwrap();
     let lookup = |revision| {
-        agent.search(SearchQuery::new("Reset", 1).filter(|m: &Manual| m.revision == revision))
+        agent
+            .search(SearchQuery::new("Reset", 1).filter(|m: &Manual| m.revision == revision))
+            .unwrap()
     };
     assert_eq!(lookup(2)[0].text, "Hold Reset.");
     assert!(lookup(3).is_empty());
@@ -155,12 +159,54 @@ fn manual_lookup_respects_the_device_revision_and_active_error() {
 
     // ANCHOR: manual_hint
     let error = 9;
-    let hits = agent.search(
-        SearchQuery::new("Reset", 2)
-            .filter(|m: &Manual| m.revision == 2)
-            .hint(|m: &Manual| m.error == error),
-    );
+    let hits = agent
+        .search(
+            SearchQuery::new("Reset", 2)
+                .filter(|m: &Manual| m.revision == 2)
+                .hint(|m: &Manual| m.error == error),
+        )
+        .unwrap();
     // ANCHOR_END: manual_hint
     assert_eq!(hits[0].text, "Check the cable.");
     assert_eq!(hits[1].text, "Hold Reset.");
+}
+
+#[test]
+fn hybrid_lookup_finds_the_named_error_code() -> Result<(), SearchError> {
+    // ANCHOR: hybrid_lookup
+    use esp_agent::search::{FusionConfig, LexicalConfig, SearchStrategy};
+
+    let mut manual =
+        Knowledge::new(Embedder::new(USEM)).with_lexical_index(LexicalConfig::default());
+    manual.insert(
+        "Error E43 indicates excessive water temperature. Check the heating element.",
+        43,
+    );
+    manual.insert(
+        "Error E42 indicates excessive motor temperature. Allow the motor to cool before restarting.",
+        42,
+    );
+    manual.insert(
+        "Error E41 indicates a motor communication failure. Inspect the wiring.",
+        41,
+    );
+    let agent = Agent::new(USEM, &manual).unwrap();
+    let hits = agent.search(
+        SearchQuery::new("What should I do when I get error E42?", 3).with_strategy(
+            SearchStrategy::Hybrid(FusionConfig::Weighted {
+                semantic_weight: 0.7,
+            }),
+        ),
+    )?;
+    // ANCHOR_END: hybrid_lookup
+    assert_eq!(*hits[0].payload, 42);
+    assert!(hits[0].lexical.is_some());
+
+    // ANCHOR: hybrid_size
+    use esp_agent::search::LexicalIndex;
+
+    let bytes = manual.lexical_index().map(LexicalIndex::heap_size);
+    // ANCHOR_END: hybrid_size
+    assert!(bytes.is_some_and(|size| size > 0));
+    Ok(())
 }

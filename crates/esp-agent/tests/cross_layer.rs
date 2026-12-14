@@ -52,7 +52,7 @@ fn agent_and_conversation_use_different_types() {
     let mut conversation = Conversation::new(Embedder::new(TINY));
 
     assert_eq!(
-        *agent.search(SearchQuery::new("hello", 1))[0].payload,
+        *agent.search(SearchQuery::new("hello", 1)).unwrap()[0].payload,
         "greeting"
     );
     assert_eq!(

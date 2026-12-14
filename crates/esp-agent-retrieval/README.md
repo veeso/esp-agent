@@ -31,14 +31,15 @@ let mut knowledge = Knowledge::new(Embedder::new(POTION));
 knowledge.insert("The thermostat lowers the heating to 17 degrees at night.", 1);
 knowledge.insert("A watchdog reset in the log means the main task stopped responding.", 2);
 let agent = Agent::new(POTION, &knowledge).expect("the store is embedded with POTION");
-let best = agent.search(SearchQuery::new("What does a watchdog reset mean?", 1));
+let best = agent.search(SearchQuery::new("What does a watchdog reset mean?", 1)).expect("a semantic search cannot fail");
 ```
 
 `Agent::new` fails with `AgentError::ModelMismatch` when the store was embedded
 with another model. Any number of agents can borrow the same store.
 
-To search without allocating in a firmware loop, keep one `Scratch` and one
-hits vector and pass them to the query as `scratch` and `context_hits`:
+For allocation-free semantic search in a firmware loop, reuse a warm `Scratch`
+and a hits vector as `scratch` and `context_hits`. For lexical and hybrid
+searches, also pass a warm `LexicalScratch` as `lexical_scratch`.
 
 ```rust
 use esp_agent_model::Scratch;
@@ -50,7 +51,7 @@ agent.search(
     SearchQuery::new("What does a watchdog reset mean?", 3)
         .scratch(&mut scratch)
         .context_hits(&mut hits),
-);
+).expect("a semantic search cannot fail");
 ```
 
 ## Filter by device context
@@ -73,11 +74,38 @@ manuals.insert("Hold Reset.", Manual { revision: 2, error: 7 });
 manuals.insert("Check the cable.", Manual { revision: 2, error: 9 });
 let agent = Agent::new(POTION, &manuals).unwrap();
 let lookup = |revision| {
-    agent.search(SearchQuery::new("Reset", 1).filter(|m: &Manual| m.revision == revision))
+    agent.search(SearchQuery::new("Reset", 1).filter(|m: &Manual| m.revision == revision)).expect("a semantic search cannot fail")
 };
 assert_eq!(lookup(2)[0].text, "Hold Reset.");
 assert!(lookup(3).is_empty());
 ```
+
+## Combine exact terms with meaning
+
+Embeddings can rank `E43` above `E42` for a question about `E42`, because a
+model knows little about codes. Build the store with a lexical index, which
+keeps codes, numbers, and units whole, and search with the hybrid strategy. The
+semantic and the lexical candidates are fused, filters apply to both, and every
+hit reports the rank and score for each branch that kept it. Semantic search
+stays the default.
+
+```rust
+use esp_agent_retrieval::{FusionConfig, LexicalConfig, LexicalIndex, SearchStrategy};
+
+let mut manual = Knowledge::new(Embedder::new(POTION)).with_lexical_index(LexicalConfig::default());
+manual.insert("Error E43 indicates excessive water temperature.", 43);
+manual.insert("Error E42 indicates excessive motor temperature.", 42);
+let bytes = manual.lexical_index().map(LexicalIndex::heap_size);
+let agent = Agent::new(POTION, &manual).unwrap();
+let hits = agent.search(
+    SearchQuery::new("What should I do when I get error E42?", 2).with_strategy(
+        SearchStrategy::Hybrid(FusionConfig::Weighted { semantic_weight: 0.7 }),
+    ),
+)?;
+assert_eq!(*hits[0].payload, 42);
+```
+
+See [Search](https://esp-agent.veeso.dev/search.html#hybrid-search) for fusion, filters, and how to size the index.
 
 ## License
 

@@ -255,6 +255,10 @@ impl<const N: usize> Workload<N> {
 }
 
 /// Runs every search case once and times only the searches.
+#[expect(
+    clippy::large_stack_frames,
+    reason = "the search query carries its strategy and lexical scratch, which adds a few dozen bytes"
+)]
 fn search_pass<'a>(
     agent: &Agent<'a, ()>,
     scratch: &mut Scratch,
@@ -266,11 +270,13 @@ fn search_pass<'a>(
     for (position, case) in SEARCH_CASES.iter().enumerate() {
         let query = SEARCH.queries[position];
         let start = Instant::now();
-        agent.search(
-            SearchQuery::new(query, TOP_K)
-                .scratch(scratch)
-                .context_hits(hits),
-        );
+        agent
+            .search(
+                SearchQuery::new(query, TOP_K)
+                    .scratch(scratch)
+                    .context_hits(hits),
+            )
+            .expect("a semantic search cannot fail");
         let us = start.elapsed().as_micros();
         if position == 0 {
             pass.first_us = us;

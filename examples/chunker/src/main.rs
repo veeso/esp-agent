@@ -39,7 +39,10 @@ fn main() -> ! {
             continue;
         }
         // ANCHOR: trace
-        for hit in agent.search(SearchQuery::new(question.trim(), 1)) {
+        for hit in agent
+            .search(SearchQuery::new(question.trim(), 1))
+            .expect("a semantic search cannot fail")
+        {
             let manual::Payload {
                 metadata,
                 reference,

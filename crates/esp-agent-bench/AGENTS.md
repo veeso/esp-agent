@@ -16,6 +16,8 @@ Unpublished criterion benchmarks that run on regular computers.
   pack to their published images, since only this crate downloads models.
 - `tests/potion.rs`: the tests that depend on the vocabulary and the scores of
   potion-2M, which the default model does not reproduce.
+- `src/exact_terms.rs`: the exact-term corpus and cases that compare the search
+  strategies.
 - `src/quality.rs` and `src/bin/baseline_report.rs`: score the frozen baseline
   cases of `examples/common/src/baseline.rs` and print the host baseline. The
   crate includes that file, `corpus.rs`, `console.rs`, and the home of
