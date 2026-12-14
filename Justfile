@@ -5,6 +5,7 @@ import "./just/changelog.just"
 import "./just/code_check.just"
 import "./just/docs.just"
 import "./just/publish.just"
+import "./just/run.just"
 
 # List every available command.
 default:

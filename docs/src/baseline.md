@@ -12,8 +12,8 @@ adds. Only the configuration below is qualified:
 | PSRAM     | present on the module, not enabled                                 |
 | Toolchain | espup `esp` toolchain 1.100.0.0                                    |
 | Profile   | release: `opt-level = "s"`, `lto = "fat"`, `codegen-units = 1`     |
-| Features  | `esp-agent/turns`, `example-common/measure`                        |
-| Models    | the three models of [Models](#models)                              |
+| Features  | `esp-agent/int8`, `esp-agent/turns`, `example-common/measure`      |
+| Models    | the five models of [Models](#models)                               |
 | Embedder  | `EmbedderConfig::default()`: `max_length` 512, `normalize` true    |
 | Corpus    | the eight sentences of `examples/common/src/corpus.rs`, top 3 hits |
 | Home      | the two lamps of `examples/home-assistant`                         |
@@ -31,13 +31,17 @@ results below were measured with.
 
 | Model                           | Hugging Face repository               | Revision                                   | `model.safetensors` SHA-256                                        | `tokenizer.json` SHA-256                                           |
 | ------------------------------- | ------------------------------------- | ------------------------------------------ | ------------------------------------------------------------------ | ------------------------------------------------------------------ |
+| `usem-500k-en`                  | `veeso/usem-500k-en`                  | `5f7084f9c9dbd1a129d7f086108503982c73e395` | `79e843496690c9266f675bdf59809e07b0615fb1fed72c4170a781f52c498312` | `8bfe89452fb3571bb8735c1ea2e211e947aa1908c6d28b348d881998a0da40f6` |
+| `usem-1m-en`                    | `veeso/usem-1m-en`                    | `ede5906bed07b15e93e86f1744109de7b9b4cb7c` | `dc4dfcabc402d0170af9f3bee66481e0c39543f922626e96be6f90d57b4bb767` | `6c89a74edc7fa1777ca0f839a9531c6442e1c3a5ebe8080b27b9d49d21f31416` |
 | `potion-base-2M`                | `minishlab/potion-base-2M`            | `389b9f64be5aa4ae7a6bc6fe95ef20ce485ae5da` | `f95ffde02ad06f63ae38eb9d400038cd5ccaf8411ec3cb650c6025113f96cbb8` | `e67e803f624fb4d67dea1c730d06e1067e1b14d830e2c2202569e3ef0f70bb50` |
 | `pubmedbert-base-embeddings-2M` | `NeuML/pubmedbert-base-embeddings-2M` | `175c20e200ec8780103bb998e1018df0b704a64b` | `0f5f1fd6dbb25e22edc1bd1cf8ffa5089690a33cb29ab49896eed80ef687d110` | `9355eae89d401cee6b1f7c9acaf4791191e3b22c918e5f616b6baea13b66e748` |
 | `potion-base-4M`                | `minishlab/potion-base-4M`            | `9b3cff412d30be9ae8603fe10224c224f3401869` | `8a7140edd17ffab30ddcff1135eda127df57abfae856203dbd7b3d061295c31a` | `e67e803f624fb4d67dea1c730d06e1067e1b14d830e2c2202569e3ef0f70bb50` |
 
-`potion-base-2M` is the reference model for the budgets below. The other
-models are measured against the same workloads and reported without a pass or
-fail verdict. A failing case is a result.
+`usem-500k-en` is the reference model for the budgets below. The other models
+are measured against the same workloads and reported without a pass or fail
+verdict. A failing case is a result. The workloads are in English, so the
+benchmark covers the English models. The other µSEM editions publish their own
+board results on the [µSEM family](usem/index.md) page.
 
 ## Workloads
 
@@ -71,11 +75,11 @@ A case passes under these rules:
 ## Budgets
 
 These are the budgets a release must meet on the reference board with
-`potion-base-2M`.
+`usem-500k-en`.
 
 | Measure                   | Budget                                   |
 | ------------------------- | ---------------------------------------- |
-| Flash image               | at most 9 MiB                            |
+| Flash image               | at most 1 MiB                            |
 | Peak heap                 | at most 90% of the 73,744-byte heap      |
 | Stack high-water          | at most 75% of the main stack            |
 | Warm search latency       | at most 50 ms per query                  |
@@ -97,9 +101,203 @@ Compiler: rustc 1.100.1 (20ddd0171 2026-11-25)
 
 | Model                         | Revision                                 | Dimensions | Vocabulary size | Search passed | Turns passed |
 | ----------------------------- | ---------------------------------------- | ---------: | --------------: | ------------: | -----------: |
+| usem-500k-en                  | 5f7084f9c9dbd1a129d7f086108503982c73e395 |         64 |            8000 |      10 of 12 |     12 of 12 |
+| usem-1m-en                    | ede5906bed07b15e93e86f1744109de7b9b4cb7c |         64 |           16000 |      11 of 12 |     12 of 12 |
 | potion-base-2M                | 389b9f64be5aa4ae7a6bc6fe95ef20ce485ae5da |         64 |           29528 |      10 of 12 |     12 of 12 |
 | pubmedbert-base-embeddings-2M | 175c20e200ec8780103bb998e1018df0b704a64b |         64 |           30522 |       7 of 12 |     12 of 12 |
 | potion-base-4M                | 9b3cff412d30be9ae8603fe10224c224f3401869 |        128 |           29528 |      12 of 12 |     12 of 12 |
+
+### usem-500k-en
+
+#### Configuration
+
+| Setting                   | Value                                                            |
+| ------------------------- | ---------------------------------------------------------------- |
+| Target                    | aarch64-macos                                                    |
+| Profile                   | release                                                          |
+| Model                     | usem-500k-en                                                     |
+| Hugging Face              | veeso/usem-500k-en                                               |
+| Model revision            | 5f7084f9c9dbd1a129d7f086108503982c73e395                         |
+| Model encoding            | int8-row                                                         |
+| model.safetensors SHA-256 | 79e843496690c9266f675bdf59809e07b0615fb1fed72c4170a781f52c498312 |
+| tokenizer.json SHA-256    | 8bfe89452fb3571bb8735c1ea2e211e947aa1908c6d28b348d881998a0da40f6 |
+| max_length                | 512                                                              |
+| normalize                 | true                                                             |
+| Dimensions                | 64                                                               |
+| Vocabulary size           | 8000                                                             |
+| Corpus size               | 8                                                                |
+| Hits per search           | 3                                                                |
+
+#### Quality
+
+| Kind        | Passed | Total |
+| ----------- | -----: | ----: |
+| ranking     |      6 |     7 |
+| command     |      6 |     6 |
+| ambiguous   |      5 |     5 |
+| unsupported |      5 |     6 |
+| all         |     22 |    24 |
+
+| Case                | Kind        | Result | Detail                                               |
+| ------------------- | ----------- | ------ | ---------------------------------------------------- |
+| motor-overheat      | ranking     | fail   | 6 (0.597), 0 (0.476), 5 (0.470)                      |
+| bearing-replace     | ranking     | pass   | 1 (0.431), 0 (0.390), 6 (0.317)                      |
+| night-heating       | ranking     | pass   | 2 (0.504), 0 (0.161), 5 (0.128)                      |
+| wire-display        | ranking     | pass   | 3 (0.371), 0 (0.284), 4 (0.244)                      |
+| wifi-password       | ranking     | pass   | 4 (0.853), 3 (0.168), 7 (0.122)                      |
+| arm-after-stop      | ranking     | pass   | 5 (0.744), 6 (0.623), 0 (0.216)                      |
+| watchdog-meaning    | ranking     | pass   | 6 (0.741), 5 (0.332), 1 (0.202)                      |
+| empty               | unsupported | pass   | 0 (0.000), 1 (0.000), 2 (0.000)                      |
+| unknown-runes       | unsupported | pass   | 0 (0.000), 1 (0.000), 2 (0.000)                      |
+| off-topic           | unsupported | fail   | 7 (0.337), 0 (0.124), 2 (0.093)                      |
+| pump-bearing        | ambiguous   | pass   | 1 (0.691), 0 (0.570), 5 (0.285)                      |
+| crash-diagnosis     | ambiguous   | pass   | 7 (0.534), 6 (0.450), 5 (0.361)                      |
+| typo-turn-on-desk   | command     | pass   | The desk lamp is on.                                 |
+| paraphrase-put-on   | command     | pass   | The desk lamp is on.                                 |
+| typo-turn-off-floor | command     | pass   | The floor lamp is off.                               |
+| dim-desk-30         | command     | pass   | The desk lamp is at 30 percent.                      |
+| set-floor-40        | command     | pass   | The floor lamp is at 40 percent.                     |
+| group-on            | command     | pass   | The living room lights are on.                       |
+| which-lamp          | ambiguous   | pass   | Which lamp, the desk lamp or the floor lamp?         |
+| on-or-off           | ambiguous   | pass   | Sorry, I did not understand. Try "Turn on the lamp". |
+| clarified-dim       | ambiguous   | pass   | The desk lamp is at 37 percent.                      |
+| weather             | unsupported | pass   | Sorry, I did not understand. Try "Turn on the lamp". |
+| unknown-lamp        | unsupported | pass   | Please give the full command and name a lamp.        |
+| out-of-range        | unsupported | pass   | Sorry, I did not understand. Try "Turn on the lamp". |
+
+#### Allocations
+
+| Path                                           | First use | Warmed |
+| ---------------------------------------------- | --------: | -----: |
+| Embedder::embed_with (SENTENCE)                |         8 |      0 |
+| Agent::search, reused buffers (8 texts, top 3) |         9 |      0 |
+| Home::respond ("turn on the desk lamp")        |        10 |      9 |
+
+#### Timing
+
+| Benchmark                         |      Mean |           95% interval |
+| --------------------------------- | --------: | ---------------------: |
+| chunker/recursive                 |   5.55 ms |     5.48 ms to 5.65 ms |
+| chunker/semantic                  |   6.43 ms |     6.37 ms to 6.53 ms |
+| embed/embed/paragraph             | 143.11 µs | 141.85 µs to 144.82 µs |
+| embed/embed/sentence              |   4.77 µs |     4.73 µs to 4.84 µs |
+| embed/embed_into/sentence         |   4.75 µs |     4.71 µs to 4.80 µs |
+| embed/pool/512_ids                |   9.24 µs |     9.19 µs to 9.31 µs |
+| search/agent_search/1024          |  81.94 µs |   81.02 µs to 83.17 µs |
+| search/agent_search/4096          | 311.69 µs | 307.29 µs to 316.69 µs |
+| search/agent_search/8             |   5.41 µs |     5.37 µs to 5.47 µs |
+| search/agent_search_reused/1024   |  79.87 µs |   79.21 µs to 80.82 µs |
+| search/agent_search_reused/4096   | 324.07 µs | 319.23 µs to 328.96 µs |
+| search/agent_search_reused/8      |   5.17 µs |     5.13 µs to 5.24 µs |
+| search/cosine_similarity/dim64    |  55.48 ns |   54.98 ns to 56.34 ns |
+| search/index_search/1024          |  74.45 µs |   73.50 µs to 75.88 µs |
+| search/index_search/4096          | 318.21 µs | 313.88 µs to 322.56 µs |
+| search/index_search/8             | 642.57 ns | 635.77 ns to 650.67 ns |
+| search/insert/1024                |   4.83 ms |     4.79 ms to 4.90 ms |
+| search/insert/8                   |  36.49 µs |   36.12 µs to 36.96 µs |
+| tokenize/encode/paragraph         | 135.31 µs | 133.96 µs to 137.38 µs |
+| tokenize/encode/sentence          |   4.39 µs |     4.34 µs to 4.46 µs |
+| tokenize/encode/unknown_words     |   1.45 ms |     1.44 ms to 1.47 ms |
+| tokenize/encode_with_unk/sentence |   4.50 µs |     4.44 µs to 4.57 µs |
+| tokenize/normalize/accented       |   1.39 µs |     1.38 µs to 1.40 µs |
+| tokenize/normalize/ascii          |   2.14 µs |     2.11 µs to 2.18 µs |
+| tokenize/normalize/cjk            |   1.48 µs |     1.47 µs to 1.50 µs |
+
+### usem-1m-en
+
+#### Configuration
+
+| Setting                   | Value                                                            |
+| ------------------------- | ---------------------------------------------------------------- |
+| Target                    | aarch64-macos                                                    |
+| Profile                   | release                                                          |
+| Model                     | usem-1m-en                                                       |
+| Hugging Face              | veeso/usem-1m-en                                                 |
+| Model revision            | ede5906bed07b15e93e86f1744109de7b9b4cb7c                         |
+| Model encoding            | int8-row                                                         |
+| model.safetensors SHA-256 | dc4dfcabc402d0170af9f3bee66481e0c39543f922626e96be6f90d57b4bb767 |
+| tokenizer.json SHA-256    | 6c89a74edc7fa1777ca0f839a9531c6442e1c3a5ebe8080b27b9d49d21f31416 |
+| max_length                | 512                                                              |
+| normalize                 | true                                                             |
+| Dimensions                | 64                                                               |
+| Vocabulary size           | 16000                                                            |
+| Corpus size               | 8                                                                |
+| Hits per search           | 3                                                                |
+
+#### Quality
+
+| Kind        | Passed | Total |
+| ----------- | -----: | ----: |
+| ranking     |      6 |     7 |
+| command     |      6 |     6 |
+| ambiguous   |      5 |     5 |
+| unsupported |      6 |     6 |
+| all         |     23 |    24 |
+
+| Case                | Kind        | Result | Detail                                               |
+| ------------------- | ----------- | ------ | ---------------------------------------------------- |
+| motor-overheat      | ranking     | fail   | 6 (0.597), 0 (0.476), 5 (0.470)                      |
+| bearing-replace     | ranking     | pass   | 1 (0.431), 0 (0.390), 6 (0.317)                      |
+| night-heating       | ranking     | pass   | 2 (0.504), 0 (0.161), 5 (0.128)                      |
+| wire-display        | ranking     | pass   | 3 (0.371), 0 (0.284), 4 (0.244)                      |
+| wifi-password       | ranking     | pass   | 4 (0.853), 3 (0.168), 7 (0.122)                      |
+| arm-after-stop      | ranking     | pass   | 5 (0.744), 6 (0.623), 0 (0.216)                      |
+| watchdog-meaning    | ranking     | pass   | 6 (0.741), 5 (0.332), 1 (0.202)                      |
+| empty               | unsupported | pass   | 0 (0.000), 1 (0.000), 2 (0.000)                      |
+| unknown-runes       | unsupported | pass   | 0 (0.000), 1 (0.000), 2 (0.000)                      |
+| off-topic           | unsupported | pass   | 7 (0.108), 5 (0.018), 2 (-0.001)                     |
+| pump-bearing        | ambiguous   | pass   | 1 (0.691), 0 (0.570), 5 (0.285)                      |
+| crash-diagnosis     | ambiguous   | pass   | 7 (0.534), 6 (0.450), 5 (0.361)                      |
+| typo-turn-on-desk   | command     | pass   | The desk lamp is on.                                 |
+| paraphrase-put-on   | command     | pass   | The desk lamp is on.                                 |
+| typo-turn-off-floor | command     | pass   | The floor lamp is off.                               |
+| dim-desk-30         | command     | pass   | The desk lamp is at 30 percent.                      |
+| set-floor-40        | command     | pass   | The floor lamp is at 40 percent.                     |
+| group-on            | command     | pass   | The living room lights are on.                       |
+| which-lamp          | ambiguous   | pass   | Which lamp, the desk lamp or the floor lamp?         |
+| on-or-off           | ambiguous   | pass   | Sorry, I did not understand. Try "Turn on the lamp". |
+| clarified-dim       | ambiguous   | pass   | The desk lamp is at 37 percent.                      |
+| weather             | unsupported | pass   | Sorry, I did not understand. Try "Turn on the lamp". |
+| unknown-lamp        | unsupported | pass   | Please give the full command and name a lamp.        |
+| out-of-range        | unsupported | pass   | Sorry, I did not understand. Try "Turn on the lamp". |
+
+#### Allocations
+
+| Path                                           | First use | Warmed |
+| ---------------------------------------------- | --------: | -----: |
+| Embedder::embed_with (SENTENCE)                |         8 |      0 |
+| Agent::search, reused buffers (8 texts, top 3) |         9 |      0 |
+| Home::respond ("turn on the desk lamp")        |        10 |      9 |
+
+#### Timing
+
+| Benchmark                         |      Mean |           95% interval |
+| --------------------------------- | --------: | ---------------------: |
+| chunker/recursive                 |   5.59 ms |     5.54 ms to 5.66 ms |
+| chunker/semantic                  |   6.63 ms |     6.57 ms to 6.71 ms |
+| embed/embed/paragraph             | 146.54 µs | 145.31 µs to 148.30 µs |
+| embed/embed/sentence              |   4.93 µs |     4.88 µs to 4.99 µs |
+| embed/embed_into/sentence         |   4.91 µs |     4.87 µs to 4.98 µs |
+| embed/pool/512_ids                |   9.27 µs |     9.21 µs to 9.35 µs |
+| search/agent_search/1024          |  81.21 µs |   80.43 µs to 82.15 µs |
+| search/agent_search/4096          | 317.69 µs | 313.87 µs to 321.94 µs |
+| search/agent_search/8             |   5.60 µs |     5.55 µs to 5.68 µs |
+| search/agent_search_reused/1024   |  82.07 µs |   81.16 µs to 83.15 µs |
+| search/agent_search_reused/4096   | 305.96 µs | 302.61 µs to 310.13 µs |
+| search/agent_search_reused/8      |   5.36 µs |     5.32 µs to 5.42 µs |
+| search/cosine_similarity/dim64    |  61.25 ns |   60.70 ns to 61.86 ns |
+| search/index_search/1024          |  73.33 µs |   72.76 µs to 74.07 µs |
+| search/index_search/4096          | 303.76 µs | 299.83 µs to 308.32 µs |
+| search/index_search/8             | 651.74 ns | 643.87 ns to 661.84 ns |
+| search/insert/1024                |   5.12 ms |     5.08 ms to 5.16 ms |
+| search/insert/8                   |  39.01 µs |   38.62 µs to 39.44 µs |
+| tokenize/encode/paragraph         | 137.34 µs | 136.31 µs to 138.91 µs |
+| tokenize/encode/sentence          |   4.50 µs |     4.47 µs to 4.55 µs |
+| tokenize/encode/unknown_words     |   1.44 ms |     1.43 ms to 1.46 ms |
+| tokenize/encode_with_unk/sentence |   4.55 µs |     4.51 µs to 4.61 µs |
+| tokenize/normalize/accented       |   1.37 µs |     1.36 µs to 1.39 µs |
+| tokenize/normalize/ascii          |   2.15 µs |     2.12 µs to 2.18 µs |
+| tokenize/normalize/cjk            |   1.47 µs |     1.46 µs to 1.49 µs |
 
 ### potion-base-2M
 
@@ -112,6 +310,7 @@ Compiler: rustc 1.100.1 (20ddd0171 2026-11-25)
 | Model                     | potion-base-2M                                                   |
 | Hugging Face              | minishlab/potion-base-2M                                         |
 | Model revision            | 389b9f64be5aa4ae7a6bc6fe95ef20ce485ae5da                         |
+| Model encoding            | f32                                                              |
 | model.safetensors SHA-256 | f95ffde02ad06f63ae38eb9d400038cd5ccaf8411ec3cb650c6025113f96cbb8 |
 | tokenizer.json SHA-256    | e67e803f624fb4d67dea1c730d06e1067e1b14d830e2c2202569e3ef0f70bb50 |
 | max_length                | 512                                                              |
@@ -170,31 +369,34 @@ Compiler: rustc 1.100.1 (20ddd0171 2026-11-25)
 
 | Benchmark                         |      Mean |           95% interval |
 | --------------------------------- | --------: | ---------------------: |
-| chunker/recursive                 |   5.97 ms |     5.94 ms to 6.03 ms |
-| chunker/semantic                  |   7.06 ms |     7.01 ms to 7.12 ms |
-| embed/embed/paragraph             | 154.52 µs | 153.53 µs to 155.88 µs |
-| embed/embed/sentence              |   5.11 µs |     5.08 µs to 5.15 µs |
-| embed/embed_into/sentence         |   5.07 µs |     5.04 µs to 5.11 µs |
-| embed/pool/512_ids                |   8.58 µs |     8.52 µs to 8.66 µs |
-| search/agent_search/1024          |  84.79 µs |   83.96 µs to 85.73 µs |
-| search/agent_search/4096          | 316.17 µs | 312.60 µs to 320.02 µs |
-| search/agent_search/8             |   5.74 µs |     5.71 µs to 5.80 µs |
-| search/agent_search_reused/1024   |  84.16 µs |   83.39 µs to 84.97 µs |
-| search/agent_search_reused/4096   | 307.13 µs | 304.03 µs to 310.72 µs |
-| search/agent_search_reused/8      |   5.55 µs |     5.52 µs to 5.59 µs |
-| search/cosine_similarity/dim64    |  57.53 ns |   57.14 ns to 58.07 ns |
-| search/index_search/1024          |  78.11 µs |   77.23 µs to 79.09 µs |
-| search/index_search/4096          | 304.35 µs | 301.29 µs to 307.79 µs |
-| search/index_search/8             | 659.09 ns | 651.58 ns to 667.22 ns |
-| search/insert/1024                |   5.27 ms |     5.23 ms to 5.34 ms |
-| search/insert/8                   |  40.05 µs |   39.80 µs to 40.37 µs |
-| tokenize/encode/paragraph         | 146.03 µs | 145.19 µs to 147.08 µs |
-| tokenize/encode/sentence          |   4.71 µs |     4.68 µs to 4.75 µs |
-| tokenize/encode/unknown_words     |   1.62 ms |     1.61 ms to 1.63 ms |
-| tokenize/encode_with_unk/sentence |   4.71 µs |     4.68 µs to 4.75 µs |
-| tokenize/normalize/accented       |   1.41 µs |     1.41 µs to 1.43 µs |
-| tokenize/normalize/ascii          |   2.12 µs |     2.11 µs to 2.14 µs |
-| tokenize/normalize/cjk            |   1.51 µs |     1.50 µs to 1.53 µs |
+| chunker/recursive                 |   5.81 ms |     5.76 ms to 5.88 ms |
+| chunker/semantic                  |   6.87 ms |     6.81 ms to 6.97 ms |
+| embed/embed/paragraph             | 148.72 µs | 147.59 µs to 150.27 µs |
+| embed/embed/sentence              |   4.95 µs |     4.91 µs to 5.02 µs |
+| embed/embed_into/sentence         |   4.91 µs |     4.87 µs to 4.97 µs |
+| embed/pool/512_ids                |   8.37 µs |     8.31 µs to 8.45 µs |
+| search/agent_search/1024          |  82.37 µs |   81.33 µs to 83.69 µs |
+| search/agent_search/4096          | 310.78 µs | 306.84 µs to 316.31 µs |
+| search/agent_search/8             |   5.61 µs |     5.57 µs to 5.67 µs |
+| search/agent_search_reused/1024   |  82.17 µs |   81.29 µs to 83.28 µs |
+| search/agent_search_reused/4096   | 305.10 µs | 302.27 µs to 308.84 µs |
+| search/agent_search_reused/8      |   5.35 µs |     5.31 µs to 5.40 µs |
+| search/agent_search_with/1024     |  84.05 µs |   83.59 µs to 84.62 µs |
+| search/agent_search_with/4096     | 322.58 µs | 320.52 µs to 325.51 µs |
+| search/agent_search_with/8        |   5.60 µs |     5.56 µs to 5.66 µs |
+| search/cosine_similarity/dim64    |  55.51 ns |   55.03 ns to 56.33 ns |
+| search/index_search/1024          |  73.41 µs |   72.81 µs to 74.33 µs |
+| search/index_search/4096          | 293.57 µs | 291.44 µs to 296.18 µs |
+| search/index_search/8             | 651.20 ns | 644.52 ns to 659.57 ns |
+| search/insert/1024                |   5.11 ms |     5.06 ms to 5.19 ms |
+| search/insert/8                   |  38.40 µs |   38.12 µs to 38.87 µs |
+| tokenize/encode/paragraph         | 140.11 µs | 138.98 µs to 141.91 µs |
+| tokenize/encode/sentence          |   4.57 µs |     4.53 µs to 4.63 µs |
+| tokenize/encode/unknown_words     |   1.58 ms |     1.57 ms to 1.60 ms |
+| tokenize/encode_with_unk/sentence |   4.54 µs |     4.50 µs to 4.58 µs |
+| tokenize/normalize/accented       |   1.37 µs |     1.36 µs to 1.39 µs |
+| tokenize/normalize/ascii          |   2.09 µs |     2.07 µs to 2.12 µs |
+| tokenize/normalize/cjk            |   1.47 µs |     1.46 µs to 1.49 µs |
 
 ### pubmedbert-base-embeddings-2M
 
@@ -207,6 +409,7 @@ Compiler: rustc 1.100.1 (20ddd0171 2026-11-25)
 | Model                     | pubmedbert-base-embeddings-2M                                    |
 | Hugging Face              | NeuML/pubmedbert-base-embeddings-2M                              |
 | Model revision            | 175c20e200ec8780103bb998e1018df0b704a64b                         |
+| Model encoding            | f32                                                              |
 | model.safetensors SHA-256 | 0f5f1fd6dbb25e22edc1bd1cf8ffa5089690a33cb29ab49896eed80ef687d110 |
 | tokenizer.json SHA-256    | 9355eae89d401cee6b1f7c9acaf4791191e3b22c918e5f616b6baea13b66e748 |
 | max_length                | 512                                                              |
@@ -265,31 +468,34 @@ Compiler: rustc 1.100.1 (20ddd0171 2026-11-25)
 
 | Benchmark                         |      Mean |           95% interval |
 | --------------------------------- | --------: | ---------------------: |
-| chunker/recursive                 |   6.01 ms |     5.98 ms to 6.06 ms |
-| chunker/semantic                  |   6.65 ms |     6.61 ms to 6.72 ms |
-| embed/embed/paragraph             | 145.51 µs | 144.65 µs to 146.65 µs |
-| embed/embed/sentence              |   5.01 µs |     4.97 µs to 5.05 µs |
-| embed/embed_into/sentence         |   4.99 µs |     4.95 µs to 5.03 µs |
-| embed/pool/512_ids                |   8.56 µs |     8.51 µs to 8.65 µs |
-| search/agent_search/1024          |  84.31 µs |   83.48 µs to 85.30 µs |
-| search/agent_search/4096          | 318.24 µs | 314.38 µs to 322.36 µs |
-| search/agent_search/8             |   5.70 µs |     5.66 µs to 5.75 µs |
-| search/agent_search_reused/1024   |  81.56 µs |   80.85 µs to 82.35 µs |
-| search/agent_search_reused/4096   | 315.21 µs | 311.99 µs to 318.35 µs |
-| search/agent_search_reused/8      |   5.48 µs |     5.44 µs to 5.53 µs |
-| search/cosine_similarity/dim64    |  57.35 ns |   56.93 ns to 57.90 ns |
-| search/index_search/1024          |  77.92 µs |   77.02 µs to 78.93 µs |
-| search/index_search/4096          | 314.67 µs | 311.09 µs to 318.50 µs |
-| search/index_search/8             | 674.19 ns | 668.96 ns to 679.76 ns |
-| search/insert/1024                |   5.37 ms |     5.34 ms to 5.42 ms |
-| search/insert/8                   |  40.54 µs |   40.28 µs to 40.84 µs |
-| tokenize/encode/paragraph         | 136.83 µs | 136.00 µs to 138.03 µs |
-| tokenize/encode/sentence          |   4.60 µs |     4.57 µs to 4.64 µs |
-| tokenize/encode/unknown_words     |   1.55 ms |     1.54 ms to 1.56 ms |
-| tokenize/encode_with_unk/sentence |   4.59 µs |     4.56 µs to 4.62 µs |
-| tokenize/normalize/accented       |   1.41 µs |     1.41 µs to 1.43 µs |
-| tokenize/normalize/ascii          |   2.15 µs |     2.14 µs to 2.18 µs |
-| tokenize/normalize/cjk            |   1.52 µs |     1.51 µs to 1.53 µs |
+| chunker/recursive                 |   5.85 ms |     5.78 ms to 5.94 ms |
+| chunker/semantic                  |   6.47 ms |     6.41 ms to 6.57 ms |
+| embed/embed/paragraph             | 142.68 µs | 141.17 µs to 144.68 µs |
+| embed/embed/sentence              |   4.86 µs |     4.82 µs to 4.93 µs |
+| embed/embed_into/sentence         |   4.85 µs |     4.81 µs to 4.91 µs |
+| embed/pool/512_ids                |   8.38 µs |     8.31 µs to 8.46 µs |
+| search/agent_search/1024          |  81.38 µs |   80.55 µs to 82.46 µs |
+| search/agent_search/4096          | 324.65 µs | 321.62 µs to 328.09 µs |
+| search/agent_search/8             |   5.49 µs |     5.45 µs to 5.56 µs |
+| search/agent_search_reused/1024   |  82.30 µs |   81.35 µs to 83.40 µs |
+| search/agent_search_reused/4096   | 307.71 µs | 305.13 µs to 311.21 µs |
+| search/agent_search_reused/8      |   5.27 µs |     5.23 µs to 5.33 µs |
+| search/agent_search_with/1024     |  83.96 µs |   83.43 µs to 84.66 µs |
+| search/agent_search_with/4096     | 319.01 µs | 316.75 µs to 321.31 µs |
+| search/agent_search_with/8        |   5.48 µs |     5.45 µs to 5.54 µs |
+| search/cosine_similarity/dim64    |  55.52 ns |   55.06 ns to 56.30 ns |
+| search/index_search/1024          |  75.26 µs |   74.20 µs to 76.52 µs |
+| search/index_search/4096          | 298.57 µs | 295.40 µs to 302.61 µs |
+| search/index_search/8             | 663.36 ns | 656.46 ns to 672.09 ns |
+| search/insert/1024                |   5.15 ms |     5.10 ms to 5.23 ms |
+| search/insert/8                   |  38.95 µs |   38.69 µs to 39.38 µs |
+| tokenize/encode/paragraph         | 134.31 µs | 133.26 µs to 136.07 µs |
+| tokenize/encode/sentence          |   4.60 µs |     4.55 µs to 4.66 µs |
+| tokenize/encode/unknown_words     |   1.51 ms |     1.50 ms to 1.53 ms |
+| tokenize/encode_with_unk/sentence |   4.51 µs |     4.47 µs to 4.56 µs |
+| tokenize/normalize/accented       |   1.37 µs |     1.36 µs to 1.39 µs |
+| tokenize/normalize/ascii          |   2.06 µs |     2.04 µs to 2.09 µs |
+| tokenize/normalize/cjk            |   1.48 µs |     1.47 µs to 1.49 µs |
 
 ### potion-base-4M
 
@@ -302,6 +508,7 @@ Compiler: rustc 1.100.1 (20ddd0171 2026-11-25)
 | Model                     | potion-base-4M                                                   |
 | Hugging Face              | minishlab/potion-base-4M                                         |
 | Model revision            | 9b3cff412d30be9ae8603fe10224c224f3401869                         |
+| Model encoding            | f32                                                              |
 | model.safetensors SHA-256 | 8a7140edd17ffab30ddcff1135eda127df57abfae856203dbd7b3d061295c31a |
 | tokenizer.json SHA-256    | e67e803f624fb4d67dea1c730d06e1067e1b14d830e2c2202569e3ef0f70bb50 |
 | max_length                | 512                                                              |
@@ -360,31 +567,34 @@ Compiler: rustc 1.100.1 (20ddd0171 2026-11-25)
 
 | Benchmark                         |      Mean |           95% interval |
 | --------------------------------- | --------: | ---------------------: |
-| chunker/recursive                 |   5.98 ms |     5.95 ms to 6.02 ms |
-| chunker/semantic                  |   7.11 ms |     7.07 ms to 7.16 ms |
-| embed/embed/paragraph             | 165.23 µs | 164.14 µs to 166.53 µs |
-| embed/embed/sentence              |   5.56 µs |     5.52 µs to 5.61 µs |
-| embed/embed_into/sentence         |   5.55 µs |     5.51 µs to 5.60 µs |
-| embed/pool/512_ids                |  18.39 µs |   18.28 µs to 18.55 µs |
-| search/agent_search/1024          | 161.04 µs | 159.72 µs to 162.71 µs |
-| search/agent_search/4096          | 627.73 µs | 623.59 µs to 632.65 µs |
-| search/agent_search/8             |   6.91 µs |     6.87 µs to 6.98 µs |
-| search/agent_search_reused/1024   | 158.28 µs | 156.92 µs to 159.74 µs |
-| search/agent_search_reused/4096   | 624.02 µs | 618.57 µs to 630.65 µs |
-| search/agent_search_reused/8      |   6.64 µs |     6.59 µs to 6.70 µs |
-| search/cosine_similarity/dim128   | 151.01 ns | 150.08 ns to 152.14 ns |
-| search/index_search/1024          | 153.61 µs | 152.55 µs to 154.90 µs |
-| search/index_search/4096          | 621.42 µs | 616.90 µs to 627.09 µs |
-| search/index_search/8             |   1.26 µs |     1.26 µs to 1.28 µs |
-| search/insert/1024                |   5.90 ms |     5.86 ms to 5.97 ms |
-| search/insert/8                   |  44.53 µs |   44.29 µs to 44.83 µs |
-| tokenize/encode/paragraph         | 146.37 µs | 145.42 µs to 147.67 µs |
-| tokenize/encode/sentence          |   4.73 µs |     4.70 µs to 4.77 µs |
-| tokenize/encode/unknown_words     |   1.62 ms |     1.61 ms to 1.63 ms |
-| tokenize/encode_with_unk/sentence |   4.71 µs |     4.68 µs to 4.74 µs |
-| tokenize/normalize/accented       |   1.41 µs |     1.40 µs to 1.43 µs |
-| tokenize/normalize/ascii          |   2.14 µs |     2.13 µs to 2.16 µs |
-| tokenize/normalize/cjk            |   1.52 µs |     1.51 µs to 1.53 µs |
+| chunker/recursive                 |   5.84 ms |     5.78 ms to 5.93 ms |
+| chunker/semantic                  |   6.96 ms |     6.89 ms to 7.06 ms |
+| embed/embed/paragraph             | 158.97 µs | 157.55 µs to 160.86 µs |
+| embed/embed/sentence              |   5.45 µs |     5.40 µs to 5.51 µs |
+| embed/embed_into/sentence         |   5.37 µs |     5.32 µs to 5.43 µs |
+| embed/pool/512_ids                |  17.83 µs |   17.69 µs to 18.02 µs |
+| search/agent_search/1024          | 156.04 µs | 154.21 µs to 158.44 µs |
+| search/agent_search/4096          | 643.15 µs | 636.09 µs to 650.52 µs |
+| search/agent_search/8             |   6.64 µs |     6.59 µs to 6.72 µs |
+| search/agent_search_reused/1024   | 159.68 µs | 157.83 µs to 162.00 µs |
+| search/agent_search_reused/4096   | 622.09 µs | 614.14 µs to 631.12 µs |
+| search/agent_search_reused/8      |   6.41 µs |     6.35 µs to 6.50 µs |
+| search/agent_search_with/1024     | 161.15 µs | 160.30 µs to 162.53 µs |
+| search/agent_search_with/4096     | 626.47 µs | 622.32 µs to 632.52 µs |
+| search/agent_search_with/8        |   6.64 µs |     6.60 µs to 6.70 µs |
+| search/cosine_similarity/dim128   | 145.73 ns | 144.51 ns to 147.45 ns |
+| search/index_search/1024          | 152.66 µs | 150.87 µs to 154.72 µs |
+| search/index_search/4096          | 636.40 µs | 628.14 µs to 645.90 µs |
+| search/index_search/8             |   1.30 µs |     1.28 µs to 1.32 µs |
+| search/insert/1024                |   5.72 ms |     5.66 ms to 5.79 ms |
+| search/insert/8                   |  42.96 µs |   42.62 µs to 43.49 µs |
+| tokenize/encode/paragraph         | 142.65 µs | 141.55 µs to 144.41 µs |
+| tokenize/encode/sentence          |   4.59 µs |     4.56 µs to 4.64 µs |
+| tokenize/encode/unknown_words     |   1.62 ms |     1.61 ms to 1.64 ms |
+| tokenize/encode_with_unk/sentence |   4.71 µs |     4.66 µs to 4.76 µs |
+| tokenize/normalize/accented       |   1.39 µs |     1.38 µs to 1.41 µs |
+| tokenize/normalize/ascii          |   2.12 µs |     2.10 µs to 2.14 µs |
+| tokenize/normalize/cjk            |   1.49 µs |     1.47 µs to 1.50 µs |
 
 ## Board measurements
 
@@ -427,25 +637,34 @@ bytes with espflash 4.7.0.
 
 | Model                         |    Flash image |
 | ----------------------------- | -------------: |
-| potion-base-2M                |  8236880 bytes |
-| pubmedbert-base-embeddings-2M |  8555584 bytes |
-| potion-base-4M                | 15830080 bytes |
+| usem-500k-en                  |   889824 bytes |
+| usem-1m-en                    |  1610240 bytes |
+| potion-base-2M                |  8238720 bytes |
+| pubmedbert-base-embeddings-2M |  8557056 bytes |
+| potion-base-4M                | 15831552 bytes |
 
 ### Results by model
 
 The maintainer ran `just baseline_s3 <model>` on the reference board for each
-model. The flash image sizes come from `just baseline_sizes_s3`, which builds
-the same release images with the pinned toolchain. Only `potion-base-2M` is
-checked against the budgets. The other rows are measurements without a verdict.
+model. The flash image sizes below are those of the images used for those runs. Only
+`usem-500k-en` is checked against the budgets. The other rows are measurements
+without a verdict.
 
 | Model                         |      Flash image |   Peak heap |             Stack used | Search cold |        Search warm | Turn cold |         Turn warm | Search quality | Turn quality |
 | ----------------------------- | ---------------: | ----------: | ---------------------: | ----------: | -----------------: | --------: | ----------------: | -------------: | -----------: |
-| potion-base-2M                |  8,236,880 bytes | 4,000 bytes | 4,112 of 322,668 bytes |    1,505 us |   613 us per query |  2,013 us | 3,031 us per line |       10 of 12 |     12 of 12 |
-| pubmedbert-base-embeddings-2M |  8,555,584 bytes | 4,000 bytes | 4,112 of 322,668 bytes |    1,508 us |   702 us per query |  2,004 us | 3,045 us per line |        7 of 12 |     12 of 12 |
-| potion-base-4M                | 15,830,080 bytes | 6,608 bytes | 4,112 of 322,668 bytes |    2,106 us | 1,007 us per query |  2,006 us | 3,417 us per line |       12 of 12 |     12 of 12 |
+| usem-500k-en                  |    889,776 bytes | 4,000 bytes | 4,176 of 322,636 bytes |    1,058 us |   520 us per query |  2,053 us | 3,044 us per line |       10 of 12 |     12 of 12 |
+| usem-1m-en                    |  1,610,288 bytes | 4,000 bytes | 4,176 of 322,636 bytes |    1,135 us |   529 us per query |  2,049 us | 3,045 us per line |       11 of 12 |     12 of 12 |
+| potion-base-2M                |  8,238,672 bytes | 4,000 bytes | 4,176 of 322,636 bytes |    1,576 us |   625 us per query |  2,025 us | 3,041 us per line |       10 of 12 |     12 of 12 |
+| pubmedbert-base-embeddings-2M |  8,557,104 bytes | 4,000 bytes | 4,176 of 322,636 bytes |    1,518 us |   699 us per query |  2,026 us | 3,069 us per line |        7 of 12 |     12 of 12 |
+| potion-base-4M                | 15,831,600 bytes | 6,608 bytes | 4,176 of 322,636 bytes |    2,199 us | 1,021 us per query |  2,043 us | 3,451 us per line |       12 of 12 |     12 of 12 |
 
 Failing cases by model, the same ones the host report fails:
 
+- `usem-500k-en`: `motor-overheat` (ranking) and `off-topic` (unsupported). The
+  watchdog sentence outranks the motor stop for the overheating question, and
+  the off-topic query scores 0.337, above the 0.20 minimum.
+- `usem-1m-en`: `motor-overheat` (ranking). The watchdog sentence outranks the
+  motor stop for the overheating question.
 - `potion-base-2M`: `motor-overheat` and `wire-display` (ranking). The watchdog
   sentence outranks the motor stop for the overheating question, and the motor
   stop outranks the display wiring for the screen question.
@@ -456,19 +675,19 @@ Failing cases by model, the same ones the host report fails:
   and the bearing replacement outranks the watchdog reset for the crash query.
 - `potion-base-4M`: none.
 
-`potion-base-4M` boots and runs from its 15,830,080-byte image, which leaves
-553,920 bytes free in the factory application partition.
+`potion-base-4M` boots and runs from its 15,831,600-byte image, which leaves
+552,400 bytes free in the factory application partition.
 
 ### Reference results
 
-The maintainer ran `just baseline_s3 potion-base-2M` on the reference board. The
+The maintainer ran `just baseline_s3 usem-500k-en` on the reference board. The
 run printed the toolchain and the flash image below.
 
 ```text
 rustc 1.100.0-nightly (860c29730 2026-11-16) (1.100.0.0)
 LLVM version: 23.1.2
 espflash 4.7.0
-Flash image: 8236880 bytes
+Flash image: 889776 bytes
 ```
 
 The firmware prints the Debug name of the clock, `_240MHz`, which is
@@ -476,17 +695,18 @@ The firmware prints the Debug name of the clock, `_240MHz`, which is
 
 ### Board configuration
 
-| Setting        | Value                                                        |
-| -------------- | ------------------------------------------------------------ |
-| Chip           | ESP32-S3                                                     |
-| CPU clock      | _240MHz                                                      |
-| PSRAM          | not enabled                                                  |
-| Profile        | release                                                      |
-| Features       | ESP32-S3, esp-agent/turns, example-common/measure, potion-2m |
-| Model          | potion-base-2M                                               |
-| Model revision | 389b9f64be5aa4ae7a6bc6fe95ef20ce485ae5da                     |
-| max_length     | 512                                                          |
-| normalize      | true                                                         |
+| Setting        | Value                                                           |
+| -------------- | --------------------------------------------------------------- |
+| Chip           | ESP32-S3                                                        |
+| CPU clock      | _240MHz                                                         |
+| PSRAM          | not enabled                                                     |
+| Profile        | release                                                         |
+| Features       | ESP32-S3, esp-agent/turns, example-common/measure, usem-500k-en |
+| Model          | usem-500k-en                                                    |
+| Model revision | 5f7084f9c9dbd1a129d7f086108503982c73e395                        |
+| Model encoding | int8-row                                                        |
+| max_length     | 512                                                             |
+| normalize      | true                                                            |
 
 ### Board measurements
 
@@ -496,11 +716,11 @@ The firmware prints the Debug name of the clock, `_240MHz`, which is
 | Peak heap                     | 4000 bytes           |
 | Index bytes                   | 2692 bytes           |
 | Scratch bytes                 | 420 bytes            |
-| Stack used                    | 4112 of 322668 bytes |
-| Search cold latency           | 1505 us              |
-| Search warm latency           | 613 us per query     |
-| Turn cold latency             | 2013 us              |
-| Turn warm latency             | 3031 us per line     |
+| Stack used                    | 4176 of 322636 bytes |
+| Search cold latency           | 1058 us              |
+| Search warm latency           | 520 us per query     |
+| Turn cold latency             | 2053 us              |
+| Turn warm latency             | 3044 us per line     |
 | Search allocations, first use | 8                    |
 | Search allocations, warmed    | 0                    |
 | Turn allocations, first use   | 1399                 |
@@ -512,7 +732,7 @@ The firmware prints the Debug name of the clock, `_240MHz`, which is
 ### Failing cases
 
 - motor-overheat (ranking)
-- wire-display (ranking)
+- off-topic (unsupported)
 
 ### Budget check
 
@@ -521,12 +741,12 @@ both workloads.
 
 | Measure                   | Budget                              | Result                       |
 | ------------------------- | ----------------------------------- | ---------------------------- |
-| Flash image               | at most 9 MiB                       | 8,236,880 bytes, 87%         |
+| Flash image               | at most 1 MiB                       | 889,776 bytes, 85%           |
 | Peak heap                 | at most 90% of the 73,744-byte heap | 4,000 bytes, 5%              |
-| Stack high-water          | at most 75% of the main stack       | 4,112 of 322,668 bytes, 1.3% |
-| Warm search latency       | at most 50 ms per query             | 0.61 ms                      |
-| Warm turn latency         | at most 100 ms per line             | 3.03 ms                      |
-| Cold latency              | at most 500 ms                      | 1.5 ms search, 2.0 ms turn   |
+| Stack high-water          | at most 75% of the main stack       | 4,176 of 322,636 bytes, 1.3% |
+| Warm search latency       | at most 50 ms per query             | 0.52 ms                      |
+| Warm turn latency         | at most 100 ms per line             | 3.04 ms                      |
+| Cold latency              | at most 500 ms                      | 1.1 ms search, 2.1 ms turn   |
 | Warmed search allocations | 0                                   | 0                            |
 | Board quality             | same pass count as the host         | 10 of 12 and 12 of 12, equal |
 
@@ -539,6 +759,8 @@ toolchain 1.100 installed:
 just download_bench_models
 just baseline_host
 just baseline_sizes_s3
+just baseline_s3 usem-500k-en
+just baseline_s3 usem-1m-en
 just baseline_s3 potion-base-2M
 just baseline_s3 pubmedbert-base-embeddings-2M
 just baseline_s3 potion-base-4M
@@ -553,12 +775,32 @@ baseline_sizes_s3` prints the release flash image size of every model.
 the `baseline` firmware for that model, prints the flash image size, flashes the
 board, and opens the monitor, where the firmware prints its report. An optional
 second argument passes Cargo options to both the size build and the run, for
-example `just baseline_s3 potion-base-2M '--offline'`. Pass runner options after
+example `just baseline_s3 usem-500k-en '--offline'`. Pass runner options after
 `--` in the same argument. The model name selects the firmware's model.
 
 `just test_baseline_s3` checks the board recipe on a computer. It compares the
 sized image with the one handed to the runner under a custom build profile and
-checks that conflicting model features fail before flashing.
+checks that conflicting model features fail before flashing. It also checks
+that a generic baseline run provisions the selected model. The test intercepts
+the partition-model flash commands to verify the pinned model image, the model
+partition offset, and the firmware's partition table and INT8 support.
 
 Each benchmark run publishes host results and ESP32-S3 firmware image sizes
 in the GitHub Actions job summaries.
+
+### Dedicated µSEM language editions
+
+Select an [edition](usem/index.md#released-models) by model size and language
+code (`de`, `es`, `fr`, `it`, or `zh`).
+
+```sh
+just baseline_report_edition usem-500k-it
+just baseline_s3 usem-500k-it
+```
+
+Both recipes verify the edition's pinned INT8 model image and translated
+`baseline.json` before using them. The host command reports search and turn
+quality. The board command also measures the firmware. Both reports include
+the model revision and the search fixture URL. The translated corpus and
+queries keep the English search expectations. The simulated lamp turns stay
+in English. The standard benchmark runs continue to use English search cases.

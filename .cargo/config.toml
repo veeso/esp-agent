@@ -8,7 +8,31 @@ rustflags = [
   "link-arg=-nostartfiles",
 ]
 
-# ESP32-C5 and ESP32-C6. The `run_c5` and `run_c6` recipes pass the runner with the chip.
+# ESP32 and ESP32-S2.
+[target.xtensa-esp32-none-elf]
+runner = "espflash flash --monitor --chip esp32"
+rustflags = [
+  "-C",
+  "link-arg=-nostartfiles",
+]
+
+[target.xtensa-esp32s2-none-elf]
+runner = "espflash flash --monitor --chip esp32s2"
+rustflags = [
+  "-C",
+  "link-arg=-nostartfiles",
+]
+
+# ESP32-C2 and ESP32-C3, which have no atomic extension. The `run_c2` and `run_c3` recipes pass
+# the runner with the chip.
+[target.riscv32imc-unknown-none-elf]
+rustflags = [
+  "-C",
+  "force-frame-pointers",
+]
+
+# ESP32-C5, ESP32-C6, ESP32-C61 and ESP32-H2. The `run_c5`, `run_c6`, `run_c61` and
+# `run_h2` recipes pass the runner with the chip.
 [target.riscv32imac-unknown-none-elf]
 rustflags = [
   "-C",

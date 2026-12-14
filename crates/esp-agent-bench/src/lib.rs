@@ -26,6 +26,8 @@ pub mod corpus;
 pub mod home;
 pub mod quality;
 pub mod report;
+#[path = "../../../examples/common/src/search_workload.rs"]
+pub mod search_workload;
 
 use std::time::Duration;
 
@@ -43,10 +45,21 @@ pub struct BenchModel {
 }
 
 /// Every supported model, in the order of [`baseline::MODELS`].
-pub static MODELS: [BenchModel; 3] = [
+pub static MODELS: [BenchModel; 5] = [
+    BenchModel {
+        spec: baseline::USEM_500K_EN,
+        model: model!("../../examples/common/model", encoding = "int8-row"),
+    },
+    BenchModel {
+        spec: baseline::USEM_1M_EN,
+        model: model!(
+            "../../examples/common/models/usem-1m-en",
+            encoding = "int8-row"
+        ),
+    },
     BenchModel {
         spec: baseline::POTION_BASE_2M,
-        model: model!("../../examples/common/model"),
+        model: model!("../../examples/common/models/potion-base-2M"),
     },
     BenchModel {
         spec: baseline::PUBMEDBERT_BASE_EMBEDDINGS_2M,

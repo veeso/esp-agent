@@ -41,10 +41,11 @@ also depend directly on the layers you need. Retrieval and conversations share t
 used independently or together. See the [crate guide](https://esp-agent.veeso.dev/crates.html).
 
 Each firmware chooses which [static embedding models](#embedding-models) to
-include. The semantic search example embeds `potion-base-2M` and reads
-its 7.2 MiB embedding table (F32, 29,528 tokens x 64 dims) and tokenizer
-vocabulary in place from flash. A reusable `Scratch` retains heap capacity between
-queries. Calls that fit those buffers need no new allocation for scratch data.
+include. The semantic search example embeds `usem-500k-en` and reads
+its embedding table (INT8 rows, 8,000 tokens x 64 dims) and tokenizer vocabulary
+in place from flash. Together they occupy about 0.64 MiB. A reusable `Scratch`
+retains heap capacity between queries. Calls that fit those buffers need no new
+allocation for scratch data.
 
 Read the [documentation website](https://esp-agent.veeso.dev) for guides
 to choosing a model, searching stored texts, and handling conversation turns.
@@ -52,42 +53,42 @@ to choosing a model, searching stored texts, and handling conversation turns.
 ## Use it as a library
 
 Add the following
-dependency to the firmware manifest. Embedding and search, through the default
-`search` feature, need no extra settings. Add `features = ["turns"]` to also
-hold conversations.
+dependency to the firmware manifest. The default model stores its table as INT8
+rows, so enable `int8`. Search, through the default `search` feature, needs no
+other setting. Add `"turns"` to `features` to also hold conversations.
 
 ```toml
 [dependencies]
-esp-agent = "0.7"
+esp-agent = { version = "0.8", features = ["int8"] }
 ```
 
-To embed text only, leave search out:
+To embed text only with µSEM, leave search out and keep the `int8` feature.
 
 ```toml
 [dependencies]
-esp-agent = { version = "0.7", default-features = false }
+esp-agent = { version = "0.8", default-features = false, features = ["int8"] }
 ```
 
-To classify text or route requests without search, use the `classifier` feature instead:
+To classify text or route requests without search, add the `classifier` feature.
 
 ```toml
 [dependencies]
-esp-agent = { version = "0.7", default-features = false, features = ["classifier"] }
+esp-agent = { version = "0.8", default-features = false, features = ["classifier", "int8"] }
 ```
 
-To recognize commands without search, disable default features and enable `turns`:
+To recognize commands without search, add the `turns` feature.
 
 ```toml
 [dependencies]
-esp-agent = { version = "0.7", default-features = false, features = ["turns"] }
+esp-agent = { version = "0.8", default-features = false, features = ["int8", "turns"] }
 ```
 
-To store a model's table in fewer bytes, enable `f16` or `int8` and name the
+The `f16` and `int8` features store a model's table in fewer bytes. Name the
 [encoding](https://esp-agent.veeso.dev/crates.html#table-encodings) in `model!`:
 
 ```toml
 [dependencies]
-esp-agent = { version = "0.7", features = ["int8"] }
+esp-agent = { version = "0.8", features = ["f16", "int8"] }
 ```
 
 The [configuration guide](https://esp-agent.veeso.dev/crates.html#choosing-a-configuration)
@@ -98,9 +99,9 @@ Then embed text from your firmware:
 ```rust
 use esp_agent::model::{Embedder, Model, model};
 
-static POTION: Model = model!("model");
+static USEM: Model = model!("model", encoding = "int8-row");
 
-let mut embedder = Embedder::new(POTION);
+let mut embedder = Embedder::new(USEM);
 embedder.config_mut().max_length = 128;
 let vector = embedder.embed("Replace the pump bearing when vibration rises above 7 millimeters per second.");
 ```
@@ -111,12 +112,12 @@ Then store texts in a `Knowledge` store and search them through an agent:
 use esp_agent::model::{Embedder, Model, model};
 use esp_agent::search::{Agent, Knowledge, SearchQuery};
 
-static POTION: Model = model!("model");
+static USEM: Model = model!("model", encoding = "int8-row");
 
-let mut knowledge = Knowledge::new(Embedder::new(POTION));
+let mut knowledge = Knowledge::new(Embedder::new(USEM));
 knowledge.insert("The thermostat lowers the heating to 17 degrees at night.", 1);
 knowledge.insert("A watchdog reset in the log means the main task stopped responding.", 2);
-let agent = Agent::new(POTION, &knowledge).expect("the store is embedded with POTION");
+let agent = Agent::new(USEM, &knowledge).expect("the store is embedded with USEM");
 let best = agent.search(SearchQuery::new("What does a watchdog reset mean?", 1));
 ```
 
@@ -139,7 +140,7 @@ with different settings.
 The filter excludes passages for other revisions before ranking. A missing
 revision returns no hits. A hint puts preferred eligible passages first.
 Within each group, hits rank by descending cosine similarity and ties keep
-insertion order. Using the same `POTION` model as above, look up the reset
+insertion order. Using the same `USEM` model as above, look up the reset
 instructions for revision 2 and check what happens for revision 3.
 
 ```rust
@@ -148,11 +149,11 @@ struct Manual {
     error: u16,
 }
 
-let mut manuals = Knowledge::new(Embedder::new(POTION));
+let mut manuals = Knowledge::new(Embedder::new(USEM));
 manuals.insert("Press Reset.", Manual { revision: 1, error: 7 });
 manuals.insert("Hold Reset.", Manual { revision: 2, error: 7 });
 manuals.insert("Check the cable.", Manual { revision: 2, error: 9 });
-let agent = Agent::new(POTION, &manuals).unwrap();
+let agent = Agent::new(USEM, &manuals).unwrap();
 let lookup = |revision| {
     agent.search(SearchQuery::new("Reset", 1).filter(|m: &Manual| m.revision == revision))
 };
@@ -178,7 +179,7 @@ enum Fault {
     Electrical,
 }
 
-let embedder = Embedder::new(POTION);
+let embedder = Embedder::new(USEM);
 let mut classifier = SemanticClassifier::new(&embedder);
 classifier.add_examples(Fault::Mechanical, &["motor noise", "bearing vibration"])?;
 classifier.add_examples(Fault::Electrical, &["short circuit", "voltage drop"])?;
@@ -187,7 +188,7 @@ let ranked = classifier.classify("The bearing is making a strange noise", 2);
 ```
 
 `add_examples` embeds each example once and caches its vector. A cached example
-has a payload of `dim * 4 + 4` bytes on a 32-bit chip. With potion-2M, that
+has a payload of `dim * 4 + 4` bytes on a 32-bit chip. With a 64-dimension model, that
 is 260 bytes per example or about 16.3 KiB for 64 examples. A label scores
 as its best example, and labels with equal scores keep their insertion order. Classification is
 prototype-based, so it does not guarantee zero-shot generalization. See
@@ -206,7 +207,7 @@ resolve "it" in the next command.
 use esp_agent::model::Embedder;
 use esp_agent::turns::Conversation;
 
-let mut conversation = Conversation::builder(Embedder::new(POTION)).context(2).build();
+let mut conversation = Conversation::builder(Embedder::new(USEM)).context(2).build();
 let outcome = conversation.turn("Turn on the lamp", 0.20, &mut home);
 ```
 
@@ -371,16 +372,19 @@ project keeps full control of the chip setup. Your firmware must:
 
 - provide a global allocator, for example with `esp-alloc`;
 - have an application partition large enough for the models it embeds. The
-  7.2 MiB potion-2M model needs, in practice, a chip with 16 MiB of flash.
+  default `usem-500k-en` image is about 0.9 MB, so 4 MB of flash is enough. The
+  general-purpose and medical models need 16 MiB.
 
 See [`examples/semantic-search`](https://github.com/veeso/esp-agent/tree/main/examples/semantic-search) for a complete
 firmware that uses the library.
 
 ## Supported boards
 
-The library has no HAL dependency and builds for every Espressif target. A chip
-runs a firmware that embeds `potion-base-2M` when it can hold and map the about
-8.2 MB image, which means a board with 16 MiB of flash.
+The library has no HAL dependency and builds for every Espressif target. The
+examples that embed `usem-500k-en` produce application images of about 0.9 MB.
+4 MB of flash is sufficient when the application partition can hold the image.
+The general-purpose and medical models need 16 MiB. The measurements come from
+an ESP32-S3.
 
 | Chip      | Architecture | Rust target                     |
 | --------- | ------------ | ------------------------------- |
@@ -389,45 +393,85 @@ runs a firmware that embeds `potion-base-2M` when it can hold and map the about
 | ESP32-C5  | RISC-V       | `riscv32imac-unknown-none-elf`  |
 | ESP32-C6  | RISC-V       | `riscv32imac-unknown-none-elf`  |
 | ESP32-P4  | RISC-V       | `riscv32imafc-unknown-none-elf` |
+| ESP32     | Xtensa       | `xtensa-esp32-none-elf`         |
+| ESP32-S2  | Xtensa       | `xtensa-esp32s2-none-elf`       |
+| ESP32-C2  | RISC-V       | `riscv32imc-unknown-none-elf`   |
+| ESP32-C3  | RISC-V       | `riscv32imc-unknown-none-elf`   |
+| ESP32-C61 | RISC-V       | `riscv32imac-unknown-none-elf`  |
+| ESP32-H2  | RISC-V       | `riscv32imac-unknown-none-elf`  |
 
-The ESP32, ESP32-S2, ESP32-C2, ESP32-C3, ESP32-C61, and ESP32-H2 cannot hold the
-example model, because they map or ship too little flash. See
+The ESP32, ESP32-S2, and ESP32-C2 have no USB Serial/JTAG port and use UART0
+only. The ESP32, ESP32-S2, ESP32-C2, and ESP32-C3 cannot hold the larger
+general-purpose models, because they map at most 4 MB or 8 MB of flash. See
 [Supported Boards](https://esp-agent.veeso.dev/boards.html) for the limit of
 each chip and for porting your own firmware.
 
 ## Embedding models
 
-Start with `potion-base-2M` for general English search on a 16 MiB board. If
-your application partition has room, `potion-base-4M` scores higher on
-Minish Lab's [retrieval benchmarks][potion-4m]. For biomedical English text,
-try `pubmedbert-base-embeddings-2M`, which NeuML evaluated on
-[PubMed datasets][pubmedbert-2m].
+The default model is `usem-500k-en`, which the examples embed. These models use
+BERT WordPiece and a static embedding table. The µSEM models store the table as
+INT8 rows, and the other models store it as F32. Flash sizes include the weights
+and compiled vocabulary, but not the rest of the firmware.
 
-These models use BERT WordPiece and a single F32 embedding table. Flash sizes
-include the weights and compiled vocabulary, but not the rest of the firmware.
+### Embedded devices
 
-| Model                           | Model data in flash | Parameters | Hugging Face            |
-| ------------------------------- | ------------------: | ---------: | ----------------------- |
-| `potion-base-2M`                |            7.64 MiB |  1,889,792 | [Minish Lab][potion-2m] |
-| `pubmedbert-base-embeddings-2M` |            7.90 MiB |  1,953,408 | [NeuML][pubmedbert-2m]  |
-| `potion-base-4M`                |           14.85 MiB |  3,779,584 | [Minish Lab][potion-4m] |
+Start here for smart homes, industrial maintenance, robotics, edge diagnostics,
+IoT, and other embedded devices.
+
+| Model          | Languages | Model data in flash | Parameters | Hugging Face                                       |
+| -------------- | --------- | ------------------: | ---------: | -------------------------------------------------- |
+| `usem-500k-en` | English   |            0.64 MiB |    512,000 | [veeso](https://huggingface.co/veeso/usem-500k-en) |
+| `usem-1m-en`   | English   |            1.27 MiB |  1,024,000 | [veeso](https://huggingface.co/veeso/usem-1m-en)   |
+
+`usem-500k-en` is the default. Pick `usem-1m-en` when you can spare 1.27 MiB,
+because it scores higher and refuses the off-topic baseline question. The
+[µSEM family](https://esp-agent.veeso.dev/usem/index.html) page lists the
+Italian, French, German, Chinese, Spanish, and multilingual editions. These
+models are not for general text.
+
+### General purpose
+
+Use these for English text outside the embedded areas, on boards with 16 MiB of
+flash.
+
+| Model            | Languages | Model data in flash | Parameters | Hugging Face            |
+| ---------------- | --------- | ------------------: | ---------: | ----------------------- |
+| `potion-base-2M` | English   |            7.64 MiB |  1,889,792 | [Minish Lab][potion-2m] |
+| `potion-base-4M` | English   |           14.85 MiB |  3,779,584 | [Minish Lab][potion-4m] |
+
+Start with `potion-base-2M` for general English search. If your application
+partition has room, `potion-base-4M` scores higher on Minish Lab's
+[retrieval benchmarks][potion-4m].
+
+### Medical
+
+| Model                           | Languages | Model data in flash | Parameters | Hugging Face           |
+| ------------------------------- | --------- | ------------------: | ---------: | ---------------------- |
+| `pubmedbert-base-embeddings-2M` | English   |            7.90 MiB |  1,953,408 | [NeuML][pubmedbert-2m] |
+
+For biomedical English text, try `pubmedbert-base-embeddings-2M`, which NeuML
+evaluated on [PubMed datasets][pubmedbert-2m].
+
+### Download and embed a model
 
 From your firmware crate directory, download `tokenizer.json` and
 `model.safetensors` from the same model revision into `model/`. For example,
-to use the same Potion 2M revision as this repository's tests:
+to use the same `usem-500k-en` revision as this repository's tests:
 
 ```sh
-base=https://huggingface.co/minishlab/potion-base-2M/resolve/389b9f64be5aa4ae7a6bc6fe95ef20ce485ae5da
+base=https://huggingface.co/veeso/usem-500k-en/resolve/5f7084f9c9dbd1a129d7f086108503982c73e395
 mkdir -p model &&
   curl --fail --location "$base/tokenizer.json" -o model/tokenizer.json &&
   curl --fail --location "$base/model.safetensors" -o model/model.safetensors
 ```
 
-Use `static POTION: Model = model!("model");` with `Embedder::new(POTION)` as
-shown in [Use it as a library](#use-it-as-a-library), then rebuild your firmware.
-Check that the resulting image fits the application partition before flashing,
-especially with Potion 4M: 16 MiB of total flash does not guarantee it will fit.
-Rebuild any stored embeddings when you switch models.
+Use `static USEM: Model = model!("model", encoding = "int8-row");` with
+`Embedder::new(USEM)` as shown in [Use it as a library](#use-it-as-a-library),
+and enable the `int8` feature of `esp-agent`. Without the encoding the table
+takes four times the flash. The general-purpose and medical models use plain
+`model!("model")`. Check that the resulting image fits the application partition
+before flashing, especially with Potion 4M: 16 MiB of total flash does not
+guarantee it will fit. Rebuild any stored embeddings when you switch models.
 
 [potion-2m]: https://huggingface.co/minishlab/potion-base-2M
 [pubmedbert-2m]: https://huggingface.co/NeuML/pubmedbert-base-embeddings-2M

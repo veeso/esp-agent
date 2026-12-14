@@ -17,7 +17,7 @@ dependency to the firmware manifest. No library feature flags are required for
 
 ```toml
 [dependencies]
-esp-agent-model = "0.7"
+esp-agent-model = "0.8"
 ```
 
 ```rust
@@ -41,7 +41,7 @@ stored as `f16` weights or 8-bit codes:
 
 ```toml
 [dependencies]
-esp-agent-model = { version = "0.7", features = ["int8"] }
+esp-agent-model = { version = "0.8", features = ["int8"] }
 ```
 
 ```rust

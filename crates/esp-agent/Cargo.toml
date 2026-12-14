@@ -16,7 +16,7 @@ license.workspace = true
 readme = "README.md"
 repository.workspace = true
 rust-version.workspace = true
-description = "Bare-metal no_std local agent for ESP32 chips (S3, S31, C5, C6, P4): on-device semantic search and command recognition with static embedding models"
+description = "Bare-metal no_std local agent for ESP32 chips with on-device semantic search and command recognition powered by static embedding models"
 
 [features]
 chunker = ["dep:esp-agent-chunker"]
@@ -35,7 +35,7 @@ esp-agent-retrieval = { workspace = true, optional = true }
 esp-agent-turns = { workspace = true, optional = true }
 
 [dev-dependencies]
-esp-agent-pack = { workspace = true }
+esp-agent-model = { workspace = true, features = ["int8"] }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
 
@@ -52,12 +52,12 @@ name = "cross_layer"
 required-features = ["search", "turns"]
 
 [[test]]
-name = "home_assistant"
-required-features = ["turns"]
+name = "default_model"
+required-features = ["search"]
 
 [[test]]
-name = "potion"
-required-features = ["search"]
+name = "home_assistant"
+required-features = ["turns"]
 
 [[test]]
 name = "typos"

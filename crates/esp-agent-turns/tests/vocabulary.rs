@@ -8,6 +8,7 @@ use esp_agent_turns::{
 };
 
 static TINY: Model = model!("../esp-agent-model/tests/fixtures/tiny-2d");
+static USEM: Model = model!("../../examples/common/model", encoding = "int8-row");
 
 // ANCHOR: catalog
 static LAMPS: TargetCatalog = targets! {
@@ -443,8 +444,7 @@ fn done(action: Action, ids: &[TargetId]) -> TurnOutcome<Done, ()> {
 
 #[test]
 fn turns_match_the_active_phrases_with_the_firmware_model() {
-    static POTION: Model = model!("../../examples/common/model");
-    let mut conversation = Conversation::new(Embedder::new(POTION));
+    let mut conversation = Conversation::new(Embedder::new(USEM));
     let mut handler = Action::handler(&LAMPS, run);
 
     for (input, expected) in [
@@ -461,7 +461,7 @@ fn turns_match_the_active_phrases_with_the_firmware_model() {
             "{input}"
         );
     }
-    // With the number removed, "set to %" scores about 0.167 against "dim to %".
+    // With the number removed, "set to %" scores between the two thresholds.
     assert_eq!(
         conversation.turn("set Sole to 75%", 0.16, &mut handler),
         done(Action::SetBrightness { level: Level(75) }, &[2])
@@ -584,8 +584,7 @@ fn ranked_turns_distinguish_unit_suffixes_from_ordinary_words() {
 
 #[test]
 fn ranked_turns_require_the_written_brightness_unit() {
-    static POTION: Model = model!("../../examples/common/model");
-    let mut conversation = Conversation::new(Embedder::new(POTION));
+    let mut conversation = Conversation::new(Embedder::new(USEM));
     let words = vocabulary! {
         Action::SetBrightness { level: Level } => explicit [
             "dim {target} to {level} percent", "dim {target} to {level}%"
@@ -631,13 +630,12 @@ fn ranked_turns_require_the_written_brightness_unit() {
 
 #[test]
 fn ranked_turns_count_previous_references_outside_device_names() {
-    static POTION: Model = model!("../../examples/common/model");
     let catalog = targets! {
         device Luna = 1, "Luna" {}
         device Sole = 2, "Sole" {}
         device Kitchen = 3, "it lamp" {}
     };
-    let mut conversation = Conversation::builder(Embedder::new(POTION))
+    let mut conversation = Conversation::builder(Embedder::new(USEM))
         .context(2)
         .build();
     let mut handler = Action::handler(&catalog, run);
@@ -906,8 +904,7 @@ fn semantic_turns_correct_only_one_unambiguous_edit_of_a_command_word() {
 
 #[test]
 fn cancel_words_compete_with_command_words_during_spelling_correction() {
-    static POTION: Model = model!("../../examples/common/model");
-    let embedder = Embedder::new(POTION);
+    let embedder = Embedder::new(USEM);
     let words = vocabulary! {
         cancel ["stop"];
         Action::TurnOn => explicit ["step {target}"];
@@ -1330,8 +1327,7 @@ fn semantic_turns_bind_several_typed_values_in_phrase_order() {
 
 #[test]
 fn ranked_turns_never_read_a_typo_as_the_opposite_command() {
-    static POTION: Model = model!("../../examples/common/model");
-    let mut conversation = Conversation::builder(Embedder::new(POTION))
+    let mut conversation = Conversation::builder(Embedder::new(USEM))
         .context(2)
         .build();
     let mut handler = Action::handler(&LAMPS, run);
@@ -1359,8 +1355,7 @@ fn ranked_turns_never_read_a_typo_as_the_opposite_command() {
 
 #[test]
 fn a_minimum_of_one_accepts_exact_commands_only() {
-    static POTION: Model = model!("../../examples/common/model");
-    let mut conversation = Conversation::new(Embedder::new(POTION));
+    let mut conversation = Conversation::new(Embedder::new(USEM));
     let mut handler = Action::handler(&LAMPS, run);
     for input in ["trun on Luna", "on turn Luna", "Luna turn on now"] {
         assert_eq!(
@@ -1377,8 +1372,7 @@ fn a_minimum_of_one_accepts_exact_commands_only() {
 
 #[test]
 fn a_pending_question_is_answered_before_a_ranked_command() {
-    static POTION: Model = model!("../../examples/common/model");
-    let mut conversation = Conversation::builder(Embedder::new(POTION))
+    let mut conversation = Conversation::builder(Embedder::new(USEM))
         .context(2)
         .build();
     let mut handler = Action::handler(&LAMPS, run);

@@ -26,9 +26,9 @@ mod home;
 // For more information see: <https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/app_image_format.html#application-description>
 esp_bootloader_esp_idf::esp_app_desc!();
 
-/// The potion-2M static embedding model, embedded in the firmware image and read in place
+/// The usem-500k-en static embedding model, embedded in the firmware image and read in place
 /// from flash. The path is relative to this crate.
-static POTION: Model = esp_agent::model::model!("../common/model");
+static USEM: Model = esp_agent::model::model!("../common/model", encoding = "int8-row");
 
 /// How many lamps the conversation remembers or offers in one question.
 const CONTEXT_TARGETS: usize = 2;
@@ -46,7 +46,7 @@ fn main() -> ! {
 
     // ANCHOR: agent_setup
     // Commands come from the vocabulary of the action, ranked by the embedder.
-    let mut conversation = Conversation::builder(Embedder::new(POTION))
+    let mut conversation = Conversation::builder(Embedder::new(USEM))
         .context(CONTEXT_TARGETS)
         .build();
     // ANCHOR_END: agent_setup

@@ -12,7 +12,10 @@ Unpublished criterion benchmarks that run on regular computers.
 - `src/report.rs` and `src/bin/bench_report.rs`: render the criterion results
   as Markdown.
 - `tests/encodings.rs`: checks every table encoding against the µSEM host
-  fixtures and a potion-4M round trip, since only this crate downloads models.
+  fixtures and a potion-4M round trip, and that the released English µSEM models
+  pack to their published images, since only this crate downloads models.
+- `tests/potion.rs`: the tests that depend on the vocabulary and the scores of
+  potion-2M, which the default model does not reproduce.
 - `src/quality.rs` and `src/bin/baseline_report.rs`: score the frozen baseline
   cases of `examples/common/src/baseline.rs` and print the host baseline. The
   crate includes that file, `corpus.rs`, `console.rs`, and the home of

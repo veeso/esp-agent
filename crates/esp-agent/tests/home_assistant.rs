@@ -312,8 +312,8 @@ fn truncated_serial_input_cancels_brightness_only_for_commands() {
 
 #[test]
 fn paraphrase_supersedes_brightness_question() {
-    static POTION: Model = model!("../../examples/common/model");
-    let mut conversation = Conversation::builder(Embedder::new(POTION))
+    static USEM: Model = model!("../../examples/common/model", encoding = "int8-row");
+    let mut conversation = Conversation::builder(Embedder::new(USEM))
         .context(2)
         .build();
     let mut home = home::Home::new();
@@ -344,8 +344,8 @@ fn paraphrase_supersedes_brightness_question() {
 
 #[test]
 fn home_understands_paraphrases_with_the_pinned_model() {
-    static POTION: Model = model!("../../examples/common/model");
-    let mut conversation = Conversation::builder(Embedder::new(POTION))
+    static USEM: Model = model!("../../examples/common/model", encoding = "int8-row");
+    let mut conversation = Conversation::builder(Embedder::new(USEM))
         .context(2)
         .build();
     let mut home = home::Home::new();
@@ -377,7 +377,7 @@ fn home_understands_paraphrases_with_the_pinned_model() {
 
 #[test]
 fn home_understands_misspelled_commands_and_lamps() {
-    static POTION: Model = model!("../../examples/common/model");
+    static USEM: Model = model!("../../examples/common/model", encoding = "int8-row");
     let which = "Which lamp, the desk lamp or the floor lamp?";
     let unknown = "Sorry, I did not understand. Try \"Turn on the lamp\".";
     let no_lamp = "Please give the full command and name a lamp.";
@@ -404,7 +404,7 @@ fn home_understands_misspelled_commands_and_lamps() {
         ("turn on the attic lamp", no_lamp),
         ("turn on the oven", no_lamp),
     ] {
-        let mut conversation = Conversation::builder(Embedder::new(POTION))
+        let mut conversation = Conversation::builder(Embedder::new(USEM))
             .context(2)
             .build();
         let mut home = home::Home::new();
@@ -414,8 +414,8 @@ fn home_understands_misspelled_commands_and_lamps() {
 
 #[test]
 fn home_corrects_answers_and_follow_ups() {
-    static POTION: Model = model!("../../examples/common/model");
-    let mut conversation = Conversation::builder(Embedder::new(POTION))
+    static USEM: Model = model!("../../examples/common/model", encoding = "int8-row");
+    let mut conversation = Conversation::builder(Embedder::new(USEM))
         .context(2)
         .build();
     let mut home = home::Home::new();

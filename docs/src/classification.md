@@ -12,11 +12,11 @@ or is unknown. Firmware still checks the request against its own policy and
 device state before it acts.
 
 Classification is behind the `classifier` [feature flag](crates.md#feature-flags)
-of `esp-agent`. It is off by default and needs neither search nor turns:
+of `esp-agent`. Enable `int8` for the µSEM model used below.
 
 ```toml
 [dependencies]
-esp-agent = { version = "0.7", default-features = false, features = ["classifier"] }
+esp-agent = { version = "0.8", default-features = false, features = ["classifier", "int8"] }
 ```
 
 ## Classify a technical fault
@@ -30,7 +30,7 @@ labels, best first, each with its score.
 ```
 
 At startup, the firmware creates an embedder from its embedded model
-(`POTION`) and passes it to the `faults` module to build the classifier.
+(`USEM`) and passes it to the `faults` module to build the classifier.
 
 ```rust
 {{#include ../../examples/classification/src/main.rs:classifier_setup}}
@@ -79,7 +79,7 @@ firmware applies.
 ```
 
 At startup, the firmware creates an embedder from its embedded model
-(`POTION`) and passes it to the `routes` module to build the classifier.
+(`USEM`) and passes it to the `routes` module to build the classifier.
 
 ```rust
 {{#include ../../examples/matcher/src/main.rs:classifier_setup}}
@@ -100,13 +100,13 @@ just run_matcher
 ```
 
 For another [supported board](boards.md), select the scenario with its run
-recipe, for example `just run_c6 matcher`. A session with potion-2M looks like
+recipe, for example `just run_c6 matcher`. A session with µSEM-500K-en looks like
 this:
 
 ```text
 > turn on the pump
 DeviceControl 1.000
-lead over the next route: 0.534
+lead over the next route: 0.531
 > show the pump instructions
 Did you mean DeviceControl or ManualLookup?
 > best chocolate cake recipe
@@ -114,9 +114,9 @@ Not supported: no label is close enough in meaning
 ```
 
 The first request is one of the examples, so it matches exactly and leads the
-next route by a wide margin. The second scores 0.809 for device control and
-0.733 for the manual lookup. The lead of 0.077 is under the default margin of
-0.15, so the classifier asks instead of guessing. The third scores at most 0.102
+next route by a wide margin. The second scores 0.811 for device control and
+0.734 for the manual lookup. The lead of 0.077 is under the default margin of
+0.15, so the classifier asks instead of guessing. The third scores at most 0.136
 for any route, under the 0.20 minimum.
 
 ## How labels are ranked
@@ -191,14 +191,17 @@ example does.
 
 `MatchPolicy::DEFAULT` sets a minimum similarity of 0.20, a minimum margin of
 0.15, and a minimum known-token ratio of 0.5. They are starting points measured
-with potion-2M, not universal values. Measure them again on your own requests
+with Potion 2M, not universal values. Measure them again on your own requests
 and on any other model.
 
 - 0.20 is the `MIN_SEARCH_SCORE` of the [baseline](baseline.md). The baseline's
-  off-topic query scores 0.095 at best.
+  off-topic query scores 0.095 at best with Potion 2M.
+- µSEM-500K-en scores the off-topic query 0.337 against the sample corpus,
+  above the 0.20 minimum. Firmware that must refuse such questions needs a
+  higher minimum, and its own test with questions from its users.
 - 0.15 makes the classifier ask on close calls. It asks on the baseline's two
   labeled ties, which lead by 0.122 and 0.048, and on the two ranking questions
-  potion-2M gets wrong, which lead by 0.098 and 0.016. It also asks on one
+  Potion 2M gets wrong, which lead by 0.098 and 0.016. It also asks on one
   question the model ranks right, which leads by 0.041, and matches the other
   four, which lead by at least 0.16.
 - 0.5 requires at least half of all tokens emitted by WordPiece to be known.
@@ -251,11 +254,11 @@ labels.
 The cached payload of each example consists of its embedding and one `usize`
 index identifying its label:
 
-| Item                                | Payload on 32-bit chips      |
-| ----------------------------------- | ---------------------------- |
-| One example                         | `dim * 4 + 4` bytes          |
-| One example with potion-2M (64 dim) | 260 bytes                    |
-| The 64 default examples             | 16,640 bytes, about 16.3 KiB |
+| Item                            | Payload on 32-bit chips      |
+| ------------------------------- | ---------------------------- |
+| One example                     | `dim * 4 + 4` bytes          |
+| One example with a 64-dim model | 260 bytes                    |
+| The 64 default examples         | 16,640 bytes, about 16.3 KiB |
 
 Budget separately for the labels, spare vector capacity, and allocator overhead.
 With stored labels and at least one requested hit, allow space for the query

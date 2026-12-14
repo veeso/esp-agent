@@ -61,20 +61,22 @@
 //! | `f16`        | Pool model tables of `f16` weights.                                              |         |
 //! | `int8`       | Pool model tables of 8-bit codes.                                                |         |
 //!
-//! The model layer is always available. Add this entry under `[dependencies]` for classifier-only firmware.
+//! The model layer is always available. The examples below use `usem-500k-en`
+//! with the `int8` feature. For classifier-only firmware, add this entry under
+//! `[dependencies]`.
 //!
 //! ```toml
-//! esp-agent = { version = "0.7", default-features = false, features = ["classifier"] }
+//! esp-agent = { version = "0.8", default-features = false, features = ["classifier", "int8"] }
 //! ```
 //!
-//! | Configuration   | Default features | Additional features              | Exposes                                       |
-//! |-----------------|------------------|----------------------------------|-----------------------------------------------|
-//! | default         | enabled          |                                  | model and search                              |
-//! | minimal         | disabled         |                                  | model                                         |
-//! | turns only      | disabled         | `turns`                          | model and turns                               |
-//! | chunker only    | disabled         | `chunker`                        | model and chunker                             |
-//! | classifier only | disabled         | `classifier`                     | model and classifier                          |
-//! | combined        | enabled          | `chunker`, `classifier`, `turns` | model, search, turns, classifier, and chunker |
+//! | Configuration   | Default features | Additional features                      | Exposes                                       |
+//! | --------------- | ---------------- | ---------------------------------------- | --------------------------------------------- |
+//! | search only     | enabled          | `int8`                                   | model and search                              |
+//! | model only      | disabled         | `int8`                                   | model                                         |
+//! | turns only      | disabled         | `int8`, `turns`                          | model and turns                               |
+//! | chunker only    | disabled         | `chunker`, `int8`                        | model and chunker                             |
+//! | classifier only | disabled         | `classifier`, `int8`                     | model and classifier                          |
+//! | combined        | enabled          | `chunker`, `classifier`, `int8`, `turns` | model, search, turns, classifier, and chunker |
 //!
 //! A layer whose feature is off is not compiled. `f16` and `int8` add no layer, only the
 //! pooling of their [encodings](model::Encoding), and combine with any configuration.
@@ -93,8 +95,9 @@
 //! one-byte weights with a scale per row. The `f16` feature enables the `"f16"` encoding.
 //! The vocabulary is compiled into a sorted binary blob that is also read in place.
 //! [`model!`](model::model!) embeds the model in the app image, so the application partition must be
-//! large enough to hold every model: potion-2M takes about 7.2 MiB. [`Model::from_bytes`](model::Model::from_bytes)
-//! loads a packed image from elsewhere, such as a flash partition of its own, as the
+//! large enough for both the firmware and its model. The compiled model data takes about
+//! 0.64 MiB for usem-500k-en and 7.64 MiB for potion-2M in F32.
+//! [`Model::from_bytes`](model::Model::from_bytes) loads a packed image from elsewhere, such as a flash partition of its own, as the
 //! [guide](https://esp-agent.veeso.dev/partitions.html) explains. A [`Scratch`](model::Scratch) retains
 //! heap capacity for use across embedding and search calls.
 //!
@@ -106,9 +109,9 @@
 //! ```rust,ignore
 //! use esp_agent::model::{Embedder, Model, model};
 //!
-//! static POTION: Model = model!("model");
+//! static USEM: Model = model!("model", encoding = "int8-row");
 //!
-//! let mut embedder = Embedder::new(POTION);
+//! let mut embedder = Embedder::new(USEM);
 //! embedder.config_mut().max_length = 128;
 //! let vector = embedder.embed("Replace the pump bearing when vibration rises above 7 millimeters per second.");
 //! ```
@@ -125,12 +128,12 @@
 //! use esp_agent::model::{Embedder, Model, model};
 //! use esp_agent::search::{Agent, Knowledge, SearchQuery};
 //!
-//! static POTION: Model = model!("model");
+//! static USEM: Model = model!("model", encoding = "int8-row");
 //!
-//! let mut knowledge = Knowledge::new(Embedder::new(POTION));
+//! let mut knowledge = Knowledge::new(Embedder::new(USEM));
 //! knowledge.insert("The thermostat lowers the heating to 17 degrees at night.", 1);
 //! knowledge.insert("A watchdog reset in the log means the main task stopped responding.", 2);
-//! let agent = Agent::new(POTION, &knowledge).expect("the store is embedded with POTION");
+//! let agent = Agent::new(USEM, &knowledge).expect("the store is embedded with USEM");
 //! let best = agent.search(SearchQuery::new("What does a watchdog reset mean?", 1));
 //! ```
 //!
@@ -149,7 +152,7 @@
 //! The filter excludes passages for other revisions before ranking. A missing
 //! revision returns no hits. A hint puts preferred eligible passages first.
 //! Within each group, hits rank by descending cosine similarity and ties keep
-//! insertion order. Using the same `POTION` model as above, look up the reset
+//! insertion order. Using the same `USEM` model as above, look up the reset
 //! instructions for revision 2 and check what happens for revision 3.
 //!
 //! ```rust,ignore
@@ -158,11 +161,11 @@
 //!     error: u16,
 //! }
 //!
-//! let mut manuals = Knowledge::new(Embedder::new(POTION));
+//! let mut manuals = Knowledge::new(Embedder::new(USEM));
 //! manuals.insert("Press Reset.", Manual { revision: 1, error: 7 });
 //! manuals.insert("Hold Reset.", Manual { revision: 2, error: 7 });
 //! manuals.insert("Check the cable.", Manual { revision: 2, error: 9 });
-//! let agent = Agent::new(POTION, &manuals).unwrap();
+//! let agent = Agent::new(USEM, &manuals).unwrap();
 //! let lookup = |revision| {
 //!     agent.search(SearchQuery::new("Reset", 1).filter(|m: &Manual| m.revision == revision))
 //! };
@@ -183,7 +186,7 @@
 //! use esp_agent::chunker::{ChunkConfig, Chunker};
 //! use esp_agent::model::Embedder;
 //!
-//! let embedder = Embedder::new(POTION);
+//! let embedder = Embedder::new(USEM);
 //! let config = ChunkConfig::Recursive {
 //!     min_tokens: 16,
 //!     max_tokens: 96,
@@ -225,7 +228,7 @@
 //!     Electrical,
 //! }
 //!
-//! let embedder = Embedder::new(POTION);
+//! let embedder = Embedder::new(USEM);
 //! let mut classifier = SemanticClassifier::new(&embedder);
 //! classifier.add_examples(Fault::Mechanical, &["motor noise", "bearing vibration"])?;
 //! classifier.add_examples(Fault::Electrical, &["short circuit", "voltage drop"])?;
@@ -242,7 +245,7 @@
 //!
 //! `ClassifierLimits` bound the classifier: 16 labels and 64 examples by default. An
 //! addition that would exceed a limit returns a `ClassifierError` and stores nothing. Each
-//! cached example costs `dim * 4 + 4` bytes, which is 260 bytes with potion-2M and about
+//! cached example costs `dim * 4 + 4` bytes, which is 260 bytes with a 64-dimension model and about
 //! 16.3 KiB for the 64 default examples. Classification is prototype-based and does not
 //! guarantee zero-shot generalization, and a score is a similarity, not a safety decision.
 //!
@@ -264,7 +267,7 @@
 //! similarity. A query that embeds to the zero vector is also unknown, even when the minimum
 //! similarity is zero. With several viable labels, a lead under the minimum margin, or equal
 //! scores, is ambiguous. Otherwise the best label is matched. The default policy (0.20 similarity,
-//! 0.15 margin, and 0.5 known-token ratio) is a starting point measured with potion-2M. A
+//! 0.15 margin, and 0.5 known-token ratio) is a starting point measured with Potion 2M. A
 //! decision is a label, not a command or a safety decision.
 //!
 #![cfg_attr(
@@ -290,7 +293,7 @@
 //! use esp_agent::model::Embedder;
 //! use esp_agent::turns::{Conversation, TurnOutcome};
 //!
-//! let mut conversation = Conversation::builder(Embedder::new(POTION)).context(2).build();
+//! let mut conversation = Conversation::builder(Embedder::new(USEM)).context(2).build();
 //! match conversation.turn("Turn on the lamp", 0.20, &mut home) {
 //!     TurnOutcome::Clarify(choices) => ask_which(&choices),
 //!     TurnOutcome::Executed(done) => report(done),

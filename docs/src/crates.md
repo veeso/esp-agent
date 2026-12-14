@@ -50,19 +50,19 @@ compiled. Pick the setting that matches what the firmware does:
 
 | Configuration   | Cargo setting                                                                          | Exposes                                       |
 | --------------- | -------------------------------------------------------------------------------------- | --------------------------------------------- |
-| default         | `esp-agent = "0.7"`                                                                    | model and search                              |
-| minimal         | `esp-agent = { version = "0.7", default-features = false }`                            | model                                         |
-| turns only      | `esp-agent = { version = "0.7", default-features = false, features = ["turns"] }`      | model and turns                               |
-| chunker only    | `esp-agent = { version = "0.7", default-features = false, features = ["chunker"] }`    | model and chunker                             |
-| classifier only | `esp-agent = { version = "0.7", default-features = false, features = ["classifier"] }` | model and classifier                          |
-| combined        | `esp-agent = { version = "0.7", features = ["chunker", "classifier", "turns"] }`       | model, search, turns, classifier, and chunker |
+| default         | `esp-agent = "0.8"`                                                                    | model and search                              |
+| minimal         | `esp-agent = { version = "0.8", default-features = false }`                            | model                                         |
+| turns only      | `esp-agent = { version = "0.8", default-features = false, features = ["turns"] }`      | model and turns                               |
+| chunker only    | `esp-agent = { version = "0.8", default-features = false, features = ["chunker"] }`    | model and chunker                             |
+| classifier only | `esp-agent = { version = "0.8", default-features = false, features = ["classifier"] }` | model and classifier                          |
+| combined        | `esp-agent = { version = "0.8", features = ["chunker", "classifier", "turns"] }`       | model, search, turns, classifier, and chunker |
 
-A firmware that only recognizes commands, like the
-[home assistant](turns.md#example-with-the-home-assistant), leaves search out:
+The [home assistant](turns.md#example-with-the-home-assistant) leaves search out
+and enables `int8` for its µSEM model.
 
 ```toml
 [dependencies]
-esp-agent = { version = "0.7", default-features = false, features = ["turns"] }
+esp-agent = { version = "0.8", default-features = false, features = ["int8", "turns"] }
 ```
 
 ## Table encodings
@@ -74,7 +74,7 @@ table of 8-bit codes:
 
 ```toml
 [dependencies]
-esp-agent = { version = "0.7", default-features = false, features = ["int8"] }
+esp-agent = { version = "0.8", default-features = false, features = ["int8"] }
 ```
 
 `model!` quantizes the table while the firmware compiles:
@@ -82,7 +82,7 @@ esp-agent = { version = "0.7", default-features = false, features = ["int8"] }
 ```rust
 use esp_agent::model::{Model, model};
 
-static POTION: Model = model!("model", encoding = "int8-row");
+static USEM: Model = model!("model", encoding = "int8-row");
 ```
 
 | Encoding       | Table bytes per weight                        | Feature |
@@ -114,24 +114,25 @@ firmware's image.
 ## Depending on layers directly
 
 Add the following
-dependencies to the firmware manifest. No library feature flags are required.
-For a smaller table, enable `f16` or `int8` on `esp-agent-model`.
+dependencies to the firmware manifest. The `int8` feature of `esp-agent-model`
+lets the firmware embed an INT8 table, which the µSEM models use. Enable `f16`
+instead for an F16 table.
 
 ```toml
 [dependencies]
-esp-agent-model = "0.7"
-esp-agent-turns = "0.7"
+esp-agent-model = { version = "0.8", features = ["int8"] }
+esp-agent-turns = "0.8"
 ```
 
 ```rust
 use esp_agent_model::{Model, model};
 use esp_agent_turns::{Conversation, Embedder};
 
-static POTION: Model = model!("model");
+static USEM: Model = model!("model", encoding = "int8-row");
 
 enum Action { TurnOn, TurnOff }
 
-let conversation: Conversation<Action> = Conversation::builder(Embedder::new(POTION))
+let conversation: Conversation<Action> = Conversation::builder(Embedder::new(USEM))
     .context(2)
     .build();
 ```

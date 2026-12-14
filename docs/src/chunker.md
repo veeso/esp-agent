@@ -11,11 +11,11 @@ show the entries surrounding a reported fault. The input is UTF-8 text that
 firmware already has. You can also store, print, or send the passages directly.
 
 Chunking is behind the `chunker` [feature flag](crates.md#feature-flags) of
-`esp-agent`. It is off by default and needs neither search nor turns:
+`esp-agent`. Enable `int8` for the µSEM model used below.
 
 ```toml
 [dependencies]
-esp-agent = { version = "0.7", default-features = false, features = ["chunker"] }
+esp-agent = { version = "0.8", default-features = false, features = ["chunker", "int8"] }
 ```
 
 The example below also indexes the passages, so it adds `search`.

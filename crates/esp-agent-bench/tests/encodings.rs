@@ -74,6 +74,22 @@ fn usem_images_embed_their_reference_vectors() {
     }
 }
 
+#[test]
+fn released_usem_models_pack_to_their_published_images() {
+    let common = models().join("..");
+    for folder in [common.join("model"), models().join("usem-1m-en")] {
+        let name = folder.display();
+        let image = pack_with(&folder, Encoding::Int8PerRow).unwrap();
+        assert!(
+            image == fs::read(folder.join("packed.bin")).unwrap(),
+            "{name}"
+        );
+        let model = Model::from_bytes(image.leak()).unwrap();
+        let worst = check_reference(model, &folder.join("reference.json"));
+        assert!(worst <= TOLERANCE, "{name}: {worst}");
+    }
+}
+
 /// Compares the token ids of every reference text, and returns the largest difference
 /// between a vector component and its reference.
 fn check_reference(model: Model, path: &std::path::Path) -> f32 {

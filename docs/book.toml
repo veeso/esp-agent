@@ -1,6 +1,6 @@
 [book]
 title = "esp-agent"
-description = "A bare-metal (no_std, Rust) local agent library for ESP32-S3 and ESP32-S31."
+description = "A bare-metal (no_std, Rust) local agent library for Espressif ESP32 chips."
 authors = ["Christian Visintin"]
 language = "en"
 src = "src"

@@ -39,13 +39,14 @@ You can also [depend on the layer crates directly](crates.md#depending-on-layers
 
 Add the following
 dependency to the firmware manifest. Embedding and search, through the default
-`search` feature, need no extra settings. Add `features = ["turns"]` to also
-hold conversations. [Choosing a configuration](crates.md#choosing-a-configuration)
+`search` feature, need no extra settings. Add `"turns"` to `features` to also
+hold conversations. The default model stores its table as INT8 rows, so enable
+the `int8` feature too. [Choosing a configuration](crates.md#choosing-a-configuration)
 lists the other settings.
 
 ```toml
 [dependencies]
-esp-agent = "0.7"
+esp-agent = { version = "0.8", features = ["int8"] }
 ```
 
 [Download a model](models.md#download-a-model) into `model/` in your firmware
@@ -54,9 +55,9 @@ crate. Embed it with `model!` and create an `Embedder` to turn text into a vecto
 ```rust
 use esp_agent::model::{Embedder, Model, model};
 
-static POTION: Model = model!("model");
+static USEM: Model = model!("model", encoding = "int8-row");
 
-let mut embedder = Embedder::new(POTION);
+let mut embedder = Embedder::new(USEM);
 embedder.config_mut().max_length = 128;
 let vector = embedder.embed("Replace the pump bearing when vibration rises above 7 millimeters per second.");
 ```
@@ -68,12 +69,12 @@ that store through an agent. See [Search](search.md) for ranking, filters, and b
 use esp_agent::model::{Embedder, Model, model};
 use esp_agent::search::{Agent, Knowledge, SearchQuery};
 
-static POTION: Model = model!("model");
+static USEM: Model = model!("model", encoding = "int8-row");
 
-let mut knowledge = Knowledge::new(Embedder::new(POTION));
+let mut knowledge = Knowledge::new(Embedder::new(USEM));
 knowledge.insert("The thermostat lowers the heating to 17 degrees at night.", 1);
 knowledge.insert("A watchdog reset in the log means the main task stopped responding.", 2);
-let agent = Agent::new(POTION, &knowledge).expect("the store is embedded with POTION");
+let agent = Agent::new(USEM, &knowledge).expect("the store is embedded with USEM");
 let best = agent.search(SearchQuery::new("What does a watchdog reset mean?", 1));
 ```
 
@@ -87,7 +88,7 @@ writing one.
 use esp_agent::model::Embedder;
 use esp_agent::turns::Conversation;
 
-let mut conversation = Conversation::builder(Embedder::new(POTION)).context(2).build();
+let mut conversation = Conversation::builder(Embedder::new(USEM)).context(2).build();
 let outcome = conversation.turn("Turn on the lamp", 0.20, &mut home);
 ```
 
@@ -97,8 +98,9 @@ See [Supported Boards](boards.md) for the ESP32 targets used by the examples.
 
 - Supply a global allocator, for example with `esp-alloc`.
 - Size the application partition for the model and the rest of the firmware.
-  In practice, Potion 2M needs a board with 16 MiB of flash. See
-  [Choose a model](models.md#choose-a-model) for model sizes.
+  The examples that embed `usem-500k-en` produce application images of about
+  0.9 MB, so 4 MB of flash is sufficient. The general-purpose and medical models
+  need 16 MB. See [Choose a model](models.md#choose-a-model) for model sizes.
   To keep the model out of that partition, see
   [Model in a Flash Partition](partitions.md).
 
@@ -108,7 +110,7 @@ firmware.
 ## Build and test on a computer
 
 With `rustup` and `just` installed, run these commands from the repository root.
-The host recipes use standard Rust and `just test` downloads Potion 2M on first use.
+The host recipes use standard Rust and `just test` downloads `usem-500k-en` on first use.
 
 ```sh
 rustup toolchain install 1.100 --profile minimal

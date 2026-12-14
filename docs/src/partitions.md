@@ -21,8 +21,8 @@ esp-agent-pack path/to/model model.bin
 ```
 
 The folder holds `tokenizer.json` and `model.safetensors`, as for `model!`. In
-this repository, `just pack_model` packs the potion-2M example model into
-`target/potion-2M.bin`.
+this repository, `just pack_model` packs the `usem-500k-en` example model with
+`int8-row` weights into `target/usem-500k-en.bin`.
 
 The table keeps its `f32` weights unless you choose a smaller encoding with
 `--encoding`:
@@ -46,7 +46,7 @@ It only needs the matching [feature](crates.md#table-encodings):
 
 ```toml
 [dependencies]
-esp-agent = { version = "0.7", features = ["int8"] }
+esp-agent = { version = "0.8", features = ["int8"] }
 ```
 
 ## Add a partition

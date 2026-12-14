@@ -45,10 +45,11 @@ also depend directly on the layers you need. Retrieval and conversations share t
 used independently or together. See the [crate guide](https://esp-agent.veeso.dev/crates.html).
 
 Each firmware chooses which [static embedding models](#embedding-models) to
-include. The semantic search example embeds `potion-base-2M` and reads
-its 7.2 MiB embedding table (F32, 29,528 tokens x 64 dims) and tokenizer
-vocabulary in place from flash. A reusable `Scratch` retains heap capacity between
-queries. Calls that fit those buffers need no new allocation for scratch data.
+include. The semantic search example embeds `usem-500k-en` and reads
+its embedding table (INT8 rows, 8,000 tokens x 64 dims) and tokenizer vocabulary
+in place from flash. Together they occupy about 0.64 MiB. A reusable `Scratch`
+retains heap capacity between queries. Calls that fit those buffers need no new
+allocation for scratch data.
 
 Read the [documentation website](https://esp-agent.veeso.dev) for guides
 to choosing a model, searching stored texts, and handling conversation turns.
@@ -56,49 +57,49 @@ to choosing a model, searching stored texts, and handling conversation turns.
 ## Use it as a library
 
 Add the following
-dependency to the firmware manifest. Embedding and search, through the default
-`search` feature, need no extra settings. Add `features = ["turns"]` to also
-hold conversations.
+dependency to the firmware manifest. The default model stores its table as INT8
+rows, so enable `int8`. Search, through the default `search` feature, needs no
+other setting. Add `"turns"` to `features` to also hold conversations.
 
 ```toml
 [dependencies]
-esp-agent = "0.7"
+esp-agent = { version = "0.8", features = ["int8"] }
 ```
 
-To embed text only, leave search out:
+To embed text only with µSEM, leave search out and keep the `int8` feature.
 
 ```toml
 [dependencies]
-esp-agent = { version = "0.7", default-features = false }
+esp-agent = { version = "0.8", default-features = false, features = ["int8"] }
 ```
 
-To classify text or route requests without search, use the `classifier` feature instead:
+To classify text or route requests without search, add the `classifier` feature.
 
 ```toml
 [dependencies]
-esp-agent = { version = "0.7", default-features = false, features = ["classifier"] }
+esp-agent = { version = "0.8", default-features = false, features = ["classifier", "int8"] }
 ```
 
-To split documents into passages without search, use the `chunker` feature instead:
+To split documents into passages without search, add the `chunker` feature.
 
 ```toml
 [dependencies]
-esp-agent = { version = "0.7", default-features = false, features = ["chunker"] }
+esp-agent = { version = "0.8", default-features = false, features = ["chunker", "int8"] }
 ```
 
-To recognize commands without search, disable default features and enable `turns`:
+To recognize commands without search, add the `turns` feature.
 
 ```toml
 [dependencies]
-esp-agent = { version = "0.7", default-features = false, features = ["turns"] }
+esp-agent = { version = "0.8", default-features = false, features = ["int8", "turns"] }
 ```
 
-To store a model's table in fewer bytes, enable `f16` or `int8` and name the
+The `f16` and `int8` features store a model's table in fewer bytes. Name the
 [encoding](https://esp-agent.veeso.dev/crates.html#table-encodings) in `model!`:
 
 ```toml
 [dependencies]
-esp-agent = { version = "0.7", features = ["int8"] }
+esp-agent = { version = "0.8", features = ["f16", "int8"] }
 ```
 
 The [configuration guide](https://esp-agent.veeso.dev/crates.html#choosing-a-configuration)
@@ -109,9 +110,9 @@ Then embed text from your firmware:
 ```rust
 use esp_agent::model::{Embedder, Model, model};
 
-static POTION: Model = model!("model");
+static USEM: Model = model!("model", encoding = "int8-row");
 
-let mut embedder = Embedder::new(POTION);
+let mut embedder = Embedder::new(USEM);
 embedder.config_mut().max_length = 128;
 let vector = embedder.embed("Replace the pump bearing when vibration rises above 7 millimeters per second.");
 ```
@@ -122,12 +123,12 @@ Then store texts in a `Knowledge` store and search them through an agent:
 use esp_agent::model::{Embedder, Model, model};
 use esp_agent::search::{Agent, Knowledge, SearchQuery};
 
-static POTION: Model = model!("model");
+static USEM: Model = model!("model", encoding = "int8-row");
 
-let mut knowledge = Knowledge::new(Embedder::new(POTION));
+let mut knowledge = Knowledge::new(Embedder::new(USEM));
 knowledge.insert("The thermostat lowers the heating to 17 degrees at night.", 1);
 knowledge.insert("A watchdog reset in the log means the main task stopped responding.", 2);
-let agent = Agent::new(POTION, &knowledge).expect("the store is embedded with POTION");
+let agent = Agent::new(USEM, &knowledge).expect("the store is embedded with USEM");
 let best = agent.search(SearchQuery::new("What does a watchdog reset mean?", 1));
 ```
 
@@ -150,7 +151,7 @@ with different settings.
 The filter excludes passages for other revisions before ranking. A missing
 revision returns no hits. A hint puts preferred eligible passages first.
 Within each group, hits rank by descending cosine similarity and ties keep
-insertion order. Using the same `POTION` model as above, look up the reset
+insertion order. Using the same `USEM` model as above, look up the reset
 instructions for revision 2 and check what happens for revision 3.
 
 ```rust
@@ -159,11 +160,11 @@ struct Manual {
     error: u16,
 }
 
-let mut manuals = Knowledge::new(Embedder::new(POTION));
+let mut manuals = Knowledge::new(Embedder::new(USEM));
 manuals.insert("Press Reset.", Manual { revision: 1, error: 7 });
 manuals.insert("Hold Reset.", Manual { revision: 2, error: 7 });
 manuals.insert("Check the cable.", Manual { revision: 2, error: 9 });
-let agent = Agent::new(POTION, &manuals).unwrap();
+let agent = Agent::new(USEM, &manuals).unwrap();
 let lookup = |revision| {
     agent.search(SearchQuery::new("Reset", 1).filter(|m: &Manual| m.revision == revision))
 };
@@ -189,7 +190,7 @@ enum Fault {
     Electrical,
 }
 
-let embedder = Embedder::new(POTION);
+let embedder = Embedder::new(USEM);
 let mut classifier = SemanticClassifier::new(&embedder);
 classifier.add_examples(Fault::Mechanical, &["motor noise", "bearing vibration"])?;
 classifier.add_examples(Fault::Electrical, &["short circuit", "voltage drop"])?;
@@ -198,7 +199,7 @@ let ranked = classifier.classify("The bearing is making a strange noise", 2);
 ```
 
 `add_examples` embeds each example once and caches its vector. A cached example
-has a payload of `dim * 4 + 4` bytes on a 32-bit chip. With potion-2M, that
+has a payload of `dim * 4 + 4` bytes on a 32-bit chip. With a 64-dimension model, that
 is 260 bytes per example or about 16.3 KiB for 64 examples. A label scores
 as its best example, and labels with equal scores keep their insertion order. Classification is
 prototype-based, so it does not guarantee zero-shot generalization. See
@@ -223,7 +224,7 @@ match classifier.decide("turn on the pump", &MatchPolicy::default())? {
 `runner_up_margin` holds the gap to second place when at least two labels were
 scored. `known_token_ratio` is the fraction of query tokens the model knows.
 
-The potion-2M starting points are `min_similarity(0.20)`, `min_margin(0.15)`,
+The starting points, measured with Potion 2M, are `min_similarity(0.20)`, `min_margin(0.15)`,
 and `min_known_token_ratio(0.5)`. Each threshold must be finite and within
 `0.0..=1.0`, including both endpoints. An invalid threshold makes `decide`
 return a `PolicyError`. A decision is a label,
@@ -241,7 +242,7 @@ of the embedder, unknown words included:
 use esp_agent::chunker::{ChunkConfig, Chunker};
 use esp_agent::model::Embedder;
 
-let embedder = Embedder::new(POTION);
+let embedder = Embedder::new(USEM);
 let config = ChunkConfig::Recursive {
     min_tokens: 16,
     max_tokens: 96,
@@ -266,7 +267,7 @@ let mut knowledge = Knowledge::new(embedder);
 for passage in chunker.split(1, text)? {
     knowledge.insert(passage.text, passage.metadata);
 }
-let agent = Agent::new(POTION, &knowledge)?;
+let agent = Agent::new(USEM, &knowledge)?;
 for hit in agent.search(SearchQuery::new("temperature sensor", 1)) {
     let excerpt = &text[hit.payload.range.clone()];
     assert_eq!(hit.text, excerpt);
@@ -289,7 +290,7 @@ resolve "it" in the next command.
 use esp_agent::model::Embedder;
 use esp_agent::turns::Conversation;
 
-let mut conversation = Conversation::builder(Embedder::new(POTION)).context(2).build();
+let mut conversation = Conversation::builder(Embedder::new(USEM)).context(2).build();
 let outcome = conversation.turn("Turn on the lamp", 0.20, &mut home);
 ```
 
@@ -454,64 +455,107 @@ project keeps full control of the chip setup. Your firmware must:
 
 - provide a global allocator, for example with `esp-alloc`;
 - have an application partition large enough for the models it embeds. The
-  7.2 MiB potion-2M model needs, in practice, a chip with 16 MiB of flash.
+  default `usem-500k-en` image is about 0.9 MB, so 4 MB of flash is enough. The
+  general-purpose and medical models need 16 MiB.
 
 See [`examples/semantic-search`](examples/semantic-search) for a complete
 firmware that uses the library.
 
 ## Supported boards
 
-The library has no HAL dependency and builds for every Espressif target. A chip
-runs the example firmware when it can hold and map the about 8.2 MB image that
-embeds `potion-base-2M`, which means a board with 16 MiB of flash. CI builds and
-lints the example for each supported chip.
+The library has no HAL dependency and builds for every Espressif target. The
+examples that embed `usem-500k-en` produce application images of about 0.9 MB.
+4 MB of flash is sufficient when the application partition can hold the image.
+The `partition-model` example and the general-purpose and medical models need
+16 MiB. CI builds and lints the examples for each supported chip. The measurements
+come from an ESP32-S3.
 
-| Chip      | Architecture | Rust target                     | Example feature | Run recipe |
-| --------- | ------------ | ------------------------------- | --------------- | ---------- |
-| ESP32-S3  | Xtensa       | `xtensa-esp32s3-none-elf`       | `esp32s3`       | `run_s3`   |
-| ESP32-S31 | RISC-V       | `riscv32imafc-unknown-none-elf` | `esp32s31`      | `run_s31`  |
-| ESP32-C5  | RISC-V       | `riscv32imac-unknown-none-elf`  | `esp32c5`       | `run_c5`   |
-| ESP32-C6  | RISC-V       | `riscv32imac-unknown-none-elf`  | `esp32c6`       | `run_c6`   |
-| ESP32-P4  | RISC-V       | `riscv32imafc-unknown-none-elf` | `esp32p4`       | `run_p4`   |
+| Chip      | Architecture | Rust target                     | Example feature | Run recipe  |
+| --------- | ------------ | ------------------------------- | --------------- | ----------- |
+| ESP32-S3  | Xtensa       | `xtensa-esp32s3-none-elf`       | `esp32s3`       | `run_s3`    |
+| ESP32-S31 | RISC-V       | `riscv32imafc-unknown-none-elf` | `esp32s31`      | `run_s31`   |
+| ESP32-C5  | RISC-V       | `riscv32imac-unknown-none-elf`  | `esp32c5`       | `run_c5`    |
+| ESP32-C6  | RISC-V       | `riscv32imac-unknown-none-elf`  | `esp32c6`       | `run_c6`    |
+| ESP32-P4  | RISC-V       | `riscv32imafc-unknown-none-elf` | `esp32p4`       | `run_p4`    |
+| ESP32     | Xtensa       | `xtensa-esp32-none-elf`         | `esp32`         | `run_esp32` |
+| ESP32-S2  | Xtensa       | `xtensa-esp32s2-none-elf`       | `esp32s2`       | `run_s2`    |
+| ESP32-C2  | RISC-V       | `riscv32imc-unknown-none-elf`   | `esp32c2`       | `run_c2`    |
+| ESP32-C3  | RISC-V       | `riscv32imc-unknown-none-elf`   | `esp32c3`       | `run_c3`    |
+| ESP32-C61 | RISC-V       | `riscv32imac-unknown-none-elf`  | `esp32c61`      | `run_c61`   |
+| ESP32-H2  | RISC-V       | `riscv32imac-unknown-none-elf`  | `esp32h2`       | `run_h2`    |
 
-The ESP32, ESP32-S2, ESP32-C2, ESP32-C3, ESP32-C61, and ESP32-H2 cannot hold the
-example model, because they map or ship too little flash. See
+The ESP32, ESP32-S2, and ESP32-C2 have no USB Serial/JTAG port and use UART0
+only. The ESP32, ESP32-S2, ESP32-C2, and ESP32-C3 cannot hold the larger
+general-purpose models, because they map at most 4 MB or 8 MB of flash. See
 [Supported Boards](https://esp-agent.veeso.dev/boards.html) for the limit of
 each chip and for porting your own firmware.
 
 ## Embedding models
 
-Start with `potion-base-2M` for general English search on a 16 MiB board. If
-your application partition has room, `potion-base-4M` scores higher on
-Minish Lab's [retrieval benchmarks][potion-4m]. For biomedical English text,
-try `pubmedbert-base-embeddings-2M`, which NeuML evaluated on
-[PubMed datasets][pubmedbert-2m].
+The default model is `usem-500k-en`, which the examples embed. These models use
+BERT WordPiece and a static embedding table. The µSEM models store the table as
+INT8 rows, and the other models store it as F32. Flash sizes include the weights
+and compiled vocabulary, but not the rest of the firmware.
 
-These models use BERT WordPiece and a single F32 embedding table. Flash sizes
-include the weights and compiled vocabulary, but not the rest of the firmware.
+### Embedded devices
 
-| Model                           | Model data in flash | Parameters | Hugging Face            |
-| ------------------------------- | ------------------: | ---------: | ----------------------- |
-| `potion-base-2M`                |            7.64 MiB |  1,889,792 | [Minish Lab][potion-2m] |
-| `pubmedbert-base-embeddings-2M` |            7.90 MiB |  1,953,408 | [NeuML][pubmedbert-2m]  |
-| `potion-base-4M`                |           14.85 MiB |  3,779,584 | [Minish Lab][potion-4m] |
+Start here for smart homes, industrial maintenance, robotics, edge diagnostics,
+IoT, and other embedded devices.
+
+| Model          | Languages | Model data in flash | Parameters | Hugging Face                                       |
+| -------------- | --------- | ------------------: | ---------: | -------------------------------------------------- |
+| `usem-500k-en` | English   |            0.64 MiB |    512,000 | [veeso](https://huggingface.co/veeso/usem-500k-en) |
+| `usem-1m-en`   | English   |            1.27 MiB |  1,024,000 | [veeso](https://huggingface.co/veeso/usem-1m-en)   |
+
+`usem-500k-en` is the default. Pick `usem-1m-en` when you can spare 1.27 MiB,
+because it scores higher and refuses the off-topic baseline question. The
+[µSEM family](https://esp-agent.veeso.dev/usem/index.html) page lists the
+Italian, French, German, Chinese, Spanish, and multilingual editions. These
+models are not for general text.
+
+### General purpose
+
+Use these for English text outside the embedded areas, on boards with 16 MiB of
+flash.
+
+| Model            | Languages | Model data in flash | Parameters | Hugging Face            |
+| ---------------- | --------- | ------------------: | ---------: | ----------------------- |
+| `potion-base-2M` | English   |            7.64 MiB |  1,889,792 | [Minish Lab][potion-2m] |
+| `potion-base-4M` | English   |           14.85 MiB |  3,779,584 | [Minish Lab][potion-4m] |
+
+Start with `potion-base-2M` for general English search. If your application
+partition has room, `potion-base-4M` scores higher on Minish Lab's
+[retrieval benchmarks][potion-4m].
+
+### Medical
+
+| Model                           | Languages | Model data in flash | Parameters | Hugging Face           |
+| ------------------------------- | --------- | ------------------: | ---------: | ---------------------- |
+| `pubmedbert-base-embeddings-2M` | English   |            7.90 MiB |  1,953,408 | [NeuML][pubmedbert-2m] |
+
+For biomedical English text, try `pubmedbert-base-embeddings-2M`, which NeuML
+evaluated on [PubMed datasets][pubmedbert-2m].
+
+### Download and embed a model
 
 From your firmware crate directory, download `tokenizer.json` and
 `model.safetensors` from the same model revision into `model/`. For example,
-to use the same Potion 2M revision as this repository's tests:
+to use the same `usem-500k-en` revision as this repository's tests:
 
 ```sh
-base=https://huggingface.co/minishlab/potion-base-2M/resolve/389b9f64be5aa4ae7a6bc6fe95ef20ce485ae5da
+base=https://huggingface.co/veeso/usem-500k-en/resolve/5f7084f9c9dbd1a129d7f086108503982c73e395
 mkdir -p model &&
   curl --fail --location "$base/tokenizer.json" -o model/tokenizer.json &&
   curl --fail --location "$base/model.safetensors" -o model/model.safetensors
 ```
 
-Use `static POTION: Model = model!("model");` with `Embedder::new(POTION)` as
-shown in [Use it as a library](#use-it-as-a-library), then rebuild your firmware.
-Check that the resulting image fits the application partition before flashing,
-especially with Potion 4M: 16 MiB of total flash does not guarantee it will fit.
-Rebuild any stored embeddings when you switch models.
+Use `static USEM: Model = model!("model", encoding = "int8-row");` with
+`Embedder::new(USEM)` as shown in [Use it as a library](#use-it-as-a-library),
+and enable the `int8` feature of `esp-agent`. Without the encoding the table
+takes four times the flash. The general-purpose and medical models use plain
+`model!("model")`. Check that the resulting image fits the application partition
+before flashing, especially with Potion 4M: 16 MiB of total flash does not
+guarantee it will fit. Rebuild any stored embeddings when you switch models.
 
 [potion-2m]: https://huggingface.co/minishlab/potion-base-2M
 [pubmedbert-2m]: https://huggingface.co/NeuML/pubmedbert-base-embeddings-2M
@@ -549,7 +593,7 @@ The library is split into layer crates, and `esp-agent` re-exports them all:
 - `crates/esp-agent-retrieval/src/agent.rs` is `Agent`, which borrows a `Knowledge` store and searches it for the closest stored texts. `crates/esp-agent-retrieval/src/retriever.rs` is the internal search it forwards to.
 - `crates/esp-agent-turns/src/conversation.rs` is `Conversation`, which runs conversation turns. `crates/esp-agent-turns/src/context.rs` holds its bounded memory and the `TurnHandler` types. `crates/esp-agent-turns/src/catalog.rs` is `TargetCatalog`, the read-only device catalog that `targets!` builds, and the `TargetLookup` trait that it shares with `DynamicTargetCatalog`, the owned catalog that firmware fills at runtime and that lives in `crates/esp-agent-turns/src/catalog/dynamic.rs`. `crates/esp-agent-turns/src/commands.rs` is the `TurnCommands` trait, the switchable `CommandHandler` and its `Vocabulary`, and the matching helpers. `crates/esp-agent-turns/src/runtime_vocabulary.rs` is `RuntimeVocabulary`, the vocabulary that firmware builds from strings at runtime. `crates/esp-agent-turns/src/semantic.rs` ranks the active phrases against a line by meaning and reads the target and values of the winner from the original text. `crates/esp-agent-turns/src/spelling.rs` corrects typing mistakes toward the words of the commands and devices. `crates/esp-agent-patterns` holds the pattern rules that the turn crate and the macros share. `crates/esp-agent-turns-macros/src/catalog.rs` and `commands.rs` compile the static catalog and command declarations, `target.rs` compiles the arguments of `target!`, and `vocabulary.rs` compiles `vocabulary!`.
 - `examples/` holds one firmware crate per example, plus the code they share:
-  - `examples/semantic-search` embeds the potion-2M model, indexes sample
+  - `examples/semantic-search` embeds the usem-500k-en model, indexes sample
     sentences in a `Knowledge` store, and runs an interactive serial search
     console that prints the search time and ranked matches.
   - `examples/chunker` splits a SQLite CLI guide into passages with `Chunker`, indexes them in a `Knowledge` store, and traces each search result back to its section and bytes.
@@ -564,8 +608,8 @@ The library is split into layer crates, and `esp-agent` re-exports them all:
   - `examples/common` holds what the examples share: the serial and chip setup
     in `src/board.rs`, the sans-IO line editor for the console in
     `src/console.rs`, the console output in `src/output.rs`, the sample
-    sentences, the build script that configures the linker, and the potion-2M
-    model in `model/` (downloaded, not tracked by git).
+    sentences, the build script that configures the linker, and the
+    usem-500k-en model in `model/` (downloaded, not tracked by git).
 
 The tokenizer produces the same token IDs as [`statembed`](https://github.com/AstraBert/statembed) on inputs covering accents, CJK, emoji, control characters, and truncation.
 Pooled embeddings agree within floating-point rounding precision.
@@ -594,8 +638,8 @@ Both recipes call `cargo +1.100 ... --target host-tuple`, which bypasses the ESP
 toolchain pinned in `rust-toolchain.toml` and the ESP32-S3 default target in
 `.cargo/config.toml`.
 
-`just test` downloads the potion-2M model on first use, because the potion
-tests embed it, and later runs reuse the downloaded files.
+`just test` downloads the usem-500k-en model on first use, because the
+default model tests embed it, and later runs reuse the downloaded files.
 
 To measure test coverage, install
 [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) and the
@@ -620,7 +664,7 @@ its own results. Reproduce it with:
 just download_bench_models
 just baseline_host
 just baseline_sizes_s3
-just baseline_s3 potion-base-4M
+just baseline_s3 usem-500k-en
 ```
 
 `just baseline_host` runs the benchmarks for every model and prints the host
@@ -630,7 +674,9 @@ for one model, which prints the board measurements.
 
 ## Requirements
 
-- A [supported board](#supported-boards) with 16 MiB of flash.
+- A [supported board](#supported-boards) with room for the firmware image in its
+  application partition. 4 MB of flash is sufficient for the examples that embed
+  `usem-500k-en`. Use 16 MiB for the `partition-model` example and the larger models.
 - The ESP Rust toolchain installed with [`espup`](https://github.com/esp-rs/espup),
   including `rust-src`. The repository pins version 1.100.0.0:
 
@@ -654,7 +700,7 @@ for one model, which prints the board measurements.
 - [git-cliff](https://git-cliff.org) for changelog generation.
 - [zizmor](https://docs.zizmor.sh) for GitHub Actions auditing.
 - `curl` and `shasum`, which `just download_test_model` uses to download the
-  potion-2M model into `examples/common/model/`. The build, run,
+  usem-500k-en model into `examples/common/model/`. The build, run,
   Clippy, and test recipes run it for you, so you only run it by hand to
   prefetch the model.
 - On ESP32-S31-Korvo-1, use the UART USB-C connector for flashing and the
@@ -674,7 +720,7 @@ The build and run recipes target the example firmware crates `semantic-search`,
 `chunker`, `classification`, `matcher`, `home-assistant`, and `baseline`, and for the ESP32-S3 also
 `partition-model`. Select exactly one chip per build. Every command goes
 through a `just` recipe:
-recipes with the suffix `_s3`, `_s31`, `_c5`, `_c6`, or `_p4` run for one chip.
+recipes with the suffix `_s3`, `_s31`, `_c5`, `_c6`, `_p4`, `_esp32`, `_s2`, `_c2`, `_c3`, `_c61`, or `_h2` run for one chip.
 
 ### ESP32-S3
 
@@ -705,7 +751,7 @@ just run_s31
 This builds, flashes with the 16 MiB flash configuration, and opens the serial
 monitor on the board UART USB-C connector.
 
-### ESP32-C5, ESP32-C6, and ESP32-P4
+### Other chips
 
 Build or flash the firmware with the recipe of your chip:
 
@@ -714,14 +760,16 @@ just build_c6
 just run_c6
 ```
 
-Replace `c6` with `c5` or `p4` for the other chips. The console listens and
-prints on both the USB Serial/JTAG port and UART0 of the chip.
+Replace `c6` with `c5`, `p4`, `esp32`, `s2`, `c2`, `c3`, `c61`, or `h2` for the
+other chips. The console listens and prints on both the USB Serial/JTAG port
+and UART0 of the chip. The ESP32, ESP32-S2, and ESP32-C2 have no USB Serial/JTAG
+port and use UART0 only.
 
 Every target prints the startup details, list eight indexed sentences, and wait
 at the interactive prompt. For example:
 
 ```text
-potion ready: 29528 tokens x 64 dims, table 7382 KiB in flash
+model ready: 8000 tokens x 64 dims, int8-row table in flash
 indexed 8 sentences
 
 Indexed sentences:
@@ -731,9 +779,9 @@ Indexed sentences:
 
 > Where do I type the Wi-Fi password?
 <timing> us
-  1. [0.810] Enter the Wi-Fi network name and password in the provisioning menu.
-  2. [0.172] Connect the display data line to GPIO 21 and the clock line to GPIO 22.
-  3. [0.131] After a crash, the firmware saves a core dump to flash for later analysis.
+  1. [0.853] Enter the Wi-Fi network name and password in the provisioning menu.
+  2. [0.168] Connect the display data line to GPIO 21 and the clock line to GPIO 22.
+  3. [0.122] After a crash, the firmware saves a core dump to flash for later analysis.
 
 >
 ```
@@ -845,7 +893,7 @@ just download_bench_models
 just baseline_host
 just baseline_report
 just baseline_sizes_s3
-just baseline_s3 potion-base-4M
+just baseline_s3 usem-500k-en
 just clippy_bench "-- -D warnings"
 just size_s3
 just deny
@@ -856,7 +904,7 @@ just changelog_preview 0.1.0
 just changelog 0.1.0
 ```
 
-For recipes with chip variants, the unsuffixed recipe runs every chip: `_s3`, `_s31`, `_c5`, `_c6`, and then `_p4`.
+For recipes with chip variants, the unsuffixed recipe runs every chip: `_s3`, `_s31`, `_c5`, `_c6`, `_p4`, `_esp32`, `_s2`, `_c2`, `_c3`, `_c61`, and then `_h2`.
 `build_host`, `test`, `coverage`, `test_bench`, `clippy_bench`, the `bench` recipes, `baseline_host`, and `baseline_report` run on
 your computer with the standard Rust toolchain.
 
@@ -893,8 +941,9 @@ groups:
 - `search`: storing texts in a `Knowledge` store, searching an `Agent`, and searching an `Index`.
 - `chunker`: splitting one document with the recursive and the semantic strategy.
 
-On first use, the benchmark recipes download and verify all three pinned models:
-`potion-base-2M`, `pubmedbert-base-embeddings-2M`, and `potion-base-4M`.
+On first use, the benchmark recipes download and verify all five pinned models:
+`usem-500k-en`, `usem-1m-en`, `potion-base-2M`, `pubmedbert-base-embeddings-2M`,
+and `potion-base-4M`.
 The numbers come from a computer, so they do not match the chip. Use them to
 tell whether a change makes the library faster or slower.
 

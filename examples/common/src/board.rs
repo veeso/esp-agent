@@ -5,6 +5,7 @@ use esp_hal::clock::CpuClock;
 use esp_hal::delay::Delay;
 use esp_hal::peripherals::FLASH;
 use esp_hal::uart::{Config as UartConfig, Uart, UartRx};
+#[cfg(feature = "usb-serial-jtag")]
 use esp_hal::usb::usb_serial_jtag::{Config as UsbConfig, UsbSerialJtag, UsbSerialJtagRx};
 
 use crate::console::{Event, LineEditor, SubmittedLine};
@@ -16,17 +17,19 @@ pub const PROMPT: &str = "> ";
 /// Pause between polls of the serial ports when no byte is waiting.
 const POLL_INTERVAL_US: u32 = 500;
 
-/// Both serial inputs the console listens on.
+/// Every serial input the console listens on.
 ///
-/// The user may type on UART0 or on the USB Serial/JTAG port, so input is accepted from both,
-/// and [`print!`](crate::print) writes replies to both.
+/// The user may type on UART0 or, on a chip that has one, on the USB Serial/JTAG port, so
+/// input is accepted from both, and [`print!`](crate::print) writes replies to both. The
+/// ESP32, ESP32-S2 and ESP32-C2 have no USB Serial/JTAG port and use UART0 alone.
 pub struct SerialInput<'d> {
+    #[cfg(feature = "usb-serial-jtag")]
     usb: UsbSerialJtagRx<'d, Blocking>,
     uart: UartRx<'d, Blocking>,
     delay: Delay,
 }
 
-/// Initializes the chip at its maximum clock, the heap, both serial ports, and the logger.
+/// Initializes the chip at its maximum clock, the heap, the serial ports, and the logger.
 ///
 /// Call it once, first thing in the entry point of a binary: it takes the peripherals and
 /// registers the global heap.
@@ -70,12 +73,24 @@ pub fn init_board() -> (SerialInput<'static>, FLASH<'static>) {
     esp_alloc::heap_allocator!(size: 73744);
 
     // Each chip routes U0TXD and U0RXD to its own default pins.
+    #[cfg(feature = "esp32")]
+    let (uart_tx, uart_rx) = (peripherals.GPIO1, peripherals.GPIO3);
+    #[cfg(feature = "esp32c2")]
+    let (uart_tx, uart_rx) = (peripherals.GPIO20, peripherals.GPIO19);
+    #[cfg(feature = "esp32c3")]
+    let (uart_tx, uart_rx) = (peripherals.GPIO21, peripherals.GPIO20);
     #[cfg(feature = "esp32c5")]
     let (uart_tx, uart_rx) = (peripherals.GPIO11, peripherals.GPIO12);
     #[cfg(feature = "esp32c6")]
     let (uart_tx, uart_rx) = (peripherals.GPIO16, peripherals.GPIO17);
+    #[cfg(feature = "esp32c61")]
+    let (uart_tx, uart_rx) = (peripherals.GPIO11, peripherals.GPIO10);
+    #[cfg(feature = "esp32h2")]
+    let (uart_tx, uart_rx) = (peripherals.GPIO24, peripherals.GPIO23);
     #[cfg(feature = "esp32p4")]
     let (uart_tx, uart_rx) = (peripherals.GPIO37, peripherals.GPIO38);
+    #[cfg(feature = "esp32s2")]
+    let (uart_tx, uart_rx) = (peripherals.GPIO43, peripherals.GPIO44);
     #[cfg(feature = "esp32s3")]
     let (uart_tx, uart_rx) = (peripherals.GPIO43, peripherals.GPIO44);
     #[cfg(feature = "esp32s31")]
@@ -87,23 +102,34 @@ pub fn init_board() -> (SerialInput<'static>, FLASH<'static>) {
         .split();
 
     // The D+ and D- pins of the PHY that the USB Serial/JTAG controller uses by default.
+    #[cfg(feature = "esp32c3")]
+    let (usb_dp, usb_dm) = (peripherals.GPIO19, peripherals.GPIO18);
     #[cfg(feature = "esp32c5")]
     let (usb_dp, usb_dm) = (peripherals.GPIO14, peripherals.GPIO13);
     #[cfg(feature = "esp32c6")]
     let (usb_dp, usb_dm) = (peripherals.GPIO13, peripherals.GPIO12);
+    #[cfg(feature = "esp32c61")]
+    let (usb_dp, usb_dm) = (peripherals.GPIO13, peripherals.GPIO12);
+    #[cfg(feature = "esp32h2")]
+    let (usb_dp, usb_dm) = (peripherals.GPIO27, peripherals.GPIO26);
     #[cfg(feature = "esp32p4")]
     let (usb_dp, usb_dm) = (peripherals.GPIO25, peripherals.GPIO24);
     #[cfg(feature = "esp32s3")]
     let (usb_dp, usb_dm) = (peripherals.GPIO20, peripherals.GPIO19);
     #[cfg(feature = "esp32s31")]
     let (usb_dp, usb_dm) = (peripherals.GPIO34, peripherals.GPIO33);
+    #[cfg(feature = "usb-serial-jtag")]
     let (usb_rx, usb_tx) =
         UsbSerialJtag::new(peripherals.USB_DEVICE, usb_dp, usb_dm, UsbConfig::default())
             .expect("USB Serial/JTAG uses the default pins")
             .split();
 
+    #[cfg(feature = "usb-serial-jtag")]
     output::init(usb_tx, uart_tx);
+    #[cfg(not(feature = "usb-serial-jtag"))]
+    output::init(uart_tx);
     let input = SerialInput {
+        #[cfg(feature = "usb-serial-jtag")]
         usb: usb_rx,
         uart: uart_rx,
         delay: Delay::new(),
@@ -131,12 +157,14 @@ pub fn read_line(input: &mut SerialInput<'_>, editor: &mut LineEditor) -> Submit
     }
 }
 
-/// Returns the next received byte from either serial port, if one is waiting.
+/// Returns the next received byte from any serial port, if one is waiting.
 fn read_byte(input: &mut SerialInput<'_>) -> Option<u8> {
     let mut byte = [0u8; 1];
-    if matches!(input.usb.read_buffered(&mut byte), Ok(1))
-        || matches!(input.uart.read_buffered(&mut byte), Ok(1))
-    {
+    #[cfg(feature = "usb-serial-jtag")]
+    if matches!(input.usb.read_buffered(&mut byte), Ok(1)) {
+        return Some(byte[0]);
+    }
+    if matches!(input.uart.read_buffered(&mut byte), Ok(1)) {
         return Some(byte[0]);
     }
     None

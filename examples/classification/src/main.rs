@@ -12,13 +12,13 @@ mod faults;
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
-static POTION: Model = model!("../common/model");
+static USEM: Model = model!("../common/model", encoding = "int8-row");
 
 #[main]
 fn main() -> ! {
     let mut input = board::init_serial();
     // ANCHOR: classifier_setup
-    let embedder = Embedder::new(POTION);
+    let embedder = Embedder::new(USEM);
     let classifier =
         faults::fault_classifier(&embedder).expect("fault examples fit the default limits");
     // ANCHOR_END: classifier_setup

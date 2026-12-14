@@ -2,17 +2,21 @@
 //!
 //! Usage: `baseline_report [DIR]`, where `DIR` defaults to `target/criterion` and holds the
 //! results of the last benchmark run.
+//! Use `baseline_report --edition MODEL REVISION FIXTURE DIR` for the quality report of a
+//! language edition, where `DIR` holds the verified model image and translated workload.
 
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use esp_agent::model::{Embedder, Scratch};
+use esp_agent::model::{Embedder, Model, Scratch};
 use esp_agent::search::{Agent, Knowledge, SearchQuery};
 use esp_agent::turns::Conversation;
 use esp_agent_bench::baseline::SEARCH_CASES;
 use esp_agent_bench::console::SubmittedLine;
 use esp_agent_bench::corpus::{CORPUS, TOP_K};
 use esp_agent_bench::home::Home;
+use esp_agent_bench::search_workload::{SearchWorkload, TRANSLATION_COUNT};
 use esp_agent_bench::{BenchModel, MODELS, SENTENCE, quality, report};
 
 // The counter replaces the global allocator of this binary only, never of the benchmarks.
@@ -48,6 +52,7 @@ fn configuration(bench: &BenchModel) -> String {
         ("Model", spec.name.to_string()),
         ("Hugging Face", spec.repository.to_string()),
         ("Model revision", spec.revision.to_string()),
+        ("Model encoding", bench.model.encoding().to_string()),
         ("model.safetensors SHA-256", spec.model_sha256.to_string()),
         ("tokenizer.json SHA-256", spec.tokenizer_sha256.to_string()),
         ("max_length", config.max_length.to_string()),
@@ -132,9 +137,19 @@ fn models(results: &[Vec<quality::CaseResult>]) -> String {
     table
 }
 
-fn print_report() -> std::io::Result<()> {
-    let dir = std::env::args()
-        .nth(1)
+fn print_report() -> io::Result<()> {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|argument| argument == "--edition") {
+        let [_, name, revision, fixture, dir] = args.as_slice() else {
+            return Err(io::Error::other(
+                "expected --edition MODEL REVISION FIXTURE DIR",
+            ));
+        };
+        return print_edition(name, revision, fixture, Path::new(dir));
+    }
+
+    let dir = args
+        .first()
         .map_or_else(|| PathBuf::from("target/criterion"), PathBuf::from);
     let benchmarks = report::Results::read(&dir)?;
     let timings = MODELS
@@ -158,6 +173,28 @@ fn print_report() -> std::io::Result<()> {
         println!("{allocations}", allocations = allocations(bench));
         println!("### Timing\n\n{timing}");
     }
+    Ok(())
+}
+
+fn print_edition(name: &str, revision: &str, fixture: &str, dir: &Path) -> io::Result<()> {
+    let image = std::fs::read(dir.join("packed.bin"))?;
+    let model = Model::from_bytes(image.leak()).map_err(io::Error::other)?;
+    let texts = std::fs::read(dir.join("baseline.json"))?;
+    let texts: Vec<String> = serde_json::from_slice(&texts)?;
+    let texts: [String; TRANSLATION_COUNT] = texts.try_into().map_err(|texts: Vec<_>| {
+        io::Error::other(format!(
+            "expected {TRANSLATION_COUNT} translations, got {count}",
+            count = texts.len()
+        ))
+    })?;
+    let texts = texts.each_ref().map(String::as_str);
+    let searches = SearchWorkload::translated(&texts);
+    let mut results = quality::run_search_workload(model, &searches);
+    results.extend(quality::run_turns(model));
+    println!("## Host baseline for {name}\n");
+    println!("Model revision: `{revision}`\n");
+    println!("Search fixture: <{fixture}>\n");
+    println!("{report}", report = quality::markdown(&results));
     Ok(())
 }
 

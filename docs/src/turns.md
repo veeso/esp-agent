@@ -4,11 +4,11 @@ A turn handles one line of conversation and can run a command. Call
 `Conversation::turn` with the line and a `TurnHandler` supplied by your firmware.
 
 Turns are behind the `turns` [feature flag](crates.md#feature-flags) of
-`esp-agent`:
+`esp-agent`. Enable `int8` for the µSEM model used below.
 
 ```toml
 [dependencies]
-esp-agent = { version = "0.7", features = ["turns"] }
+esp-agent = { version = "0.8", features = ["int8", "turns"] }
 ```
 
 A firmware that only recognizes commands, like the
@@ -16,7 +16,7 @@ A firmware that only recognizes commands, like the
 
 ```toml
 [dependencies]
-esp-agent = { version = "0.7", default-features = false, features = ["turns"] }
+esp-agent = { version = "0.8", default-features = false, features = ["int8", "turns"] }
 ```
 
 ## What it is good for
@@ -106,7 +106,7 @@ The right minimum depends on your model, your language, and how many commands
 compete. A higher minimum rejects more prompts that are not commands, such as
 “what is the weather”, and also more paraphrases. Try the lines your users say,
 and the lines that must not run anything, with your embedding model. The example
-firmware uses `0.20` with potion-2M. Phrases that mean nearly the same, such as
+firmware uses `0.20` with µSEM-500K-en. Phrases that mean nearly the same, such as
 “turn on” and “turn off”, score close to each other, so declare both commands
 and let the winner decide instead of raising the minimum.
 
@@ -304,11 +304,17 @@ From the repository root, flash the example with the command for your board.
 
 ```sh
 just run_s3 home-assistant
-# ESP32-S31, ESP32-C5, ESP32-C6, or ESP32-P4
+# ESP32-S31, ESP32-C5, ESP32-C6, ESP32-P4, ESP32, ESP32-S2, ESP32-C2, ESP32-C3, ESP32-C61, or ESP32-H2
 just run_s31 home-assistant
 just run_c5 home-assistant
 just run_c6 home-assistant
 just run_p4 home-assistant
+just run_esp32 home-assistant
+just run_s2 home-assistant
+just run_c2 home-assistant
+just run_c3 home-assistant
+just run_c61 home-assistant
+just run_h2 home-assistant
 ```
 
 Try these commands in the serial monitor. The conversation asks which lamp, and “it”

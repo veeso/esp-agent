@@ -17,7 +17,7 @@ The facade that firmware depends on.
   `esp-agent-classifier`. The model layer is always re-exported.
 - `tests/`: the tests that span layers or include example firmware code:
   `chunker.rs`, `classifier.rs`, `cross_layer.rs`, `home_assistant.rs`, `typos.rs`,
-  `potion.rs`, `diagnostic.rs`, and `features.rs`.
+  `default_model.rs`, `diagnostic.rs`, and `features.rs`.
 
 ## Not here
 
@@ -54,10 +54,10 @@ The facade that firmware depends on.
   traces indexed passages back to the source used by the firmware example.
 - `cross_layer.rs` pins that facade types are the layer types and that an
   `Agent` and a `Conversation` work side by side.
-- `home_assistant.rs`, `typos.rs`, and `potion.rs` include example firmware
+- `home_assistant.rs`, `typos.rs`, and `default_model.rs` include example firmware
   code, which imports `esp_agent::`, so they live here. `typos.rs` and
-  `potion.rs` embed the potion-2M model from `just download_test_model`.
-- `classifier.rs` needs `classifier` (it includes the `examples/matcher` routes and embeds potion-2M), `potion.rs` needs `search`, and `cross_layer.rs` needs `search` and `turns`;
+  `default_model.rs` embed the usem-500k-en model from `just download_test_model`.
+- `classifier.rs` needs `classifier` (it includes the `examples/matcher` routes and embeds usem-500k-en), `default_model.rs` needs `search`, and `cross_layer.rs` needs `search` and `turns`;
   declare such needs with `required-features` in `Cargo.toml`.
 - `diagnostic.rs` builds downstream crates that depend only on `esp-agent`.
 - `features.rs` builds a downstream crate for each feature set (minimal,

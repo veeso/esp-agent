@@ -20,9 +20,13 @@ const MARGIN: usize = 512;
 static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
 
 /// Hook that `esp-alloc` calls after every successful allocation.
+///
+/// The count is a relaxed load and a relaxed store, because the ESP32-S2, ESP32-C2 and
+/// ESP32-C3 have no atomic read-modify-write. The firmware allocates from one core and never
+/// in an interrupt, so no increment is lost.
 #[unsafe(no_mangle)]
 fn _esp_alloc_alloc(_heap: &EspHeap, _caps: EnumSet<MemoryCapability>, _ptr: usize, _size: usize) {
-    ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+    ALLOCATIONS.store(ALLOCATIONS.load(Ordering::Relaxed) + 1, Ordering::Relaxed);
 }
 
 /// Hook that `esp-alloc` calls after every deallocation. Deallocations are not counted.
