@@ -2,6 +2,47 @@
 
 All notable changes to this project are documented in this file.
 
+## 0.8.0
+
+Released on 2026-12-14
+
+### Breaking changes
+
+- **model:** load and pool f16 and int8 embedding tables (#115)
+
+> model images use format version 2 with a 64-byte header, and version 1 images are rejected with ModelError::UnsupportedVersion. Repack them with esp-agent-pack.
+
+- **search:** filter and hint searches with SearchQuery (#118)
+
+> Agent::search now takes a SearchQuery instead of a text and a hit count, and Agent::search_with is removed. Write agent.search(SearchQuery::new(text, k)), and pass reusable buffers with .scratch(&mut scratch).context_hits(&mut hits).
+
+- **model:** fingerprint models and refuse prototypes of another model (#120)
+
+> model images use format version 3; repack them with esp-agent-pack, since version 2 images fail with ModelError::UnsupportedVersion. SemanticClassifier::add_prototype takes the model fingerprint as its second argument.
+
+### Added
+
+- **classifier:** explain, reject or clarify weak semantic matches (#107)
+- **chunker:** split documents into traceable passages (#108)
+
+> Preserve source ranges and token budgets with recursive and semantic chunking.
+
+- Breaking: **model:** load and pool f16 and int8 embedding tables (#115)
+
+> Model images use format version 2, which names the table's data type and scale layout. The loader checks scales, shapes, lengths and data types, and the embedder pools F16, INT8 per table and INT8 per row tables behind the new default-off f16 and int8 features. esp-agent-pack --encoding and model!(..., encoding = "...") quantize an F32 folder the same way, byte for byte with the usem fixtures. The baseline firmware measures the usem reference at each encoding on the ESP32-S3.
+
+- Breaking: **search:** filter and hint searches with SearchQuery (#118)
+
+> Firmware can now restrict a search to the passages that fit the device, such as its revision or active error code. A strict filter runs before the best hits are chosen, so a closer passage for the wrong device never appears, and an empty result stays empty. A hint ranks matching eligible passages first without widening the filter.
+
+- Breaking: **model:** fingerprint models and refuse prototypes of another model (#120)
+
+> esp-agent-pack and model! now compute a 64-bit FNV-1a fingerprint of a model's vocabulary, tokenizer settings, encoding, scales, and table. Model images move to format version 3 with a 72-byte header that stores it, and Model::from_bytes recomputes it and returns ModelError::FingerprintMismatch when the image is damaged. Model::fingerprint exposes the value.
+
+- **examples:** use usem-500k-en by default and support six more chips (#123)
+
+> The examples, run recipes and baseline budgets now use usem-500k-en with int8 weights, so the firmware image is about 0.9 MB. The examples also build for the ESP32, ESP32-S2, C2, C3, C61 and H2. The documentation lists every released usem model next to the general-purpose and medical models.
+
 ## 0.7.0
 
 Released on 2026-12-09
