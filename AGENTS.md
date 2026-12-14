@@ -8,11 +8,14 @@ This repository is `esp-agent`, a `#![no_std]` library that aims to run a
 local agent on ESP32 chips, with embeddable prompts, skills,
 and context. It started as a fork of `qdrant-labs/static-models-bm`; keep the
 credit to that project and its author in `README.md`. Today it runs static
-embedding models on the Espressif chips with 16 MB of flash: the ESP32-S3
-(default, Xtensa), the ESP32-S31 and ESP32-P4 (RISC-V,
-`riscv32imafc-unknown-none-elf`), and the ESP32-C5 and ESP32-C6 (RISC-V,
-`riscv32imac-unknown-none-elf`). `docs/src/boards.md` lists the supported chips
-and why the others cannot hold the example model. The library ships no model: firmware embeds
+embedding models on eleven Espressif chips: the ESP32-S3 (default, Xtensa),
+the ESP32 and ESP32-S2 (Xtensa), the ESP32-S31 and ESP32-P4 (RISC-V,
+`riscv32imafc-unknown-none-elf`), the ESP32-C5, ESP32-C6, ESP32-C61, and ESP32-H2
+(RISC-V, `riscv32imac-unknown-none-elf`), and the ESP32-C2 and ESP32-C3 (RISC-V,
+`riscv32imc-unknown-none-elf`). 4 MB of flash is sufficient for the examples that
+embed the default model. The application partition must fit the firmware image.
+`docs/src/boards.md` lists the supported chips and what limits a larger model.
+The library ships no model: firmware embeds
 its own with the `model!` macro. It is a virtual Cargo workspace of layered
 crates:
 
@@ -39,8 +42,9 @@ crates:
 `esp-generate` for Espressif MCUs,
 one crate per example (`semantic-search`, `chunker`, `classification`, `matcher`, `home-assistant`, `partition-model`, and `baseline`) next to the
 `examples/common` crate they share. All examples except `partition-model` embed
-Potion 2M by default. To select a model for `baseline`, enable one of its Cargo
-features (`potion-2m`, `potion-4m`, or `pubmedbert-2m`).
+`usem-500k-en` by default. To select a model for `baseline`, enable one of its
+Cargo features (`usem-500k-en`, `usem-1m-en`, `potion-2m`, `potion-4m`, or
+`pubmedbert-2m`).
 
 Keep the library chip-agnostic: it must not depend on `esp-hal` or other chip
 crates, enable chip features, or emit linker configuration. Chip setup, linker
@@ -85,7 +89,7 @@ keep building for the host target as well as for every supported chip.
   declarations, with no logic of its own. `src/model.rs`, `src/classifier.rs`,
   `src/search.rs`, and `src/turns.rs` re-export their layer. Its `tests/` hold the tests
   that span layers or include example code (`classifier.rs`, `cross_layer.rs`,
-  `home_assistant.rs`, `typos.rs`, `potion.rs`, `diagnostic.rs`, and
+  `home_assistant.rs`, `typos.rs`, `default_model.rs`, `diagnostic.rs`, and
   `features.rs`).
 - `crates/esp-agent-model/` is the model layer: `src/model.rs` is the `Model`
   value and the image loader, `src/tokenizer.rs` is the tokenizer,
@@ -159,11 +163,11 @@ keep building for the host target as well as for every supported chip.
     `baseline` firmware share and for the model registry (`MODELS`, one
     `ModelSpec` per supported model with its revision and checksums), and
     `src/measure.rs` (the `measure` feature) for
-    heap, allocation, and stack measurements. `model/` holds the potion-2M model
-    downloaded by `just download_test_model` and `models/` holds the other
-    supported models downloaded by `just download_bench_models` (neither is
-    tracked), and `linker/build.rs` is the build script every example points to with `build =
-    "../common/linker/build.rs"`. It links with the `linkall.x` that
+    heap, allocation, and stack measurements. `model/` holds the default
+    `usem-500k-en` model downloaded by `just download_test_model` and `models/`
+    holds the other supported models downloaded by `just download_bench_models`
+    (neither is tracked), and `linker/build.rs` is the shared linker setup for
+    the examples. It links with the `linkall.x` that
     `esp-bootloader-esp-idf` renders for the chip.
 - Use `module_name.rs`; never introduce `mod.rs`.
 
@@ -205,12 +209,18 @@ documents.
 ## ESP notes
 
 - Build the examples for exactly one chip per build: their `esp32s3` feature
-  (default), or one of their `esp32s31`, `esp32c5`, `esp32c6`, and `esp32p4`
-  features with `--no-default-features`. Never enable two. The library has no chip features.
+  (default), or one of their `esp32`, `esp32c2`, `esp32c3`, `esp32c5`, `esp32c6`,
+  `esp32c61`, `esp32h2`, `esp32p4`, `esp32s2`, and `esp32s31` features with
+  `--no-default-features`. Never enable two. The library has no chip features.
 - The S3 builds for `xtensa-esp32s3-none-elf`, the default target in
-  `.cargo/config.toml`. The S31 and the P4 build for
-  `riscv32imafc-unknown-none-elf`, the C5 and the C6 for
-  `riscv32imac-unknown-none-elf`.
+  `.cargo/config.toml`. The ESP32 builds for `xtensa-esp32-none-elf` and the S2
+  for `xtensa-esp32s2-none-elf`. The S31 and the P4 build for
+  `riscv32imafc-unknown-none-elf`, the C5, the C6, the C61, and the H2 for
+  `riscv32imac-unknown-none-elf`, and the C2 and the C3 for
+  `riscv32imc-unknown-none-elf`.
+- The ESP32, ESP32-S2, and ESP32-C2 have no USB Serial/JTAG port: the
+  `usb-serial-jtag` feature of `example-common`, which the other chips enable,
+  gates that port, and these three use UART0 alone.
 - When adding a chip, add its feature to `example-common` and to each example
   that supports it, its UART0 and USB Serial/JTAG pins in `src/board.rs`, its
   `just` recipes, the CI `quality` matrix entry, and its rows in `README.md`
@@ -232,11 +242,12 @@ documents.
   time. Console text goes through the `print!` and `println!` macros of
   `example-common`. Never add `esp-println` or `esp-storage`: both are
   deprecated.
-- `just run_s3` and `just run_s31` flash the board and open the monitor through
-  the `espflash` runner in `.cargo/config.toml`. `just run_c5`, `just run_c6`,
-  and `just run_p4` pass their runner with `--config`, because they share a
-  target with another chip. The S31 runner uses
-  `--flash-size 16mb`.
+- `just run_s3`, `just run_s31`, `just run_esp32`, and `just run_s2` flash the
+  board and open the monitor through the `espflash` runner in
+  `.cargo/config.toml`. `just run_c5`, `just run_c6`, `just run_c61`,
+  `just run_h2`, `just run_c2`, `just run_c3`, and `just run_p4` pass their
+  runner with `--config`, because they share a target with another chip. The
+  S31 runner uses `--flash-size 16mb`. The run recipes live in `just/run.just`.
 - The `partition-model` example is S3-only; the per-chip Clippy recipes exclude it. It reads the `model` partition of
   `examples/partition-model/partitions.csv`, so `just flash_model_s3` must run once
   before `just run_s3_partition`.
@@ -261,6 +272,10 @@ change:
   results to `docs/src/baseline.md`;
 - make `just bench_smoke` and `just baseline_sizes_s3` pass.
 
+The baseline cases are English. An edition of a registered model in another
+language is listed in `docs/src/usem/index.md` with its own board results, and is
+not added to `MODELS`.
+
 ## Rust conventions
 
 - Follow `rustfmt.toml` and format Rust through `just fmt`.
@@ -281,8 +296,11 @@ recipe with an ad hoc `cargo` or tool command. If a recurring task has no
 recipe, add a focused recipe before using it.
 
 Run `just` to list every command. Recipes with the suffix `_s3`, `_s31`, `_c5`,
-`_c6`, or `_p4` run for one chip. For recipes with chip variants, the
-unsuffixed recipe runs every chip: `_s3`, `_s31`, `_c5`, `_c6`, and then `_p4`. The primary recipes are:
+`_c6`, `_p4`, `_esp32`, `_s2`, `_c2`, `_c3`, `_c61`, or `_h2` run for one chip.
+For recipes with chip variants, the unsuffixed recipe runs every chip: `_s3`,
+`_s31`, `_c5`, `_c6`, `_p4`, `_esp32`, `_s2`, `_c2`, `_c3`, `_c61`, and then
+`_h2`. The build, download, and pack recipes live in `just/build.just`, and
+every recipe that talks to a board lives in `just/run.just`. The primary recipes are:
 
 ```sh
 just build
@@ -291,6 +309,12 @@ just build_s31
 just build_c5
 just build_c6
 just build_p4
+just build_esp32
+just build_s2
+just build_c2
+just build_c3
+just build_c61
+just build_h2
 just build_host
 just download_test_model
 just download_bench_models
@@ -305,6 +329,12 @@ just run_s31
 just run_c5
 just run_c6
 just run_p4
+just run_esp32
+just run_s2
+just run_c2
+just run_c3
+just run_c61
+just run_h2
 just monitor
 just lock
 just fmt
@@ -378,7 +408,7 @@ passed or silently replace the repository command with a weaker check.
 - Never show `path` dependencies on `esp-agent` crates in documentation: the
   READMEs, the `docs/` website, and rustdoc. Every dependency snippet imports
   the crates from crates.io with the current workspace version, such as
-  `esp-agent = "0.7"` or `esp-agent = { version = "0.7", default-features =
+  `esp-agent = "0.8"` or `esp-agent = { version = "0.8", default-features =
   false }`, and keep it equal to `workspace.package.version` when that changes.
   Never write prose that assumes a checkout next to the firmware crate.
 - Write task-oriented documentation with runnable examples.

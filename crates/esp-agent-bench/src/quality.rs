@@ -11,8 +11,9 @@ use esp_agent::turns::Conversation;
 
 use crate::baseline::{CaseKind, SEARCH_CASES, TURN_CASES, search_passes, turn_passes};
 use crate::console::SubmittedLine;
-use crate::corpus::{CORPUS, TOP_K};
+use crate::corpus::TOP_K;
 use crate::home::Home;
+use crate::search_workload::{ENGLISH_SEARCH, SearchWorkload};
 
 /// The verdict of one baseline case.
 #[derive(Debug, Clone, PartialEq)]
@@ -30,16 +31,23 @@ pub struct CaseResult {
 /// Runs every search case against the corpus embedded with `model`, in fixture order.
 #[must_use]
 pub fn run_search(model: Model) -> Vec<CaseResult> {
-    let mut knowledge = Knowledge::with_capacity(Embedder::new(model), CORPUS.len());
-    knowledge.extend(CORPUS.map(|text| (text, ())));
+    run_search_workload(model, &ENGLISH_SEARCH)
+}
+
+/// Runs the supplied passages and queries using the baseline search expectations.
+#[must_use]
+pub fn run_search_workload(model: Model, workload: &SearchWorkload<'_>) -> Vec<CaseResult> {
+    let mut knowledge = Knowledge::with_capacity(Embedder::new(model), workload.corpus.len());
+    knowledge.extend(workload.corpus.map(|text| (text, ())));
     let agent = Agent::new(model, &knowledge).expect("the corpus is embedded with the model");
     let mut scratch = Scratch::new();
     let mut hits = Vec::with_capacity(TOP_K);
     SEARCH_CASES
         .iter()
-        .map(|case| {
+        .zip(workload.queries)
+        .map(|(case, query)| {
             agent.search(
-                SearchQuery::new(case.query, TOP_K)
+                SearchQuery::new(query, TOP_K)
                     .scratch(&mut scratch)
                     .context_hits(&mut hits),
             );
@@ -129,6 +137,31 @@ fn format_hits(ranked: &[(usize, f32)]) -> String {
 mod tests {
     use super::*;
     use crate::baseline::*;
+    use crate::corpus::CORPUS;
+
+    #[test]
+    fn search_translation_selects_text_and_preserves_case_order() {
+        assert_eq!(ENGLISH_SEARCH.corpus, CORPUS);
+        assert_eq!(ENGLISH_SEARCH.queries, SEARCH_CASES.map(|case| case.query));
+
+        let translations = std::array::from_fn(|position| format!("translation {position}"));
+        let borrowed = translations.each_ref().map(String::as_str);
+        let localized = SearchWorkload::translated(&borrowed);
+        assert_eq!(localized.corpus, borrowed[..CORPUS.len()]);
+        assert_eq!(
+            localized.queries,
+            borrowed[CORPUS.len()..CORPUS.len() + SEARCH_CASES.len()]
+        );
+
+        let results = run_search_workload(crate::MODELS[0].model, &localized);
+        assert!(
+            results
+                .iter()
+                .map(|result| result.label)
+                .eq(SEARCH_CASES.map(|case| case.label))
+        );
+        assert_ne!(results, run_search(crate::MODELS[0].model));
+    }
 
     #[test]
     fn top_passes_only_when_the_expected_index_ranks_first() {
@@ -278,6 +311,8 @@ mod tests {
         assert_eq!(
             shapes,
             [
+                ("usem-500k-en", 64, 8_000),
+                ("usem-1m-en", 64, 16_000),
                 ("potion-base-2M", 64, 29_528),
                 ("pubmedbert-base-embeddings-2M", 64, 30_522),
                 ("potion-base-4M", 128, 29_528),
@@ -287,10 +322,10 @@ mod tests {
 
     #[test]
     fn registry_starts_with_the_pinned_reference_and_matches_the_bench_models() {
-        assert_eq!(crate::MODELS[0].spec, POTION_BASE_2M);
+        assert_eq!(crate::MODELS[0].spec, USEM_500K_EN);
         assert_eq!(
-            POTION_BASE_2M.revision,
-            "389b9f64be5aa4ae7a6bc6fe95ef20ce485ae5da"
+            USEM_500K_EN.revision,
+            "5f7084f9c9dbd1a129d7f086108503982c73e395"
         );
         assert_eq!(MODELS, crate::MODELS.each_ref().map(|bench| bench.spec));
         for spec in MODELS {

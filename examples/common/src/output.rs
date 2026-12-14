@@ -1,9 +1,10 @@
-//! Console output on both serial ports, shared by [`print!`](crate::print),
+//! Console output on every serial port, shared by [`print!`](crate::print),
 //! [`println!`](crate::println), and the logger.
 //!
-//! The firmware cannot know which port the user reads, so every byte goes out on UART0 and on
-//! the USB Serial/JTAG port. A USB port with no reading host drops the output after one short
-//! timeout instead of blocking the console.
+//! The firmware cannot know which port the user reads, so every byte goes out on UART0 and, on
+//! a chip that has one, on the USB Serial/JTAG port. A USB port with no reading host drops the
+//! output after one short timeout instead of blocking the console. The ESP32, ESP32-S2 and
+//! ESP32-C2 have no USB Serial/JTAG port and write to UART0 alone.
 
 use alloc::boxed::Box;
 use core::cell::RefCell;
@@ -13,32 +14,39 @@ use core::fmt::{self, Write as _};
 use critical_section::Mutex;
 use esp_hal::Blocking;
 use esp_hal::uart::UartTx;
+#[cfg(feature = "usb-serial-jtag")]
 use esp_hal::usb::usb_serial_jtag::UsbSerialJtagTx;
 
-/// The transmitters of both serial ports, once [`init`] has stored them.
+/// The transmitters of the serial ports, once [`init`] has stored them.
 static PORTS: Mutex<RefCell<Option<Ports>>> = Mutex::new(RefCell::new(None));
 
-/// The transmit side of the two serial ports.
+/// The transmit side of the serial ports.
 struct Ports {
+    #[cfg(feature = "usb-serial-jtag")]
     usb: UsbSerialJtagTx<'static, Blocking>,
     uart: UartTx<'static, Blocking>,
 }
 
 impl Ports {
-    /// Sends `bytes` to both ports, dropping what a port refuses.
-    fn write(&mut self, mut bytes: &[u8]) {
+    /// Sends `bytes` to every port, dropping what a port refuses.
+    fn write(&mut self, bytes: &[u8]) {
         let mut uart = bytes;
         while let Ok(written @ 1..) = self.uart.write(uart) {
             uart = &uart[written..];
         }
-        while let Ok(written @ 1..) = self.usb.write(bytes) {
-            bytes = &bytes[written..];
+        #[cfg(feature = "usb-serial-jtag")]
+        {
+            let mut usb = bytes;
+            while let Ok(written @ 1..) = self.usb.write(usb) {
+                usb = &usb[written..];
+            }
         }
     }
 
-    /// Pushes the buffered bytes out of both ports.
+    /// Pushes the buffered bytes out of every port.
     fn flush(&mut self) {
         let _ = self.uart.flush();
+        #[cfg(feature = "usb-serial-jtag")]
         let _ = self.usb.flush();
     }
 }
@@ -69,16 +77,24 @@ impl embedded_io::Write for LogWriter {
     }
 }
 
-/// Stores the transmitters of both ports and installs the logger on them.
+/// Stores the transmitters of the ports and installs the logger on them.
 ///
 /// The logger filters records with the `ESP_LOG` environment variable at build time.
-pub(crate) fn init(usb: UsbSerialJtagTx<'static, Blocking>, uart: UartTx<'static, Blocking>) {
-    critical_section::with(|cs| PORTS.borrow(cs).replace(Some(Ports { usb, uart })));
+pub(crate) fn init(
+    #[cfg(feature = "usb-serial-jtag")] usb: UsbSerialJtagTx<'static, Blocking>,
+    uart: UartTx<'static, Blocking>,
+) {
+    let ports = Ports {
+        #[cfg(feature = "usb-serial-jtag")]
+        usb,
+        uart,
+    };
+    critical_section::with(|cs| PORTS.borrow(cs).replace(Some(ports)));
     // `LogWriter` has no size, so leaking it allocates nothing.
     esp_log::init(Box::leak(Box::new(LogWriter)));
 }
 
-/// Writes `bytes` to both serial ports.
+/// Writes `bytes` to every serial port.
 pub fn write_bytes(bytes: &[u8]) {
     with_ports(|ports| {
         ports.write(bytes);
@@ -86,7 +102,7 @@ pub fn write_bytes(bytes: &[u8]) {
     });
 }
 
-/// Writes formatted text to both serial ports. Use [`print!`](crate::print) instead.
+/// Writes formatted text to every serial port. Use [`print!`](crate::print) instead.
 #[doc(hidden)]
 pub fn write_fmt(args: fmt::Arguments<'_>) {
     with_ports(|ports| {
@@ -110,7 +126,7 @@ where
     });
 }
 
-/// Prints to both serial ports.
+/// Prints to every serial port.
 #[macro_export]
 macro_rules! print {
     ($($arg:tt)*) => {
@@ -118,7 +134,7 @@ macro_rules! print {
     };
 }
 
-/// Prints to both serial ports, followed by a newline.
+/// Prints to every serial port, followed by a newline.
 #[macro_export]
 macro_rules! println {
     () => {

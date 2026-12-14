@@ -11,7 +11,7 @@ mod home;
 use esp_agent::model::{Embedder, Model, model};
 use esp_agent::turns::Conversation;
 
-static POTION: Model = model!("../../examples/common/model");
+static USEM: Model = model!("../../examples/common/model", encoding = "int8-row");
 
 /// The rows of a QWERTY keyboard, where a finger can hit the next key.
 const ROWS: [&str; 3] = ["qwertyuiop", "asdfghjkl;", "zxcvbnm,"];
@@ -21,7 +21,7 @@ type Reaction = (Option<String>, [Option<(bool, u8)>; 2]);
 
 /// Says `lines` in a new conversation and returns the reaction to the last one.
 fn react(lines: &[&str]) -> Reaction {
-    let mut conversation = Conversation::builder(Embedder::new(POTION))
+    let mut conversation = Conversation::builder(Embedder::new(USEM))
         .context(2)
         .build();
     let mut home = home::Home::new();

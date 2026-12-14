@@ -69,10 +69,10 @@ fn main() -> ! {
     // Building the embedder copies nothing: the model stays in flash.
     let embedder = Embedder::new(model);
     info!(
-        "potion ready: {vocab_size} tokens x {dim} dims, table {kib} KiB in flash",
+        "model ready: {vocab_size} tokens x {dim} dims, {encoding} table in flash",
         vocab_size = model.vocab_size(),
         dim = model.dim(),
-        kib = model.vocab_size() * model.dim() * size_of::<f32>() / 1024
+        encoding = model.encoding()
     );
 
     let mut knowledge = Knowledge::with_capacity(embedder, CORPUS.len());

@@ -49,6 +49,18 @@ jobs:
             suffix: c6
           - chip: ESP32-P4
             suffix: p4
+          - chip: ESP32
+            suffix: esp32
+          - chip: ESP32-S2
+            suffix: s2
+          - chip: ESP32-C2
+            suffix: c2
+          - chip: ESP32-C3
+            suffix: c3
+          - chip: ESP32-C61
+            suffix: c61
+          - chip: ESP32-H2
+            suffix: h2
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -60,7 +72,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           default: true
-          buildtargets: esp32s3
+          buildtargets: esp32,esp32s2,esp32s3
           ldproxy: false
           version: 1.100.0.0
       - name: Enable caching
@@ -71,6 +83,7 @@ jobs:
           just-version: "1.59.0"
       - name: Confirm RISC-V targets and rust-src support
         run: |
+          rustc --print target-list | grep -Fx riscv32imc-unknown-none-elf
           rustc --print target-list | grep -Fx riscv32imac-unknown-none-elf
           rustc --print target-list | grep -Fx riscv32imafc-unknown-none-elf
           test -d "$(rustc --print sysroot)/lib/rustlib/src/rust/library"
@@ -103,7 +116,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           default: true
-          buildtargets: esp32s3
+          buildtargets: esp32,esp32s2,esp32s3
           ldproxy: false
           version: 1.100.0.0
       - name: Enable caching

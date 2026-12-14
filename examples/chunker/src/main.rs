@@ -15,13 +15,13 @@ use example_common::{print, println};
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
-static POTION: Model = model!("../common/model");
+static USEM: Model = model!("../common/model", encoding = "int8-row");
 
 #[main]
 fn main() -> ! {
     let mut input = board::init_serial();
-    let knowledge = manual::index(POTION);
-    let agent = Agent::new(POTION, &knowledge).expect("the store is embedded with POTION");
+    let knowledge = manual::index(USEM);
+    let agent = Agent::new(USEM, &knowledge).expect("the store is embedded with usem-500k-en");
 
     println!(
         "Indexed {count} passages of the SQLite guide. Try: {query}",

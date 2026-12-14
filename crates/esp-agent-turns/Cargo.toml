@@ -27,6 +27,7 @@ esp-agent-patterns = { workspace = true }
 esp-agent-turns-macros = { workspace = true }
 
 [dev-dependencies]
+esp-agent-model = { workspace = true, features = ["int8"] }
 serde_json = { workspace = true }
 
 [lints.clippy]

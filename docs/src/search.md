@@ -4,11 +4,11 @@ Semantic search finds the stored texts closest in meaning to a query. The
 firmware embeds the texts, embeds the query, and ranks the results on the chip.
 
 Search is behind the `search` [feature flag](crates.md#feature-flags) of
-`esp-agent`, which is on by default:
+`esp-agent`, which is on by default. Enable `int8` for the µSEM model used below.
 
 ```toml
 [dependencies]
-esp-agent = "0.7"
+esp-agent = { version = "0.8", features = ["int8"] }
 ```
 
 ## What it is good for
@@ -21,8 +21,8 @@ esp-agent = "0.7"
 Each search scans the whole index, so search cost grows with the number of
 entries. Start with a corpus on the order of hundreds of entries and measure
 latency and heap use on your board. The static models mean-pool token vectors,
-so word order is lost. The [models in this guide](models.md) are for English
-text.
+so word order is lost. Choose a [model](models.md) that supports the language
+of your texts and queries.
 
 ## Two levels
 
@@ -98,11 +98,11 @@ higher than every entry it accepts. When nothing qualifies, the result is empty:
 the search never falls back to entries outside the filter. The closure can
 capture the state of the device.
 
-Use the imports and `POTION` model from the [quick start](index.md). Revision
+Use the imports and `USEM` model from the [quick start](index.md). Revision
 2 has its own reset instructions. Revision 3 has no matching manual.
 
 ```rust
-{{#include ../../crates/esp-agent/tests/potion.rs:manual_lookup}}
+{{#include ../../crates/esp-agent/tests/default_model.rs:manual_lookup}}
 ```
 
 ### Context hints
@@ -115,7 +115,7 @@ never adds an entry the filter rejected. Here error 9 puts the cable check
 first for revision 2.
 
 ```rust
-{{#include ../../crates/esp-agent/tests/potion.rs:manual_hint}}
+{{#include ../../crates/esp-agent/tests/default_model.rs:manual_hint}}
 ```
 
 ### Look up one chapter of a manual
@@ -130,7 +130,7 @@ a chapter with no passages returns no hits.
 
 ## Example with the semantic search console
 
-The example embeds Potion 2M and searches this corpus.
+The example embeds `usem-500k-en` and searches this corpus.
 
 ```rust
 {{#include ../../examples/common/src/corpus.rs}}
@@ -153,15 +153,21 @@ From the repository root, run the command for your board.
 
 ```sh
 just run_s3
-# ESP32-S31, ESP32-C5, ESP32-C6, or ESP32-P4
+# ESP32-S31, ESP32-C5, ESP32-C6, ESP32-P4, ESP32, ESP32-S2, ESP32-C2, ESP32-C3, ESP32-C61, or ESP32-H2
 just run_s31
 just run_c5
 just run_c6
 just run_p4
+just run_esp32
+just run_s2
+just run_c2
+just run_c3
+just run_c61
+just run_h2
 ```
 
 ```text
-potion ready: 29528 tokens x 64 dims, table 7382 KiB in flash
+model ready: 8000 tokens x 64 dims, int8-row table in flash
 indexed 8 sentences
 
 Indexed sentences:
@@ -171,9 +177,9 @@ Indexed sentences:
 
 > Where do I type the Wi-Fi password?
 <timing> us
-  1. [0.810] Enter the Wi-Fi network name and password in the provisioning menu.
-  2. [0.172] Connect the display data line to GPIO 21 and the clock line to GPIO 22.
-  3. [0.131] After a crash, the firmware saves a core dump to flash for later analysis.
+  1. [0.853] Enter the Wi-Fi network name and password in the provisioning menu.
+  2. [0.168] Connect the display data line to GPIO 21 and the clock line to GPIO 22.
+  3. [0.122] After a crash, the firmware saves a core dump to flash for later analysis.
 
 >
 ```

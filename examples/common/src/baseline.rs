@@ -96,7 +96,25 @@ pub struct ModelSpec {
     pub tokenizer_sha256: &'static str,
 }
 
-/// The reference model: every budget of the baseline qualifies it only.
+/// The default model and the reference model: every budget of the baseline qualifies it only.
+pub const USEM_500K_EN: ModelSpec = ModelSpec {
+    name: "usem-500k-en",
+    repository: "veeso/usem-500k-en",
+    revision: "5f7084f9c9dbd1a129d7f086108503982c73e395",
+    model_sha256: "79e843496690c9266f675bdf59809e07b0615fb1fed72c4170a781f52c498312",
+    tokenizer_sha256: "8bfe89452fb3571bb8735c1ea2e211e947aa1908c6d28b348d881998a0da40f6",
+};
+
+/// The English µSEM model with 1M parameters.
+pub const USEM_1M_EN: ModelSpec = ModelSpec {
+    name: "usem-1m-en",
+    repository: "veeso/usem-1m-en",
+    revision: "ede5906bed07b15e93e86f1744109de7b9b4cb7c",
+    model_sha256: "dc4dfcabc402d0170af9f3bee66481e0c39543f922626e96be6f90d57b4bb767",
+    tokenizer_sha256: "6c89a74edc7fa1777ca0f839a9531c6442e1c3a5ebe8080b27b9d49d21f31416",
+};
+
+/// The potion static embedding model with 2M parameters.
 pub const POTION_BASE_2M: ModelSpec = ModelSpec {
     name: "potion-base-2M",
     repository: "minishlab/potion-base-2M",
@@ -123,8 +141,10 @@ pub const POTION_BASE_4M: ModelSpec = ModelSpec {
     tokenizer_sha256: "e67e803f624fb4d67dea1c730d06e1067e1b14d830e2c2202569e3ef0f70bb50",
 };
 
-/// Every supported model, the reference potion-base-2M first.
-pub const MODELS: [ModelSpec; 3] = [
+/// Every supported model, the default and reference usem-500k-en first.
+pub const MODELS: [ModelSpec; 5] = [
+    USEM_500K_EN,
+    USEM_1M_EN,
     POTION_BASE_2M,
     PUBMEDBERT_BASE_EMBEDDINGS_2M,
     POTION_BASE_4M,

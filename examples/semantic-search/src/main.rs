@@ -26,9 +26,9 @@ extern crate alloc;
 // For more information see: <https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-reference/system/app_image_format.html#application-description>
 esp_bootloader_esp_idf::esp_app_desc!();
 
-/// The potion-2M static embedding model, embedded in the firmware image and read in place
+/// The usem-500k-en static embedding model, embedded in the firmware image and read in place
 /// from flash. The path is relative to this crate.
-static POTION: Model = esp_agent::model::model!("../common/model");
+static USEM: Model = esp_agent::model::model!("../common/model", encoding = "int8-row");
 
 #[allow(
     clippy::large_stack_frames,
@@ -42,18 +42,18 @@ fn main() -> ! {
     let mut input = board::init_serial();
 
     // Building the embedder copies nothing: the model stays in flash.
-    let embedder = Embedder::new(POTION);
+    let embedder = Embedder::new(USEM);
     info!(
-        "potion ready: {vocab_size} tokens x {dim} dims, table {kib} KiB in flash",
-        vocab_size = POTION.vocab_size(),
-        dim = POTION.dim(),
-        kib = POTION.vocab_size() * POTION.dim() * size_of::<f32>() / 1024
+        "model ready: {vocab_size} tokens x {dim} dims, {encoding} table in flash",
+        vocab_size = USEM.vocab_size(),
+        dim = USEM.dim(),
+        encoding = USEM.encoding()
     );
 
     // ANCHOR: search_setup
     let mut knowledge = Knowledge::with_capacity(embedder, CORPUS.len());
     knowledge.extend(CORPUS.map(|text| (text, ())));
-    let agent = Agent::new(POTION, &knowledge).expect("the corpus is embedded with POTION");
+    let agent = Agent::new(USEM, &knowledge).expect("the corpus is embedded with usem-500k-en");
     // ANCHOR_END: search_setup
     info!("indexed {count} sentences", count = CORPUS.len());
 

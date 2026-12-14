@@ -10,13 +10,60 @@ rust-version.workspace = true
 description = "Board setup, serial console, and sample data shared by the example firmware"
 
 [features]
-esp32c5 = ["esp-alloc/esp32c5", "esp-hal/esp32c5", "esp-hal/unstable"]
-esp32c6 = ["esp-alloc/esp32c6", "esp-hal/esp32c6", "esp-hal/unstable"]
-esp32p4 = ["esp-alloc/esp32p4", "esp-hal/esp32p4", "esp-hal/unstable"]
-esp32s3 = ["esp-alloc/esp32s3", "esp-hal/esp32s3", "esp-hal/unstable"]
-esp32s31 = ["esp-alloc/esp32s31", "esp-hal/esp32s31", "esp-hal/unstable"]
+esp32 = ["esp-alloc/esp32", "esp-hal/esp32", "esp-hal/unstable"]
+esp32c2 = ["esp-alloc/esp32c2", "esp-hal/esp32c2", "esp-hal/unstable"]
+esp32c3 = [
+  "esp-alloc/esp32c3",
+  "esp-hal/esp32c3",
+  "esp-hal/unstable",
+  "usb-serial-jtag",
+]
+esp32c5 = [
+  "esp-alloc/esp32c5",
+  "esp-hal/esp32c5",
+  "esp-hal/unstable",
+  "usb-serial-jtag",
+]
+esp32c6 = [
+  "esp-alloc/esp32c6",
+  "esp-hal/esp32c6",
+  "esp-hal/unstable",
+  "usb-serial-jtag",
+]
+esp32c61 = [
+  "esp-alloc/esp32c61",
+  "esp-hal/esp32c61",
+  "esp-hal/unstable",
+  "usb-serial-jtag",
+]
+esp32h2 = [
+  "esp-alloc/esp32h2",
+  "esp-hal/esp32h2",
+  "esp-hal/unstable",
+  "usb-serial-jtag",
+]
+esp32p4 = [
+  "esp-alloc/esp32p4",
+  "esp-hal/esp32p4",
+  "esp-hal/unstable",
+  "usb-serial-jtag",
+]
+esp32s2 = ["esp-alloc/esp32s2", "esp-hal/esp32s2", "esp-hal/unstable"]
+esp32s3 = [
+  "esp-alloc/esp32s3",
+  "esp-hal/esp32s3",
+  "esp-hal/unstable",
+  "usb-serial-jtag",
+]
+esp32s31 = [
+  "esp-alloc/esp32s31",
+  "esp-hal/esp32s31",
+  "esp-hal/unstable",
+  "usb-serial-jtag",
+]
 measure = ["esp-alloc/alloc-hooks", "esp-alloc/internal-heap-stats"]
 search = ["esp-agent/search"]
+usb-serial-jtag = []
 
 [dependencies]
 critical-section = { workspace = true }

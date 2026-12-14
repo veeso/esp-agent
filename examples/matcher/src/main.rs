@@ -13,13 +13,13 @@ mod routes;
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
-static POTION: Model = model!("../common/model");
+static USEM: Model = model!("../common/model", encoding = "int8-row");
 
 #[main]
 fn main() -> ! {
     let mut input = board::init_serial();
     // ANCHOR: classifier_setup
-    let embedder = Embedder::new(POTION);
+    let embedder = Embedder::new(USEM);
     let classifier =
         routes::route_classifier(&embedder).expect("route examples fit the default limits");
     // ANCHOR_END: classifier_setup

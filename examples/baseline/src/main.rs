@@ -18,8 +18,11 @@ use esp_hal::clock::CpuClock;
 use esp_hal::delay::Delay;
 use esp_hal::main;
 use esp_hal::time::Instant;
-use example_common::baseline::{ModelSpec, SEARCH_CASES, TURN_CASES, search_passes, turn_passes};
-use example_common::corpus::{CORPUS, TOP_K};
+#[cfg(not(feature = "usem-edition"))]
+use example_common::baseline::ModelSpec;
+use example_common::baseline::{SEARCH_CASES, TURN_CASES, search_passes, turn_passes};
+use example_common::corpus::TOP_K;
+use example_common::search_workload::SearchWorkload;
 use example_common::{board, console, measure, println};
 
 use crate::console::SubmittedLine;
@@ -50,18 +53,26 @@ at_most_one_model!(
     "potion-2m",
     "potion-4m",
     "pubmedbert-2m",
+    "usem-1m-en",
+    "usem-500k-en",
     "usem-d64-f16",
     "usem-d64-f32",
     "usem-d64-int8-row",
-    "usem-d64-int8-table"
+    "usem-d64-int8-table",
+    "usem-edition"
 );
 
 /// The static embedding model of this build, embedded in the firmware image and read in
 /// place from flash. The path is relative to this crate.
+#[cfg(feature = "potion-2m")]
+static MODEL: Model = esp_agent::model::model!("../common/models/potion-base-2M");
 #[cfg(feature = "potion-4m")]
 static MODEL: Model = esp_agent::model::model!("../common/models/potion-base-4M");
 #[cfg(feature = "pubmedbert-2m")]
 static MODEL: Model = esp_agent::model::model!("../common/models/pubmedbert-base-embeddings-2M");
+#[cfg(feature = "usem-1m-en")]
+static MODEL: Model =
+    esp_agent::model::model!("../common/models/usem-1m-en", encoding = "int8-row");
 #[cfg(feature = "usem-d64-f16")]
 static MODEL: Model =
     esp_agent::model::model!("../common/models/usem-lab/reference", encoding = "f16");
@@ -76,20 +87,27 @@ static MODEL: Model = esp_agent::model::model!(
     encoding = "int8-table"
 );
 #[cfg(not(any(
+    feature = "potion-2m",
     feature = "potion-4m",
     feature = "pubmedbert-2m",
+    feature = "usem-1m-en",
     feature = "usem-d64-f16",
     feature = "usem-d64-f32",
     feature = "usem-d64-int8-row",
-    feature = "usem-d64-int8-table"
+    feature = "usem-d64-int8-table",
+    feature = "usem-edition"
 )))]
-static MODEL: Model = esp_agent::model::model!("../common/model");
+static MODEL: Model = esp_agent::model::model!("../common/model", encoding = "int8-row");
 
 /// The name, revision, and checksums of [`MODEL`].
+#[cfg(feature = "potion-2m")]
+const SPEC: ModelSpec = example_common::baseline::POTION_BASE_2M;
 #[cfg(feature = "potion-4m")]
 const SPEC: ModelSpec = example_common::baseline::POTION_BASE_4M;
 #[cfg(feature = "pubmedbert-2m")]
 const SPEC: ModelSpec = example_common::baseline::PUBMEDBERT_BASE_EMBEDDINGS_2M;
+#[cfg(feature = "usem-1m-en")]
+const SPEC: ModelSpec = example_common::baseline::USEM_1M_EN;
 /// The research reference that every µSEM encoding is built from. It is not one of the
 /// supported models, so it is described here.
 #[cfg(any(
@@ -106,14 +124,35 @@ const SPEC: ModelSpec = ModelSpec {
     tokenizer_sha256: "eb2851b9eb7b73b2194d5bc2866762a2d8d8b1c745491c5d870cd92b4e5d083c",
 };
 #[cfg(not(any(
+    feature = "potion-2m",
     feature = "potion-4m",
     feature = "pubmedbert-2m",
+    feature = "usem-1m-en",
     feature = "usem-d64-f16",
     feature = "usem-d64-f32",
     feature = "usem-d64-int8-row",
-    feature = "usem-d64-int8-table"
+    feature = "usem-d64-int8-table",
+    feature = "usem-edition"
 )))]
-const SPEC: ModelSpec = example_common::baseline::POTION_BASE_2M;
+const SPEC: ModelSpec = example_common::baseline::USEM_500K_EN;
+
+/// Model name and revision shown in the report.
+#[cfg(feature = "usem-edition")]
+const MODEL_NAME: &str = env!("ESP_AGENT_EDITION_MODEL");
+#[cfg(feature = "usem-edition")]
+const MODEL_REVISION: &str = env!("ESP_AGENT_EDITION_REVISION");
+#[cfg(not(feature = "usem-edition"))]
+const MODEL_NAME: &str = SPEC.name;
+#[cfg(not(feature = "usem-edition"))]
+const MODEL_REVISION: &str = SPEC.revision;
+
+#[cfg(feature = "usem-edition")]
+static SEARCH: SearchWorkload<'static> = SearchWorkload::translated(&include!(concat!(
+    env!("OUT_DIR"),
+    "/baseline_translations.rs"
+)));
+#[cfg(not(feature = "usem-edition"))]
+static SEARCH: SearchWorkload<'static> = example_common::search_workload::ENGLISH_SEARCH;
 
 /// The model feature of this build, if any.
 const MODEL_FEATURE: &str = if cfg!(feature = "potion-2m") {
@@ -122,6 +161,10 @@ const MODEL_FEATURE: &str = if cfg!(feature = "potion-2m") {
     ", potion-4m"
 } else if cfg!(feature = "pubmedbert-2m") {
     ", pubmedbert-2m"
+} else if cfg!(feature = "usem-1m-en") {
+    ", usem-1m-en"
+} else if cfg!(feature = "usem-500k-en") {
+    ", usem-500k-en"
 } else if cfg!(feature = "usem-d64-f16") {
     ", usem-d64-f16"
 } else if cfg!(feature = "usem-d64-f32") {
@@ -130,6 +173,8 @@ const MODEL_FEATURE: &str = if cfg!(feature = "potion-2m") {
     ", usem-d64-int8-row"
 } else if cfg!(feature = "usem-d64-int8-table") {
     ", usem-d64-int8-table"
+} else if cfg!(feature = "usem-edition") {
+    ", usem-edition"
 } else {
     ""
 };
@@ -145,10 +190,22 @@ const CHIP: &str = if cfg!(feature = "esp32s3") {
     "ESP32-S3"
 } else if cfg!(feature = "esp32s31") {
     "ESP32-S31"
+} else if cfg!(feature = "esp32") {
+    "ESP32"
+} else if cfg!(feature = "esp32c2") {
+    "ESP32-C2"
+} else if cfg!(feature = "esp32c3") {
+    "ESP32-C3"
 } else if cfg!(feature = "esp32c5") {
     "ESP32-C5"
 } else if cfg!(feature = "esp32c6") {
     "ESP32-C6"
+} else if cfg!(feature = "esp32c61") {
+    "ESP32-C61"
+} else if cfg!(feature = "esp32h2") {
+    "ESP32-H2"
+} else if cfg!(feature = "esp32s2") {
+    "ESP32-S2"
 } else {
     "ESP32-P4"
 };
@@ -207,9 +264,10 @@ fn search_pass<'a>(
     let mut pass = Pass::default();
     let allocations = measure::allocations();
     for (position, case) in SEARCH_CASES.iter().enumerate() {
+        let query = SEARCH.queries[position];
         let start = Instant::now();
         agent.search(
-            SearchQuery::new(case.query, TOP_K)
+            SearchQuery::new(query, TOP_K)
                 .scratch(scratch)
                 .context_hits(hits),
         );
@@ -233,11 +291,11 @@ fn search_pass<'a>(
     clippy::large_stack_frames,
     reason = "each case builds its own conversation, and the board report measures the stack used"
 )]
-fn turn_pass(verdicts: &mut [bool; TURN_CASES.len()]) -> Pass {
+fn turn_pass(model: Model, verdicts: &mut [bool; TURN_CASES.len()]) -> Pass {
     let mut pass = Pass::default();
     let mut first_line = true;
     for (position, case) in TURN_CASES.iter().enumerate() {
-        let mut conversation = Conversation::builder(Embedder::new(MODEL))
+        let mut conversation = Conversation::builder(Embedder::new(model))
             .context(CONTEXT_TARGETS)
             .build();
         let mut home = Home::new();
@@ -276,12 +334,21 @@ fn main() -> ! {
     let _input = board::init_serial();
     measure::paint_stack();
 
-    let embedder = Embedder::new(MODEL);
+    #[cfg(feature = "usem-edition")]
+    let model = Model::from_bytes(include_bytes!(concat!(
+        env!("ESP_AGENT_EDITION_DIR"),
+        "/packed.bin"
+    )))
+    .expect("load the verified edition image");
+    #[cfg(not(feature = "usem-edition"))]
+    let model = MODEL;
+
+    let embedder = Embedder::new(model);
     let heap_before = measure::heap_used();
-    let mut knowledge = Knowledge::with_capacity(embedder, CORPUS.len());
-    knowledge.extend(CORPUS.map(|text| (text, ())));
+    let mut knowledge = Knowledge::with_capacity(embedder, SEARCH.corpus.len());
+    knowledge.extend(SEARCH.corpus.map(|text| (text, ())));
     let index_bytes = measure::heap_used() - heap_before;
-    let agent = Agent::new(MODEL, &knowledge).expect("the corpus is embedded with the model");
+    let agent = Agent::new(model, &knowledge).expect("the corpus is embedded with the model");
 
     // The scratch buffers and the hit vector are created before the first pass, which warms them.
     let heap_before = measure::heap_used();
@@ -299,7 +366,9 @@ fn main() -> ! {
         });
 
     let turn_lines = TURN_CASES.iter().map(|case| case.lines.len() as u64).sum();
-    let turns = Workload::<{ TURN_CASES.len() }>::measure(turn_lines, turn_pass);
+    let turns = Workload::<{ TURN_CASES.len() }>::measure(turn_lines, |verdicts| {
+        turn_pass(model, verdicts)
+    });
 
     let config = embedder.config();
     println!();
@@ -322,9 +391,11 @@ fn main() -> ! {
         "Features",
         format_args!("{CHIP}, esp-agent/turns, example-common/measure{MODEL_FEATURE}"),
     );
-    row("Model", SPEC.name);
-    row("Model revision", SPEC.revision);
-    row("Model encoding", MODEL.encoding());
+    row("Model", MODEL_NAME);
+    row("Model revision", MODEL_REVISION);
+    row("Model encoding", model.encoding());
+    #[cfg(feature = "usem-edition")]
+    row("Search fixture", env!("ESP_AGENT_EDITION_FIXTURE"));
     row("max_length", config.max_length);
     row("normalize", config.normalize);
 

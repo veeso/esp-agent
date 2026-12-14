@@ -17,8 +17,8 @@ dependencies to the firmware manifest. No library feature flags are required.
 
 ```toml
 [dependencies]
-esp-agent-model = "0.7"
-esp-agent-retrieval = "0.7"
+esp-agent-model = "0.8"
+esp-agent-retrieval = "0.8"
 ```
 
 ```rust

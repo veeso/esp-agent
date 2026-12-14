@@ -35,9 +35,39 @@ clippy_c6 args="": download_test_model
 clippy_p4 args="": download_test_model
   cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-pack --exclude {{ s3_only_package }} {{ p4_flags }} {{ args }}
 
+# Run Clippy for the ESP32.
+[group('code-check')]
+clippy_esp32 args="": download_test_model
+  cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-pack --exclude {{ s3_only_package }} {{ esp32_flags }} {{ args }}
+
+# Run Clippy for the ESP32-S2.
+[group('code-check')]
+clippy_s2 args="": download_test_model
+  cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-pack --exclude {{ s3_only_package }} {{ s2_flags }} {{ args }}
+
+# Run Clippy for the ESP32-C2.
+[group('code-check')]
+clippy_c2 args="": download_test_model
+  cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-pack --exclude {{ s3_only_package }} {{ c2_flags }} {{ args }}
+
+# Run Clippy for the ESP32-C3.
+[group('code-check')]
+clippy_c3 args="": download_test_model
+  cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-pack --exclude {{ s3_only_package }} {{ c3_flags }} {{ args }}
+
+# Run Clippy for the ESP32-C61.
+[group('code-check')]
+clippy_c61 args="": download_test_model
+  cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-pack --exclude {{ s3_only_package }} {{ c61_flags }} {{ args }}
+
+# Run Clippy for the ESP32-H2.
+[group('code-check')]
+clippy_h2 args="": download_test_model
+  cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-pack --exclude {{ s3_only_package }} {{ h2_flags }} {{ args }}
+
 # Run Clippy for every supported chip.
 [group('code-check')]
-clippy args="": (clippy_s3 args) (clippy_s31 args) (clippy_c5 args) (clippy_c6 args) (clippy_p4 args)
+clippy args="": (clippy_s3 args) (clippy_s31 args) (clippy_c5 args) (clippy_c6 args) (clippy_p4 args) (clippy_esp32 args) (clippy_s2 args) (clippy_c2 args) (clippy_c3 args) (clippy_c61 args) (clippy_h2 args)
 
 # Facade feature sets the feature checks cover: minimal, default, turns-only, chunker-only, classifier-only, search with turns, all layers, and the table encodings alone and with every layer.
 [private]
@@ -73,9 +103,33 @@ clippy_features_c6 args="": (_clippy_features "cargo" ("--lib " + c6_target) arg
 [group('code-check')]
 clippy_features_p4 args="": (_clippy_features "cargo" ("--lib " + p4_target) args)
 
+# Run Clippy for each facade feature set for the ESP32.
+[group('code-check')]
+clippy_features_esp32 args="": (_clippy_features "cargo" ("--lib " + esp32_target) args)
+
+# Run Clippy for each facade feature set for the ESP32-S2.
+[group('code-check')]
+clippy_features_s2 args="": (_clippy_features "cargo" ("--lib " + s2_target) args)
+
+# Run Clippy for each facade feature set for the ESP32-C2.
+[group('code-check')]
+clippy_features_c2 args="": (_clippy_features "cargo" ("--lib " + c2_target) args)
+
+# Run Clippy for each facade feature set for the ESP32-C3.
+[group('code-check')]
+clippy_features_c3 args="": (_clippy_features "cargo" ("--lib " + c3_target) args)
+
+# Run Clippy for each facade feature set for the ESP32-C61.
+[group('code-check')]
+clippy_features_c61 args="": (_clippy_features "cargo" ("--lib " + c61_target) args)
+
+# Run Clippy for each facade feature set for the ESP32-H2.
+[group('code-check')]
+clippy_features_h2 args="": (_clippy_features "cargo" ("--lib " + h2_target) args)
+
 # Run Clippy for each facade feature set on this computer and for every supported chip.
 [group('code-check')]
-clippy_features args="": (clippy_features_host args) (clippy_features_s3 args) (clippy_features_s31 args) (clippy_features_c5 args) (clippy_features_c6 args) (clippy_features_p4 args)
+clippy_features args="": (clippy_features_host args) (clippy_features_s3 args) (clippy_features_s31 args) (clippy_features_c5 args) (clippy_features_c6 args) (clippy_features_p4 args) (clippy_features_esp32 args) (clippy_features_s2 args) (clippy_features_c2 args) (clippy_features_c3 args) (clippy_features_c61 args) (clippy_features_h2 args)
 
 # Run Clippy for the benchmarks on this computer with the standard Rust toolchain.
 [group('code-check')]
@@ -112,9 +166,39 @@ doc_c6 args="":
 doc_p4 args="":
   RUSTDOCFLAGS="-D warnings" cargo doc --locked --release --no-deps --package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-model --package esp-agent-model-macros --package esp-agent-patterns --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros --features {{ library_features }} {{ p4_target }} {{ args }}
 
+# Build the library documentation for the ESP32 and deny warnings.
+[group('code-check')]
+doc_esp32 args="":
+  RUSTDOCFLAGS="-D warnings" cargo doc --locked --release --no-deps --package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-model --package esp-agent-model-macros --package esp-agent-patterns --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros --features {{ library_features }} {{ esp32_target }} {{ args }}
+
+# Build the library documentation for the ESP32-S2 and deny warnings.
+[group('code-check')]
+doc_s2 args="":
+  RUSTDOCFLAGS="-D warnings" cargo doc --locked --release --no-deps --package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-model --package esp-agent-model-macros --package esp-agent-patterns --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros --features {{ library_features }} {{ s2_target }} {{ args }}
+
+# Build the library documentation for the ESP32-C2 and deny warnings.
+[group('code-check')]
+doc_c2 args="":
+  RUSTDOCFLAGS="-D warnings" cargo doc --locked --release --no-deps --package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-model --package esp-agent-model-macros --package esp-agent-patterns --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros --features {{ library_features }} {{ c2_target }} {{ args }}
+
+# Build the library documentation for the ESP32-C3 and deny warnings.
+[group('code-check')]
+doc_c3 args="":
+  RUSTDOCFLAGS="-D warnings" cargo doc --locked --release --no-deps --package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-model --package esp-agent-model-macros --package esp-agent-patterns --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros --features {{ library_features }} {{ c3_target }} {{ args }}
+
+# Build the library documentation for the ESP32-C61 and deny warnings.
+[group('code-check')]
+doc_c61 args="":
+  RUSTDOCFLAGS="-D warnings" cargo doc --locked --release --no-deps --package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-model --package esp-agent-model-macros --package esp-agent-patterns --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros --features {{ library_features }} {{ c61_target }} {{ args }}
+
+# Build the library documentation for the ESP32-H2 and deny warnings.
+[group('code-check')]
+doc_h2 args="":
+  RUSTDOCFLAGS="-D warnings" cargo doc --locked --release --no-deps --package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-model --package esp-agent-model-macros --package esp-agent-patterns --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros --features {{ library_features }} {{ h2_target }} {{ args }}
+
 # Build the library documentation for every supported chip and deny warnings.
 [group('code-check')]
-doc args="": (doc_s3 args) (doc_s31 args) (doc_c5 args) (doc_c6 args) (doc_p4 args)
+doc args="": (doc_s3 args) (doc_s31 args) (doc_c5 args) (doc_c6 args) (doc_p4 args) (doc_esp32 args) (doc_s2 args) (doc_c2 args) (doc_c3 args) (doc_c61 args) (doc_h2 args)
 
 # Run the model tests without the `f16` and `int8` features, which cover the rejection of those tables.
 [group('code-check')]
