@@ -201,6 +201,8 @@ crate of its layer:
 The facade exports only capability modules at its top level. Each module
 re-exports its layer's items and takes its feature's name where one exists.
 Never add a `pub use` to the facade's crate root.
+Every module file opens with a `//!` guide that mirrors the matching sections of the
+crate-level guide, with a `rust,ignore` example of the capabilities the module exposes.
 
 Lower layers never depend on higher ones, and `esp-agent-retrieval` and
 `esp-agent-turns` never depend on each other. The facade only re-exports and

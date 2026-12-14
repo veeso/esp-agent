@@ -7,7 +7,7 @@ Guidance for coding agents working in `crates/esp-agent`.
 The facade that firmware depends on.
 
 - `src/lib.rs`: the crate-level guide and the `pub mod` declarations. One file per
-  module re-exports its layer: `src/model.rs` (`esp-agent-model`), `src/chunker.rs`
+  module re-exports its layer and holds that module's `//!` guide: `src/model.rs` (`esp-agent-model`), `src/chunker.rs`
   (`esp-agent-chunker`), `src/classifier.rs`
   (`esp-agent-classifier`), `src/search.rs` (`esp-agent-retrieval`), and `src/turns.rs`
   (`esp-agent-turns`). `src/turns.rs` also holds the hidden re-export of the turns
@@ -44,6 +44,12 @@ The facade that firmware depends on.
   of `esp-agent` read as one crate and `esp_agent::<module>::X` is the same type as
   the layer's `X`.
 - The crate root holds only modules: never re-export an item at the top level.
+- Open every module file with a `//!` guide that mirrors the matching sections of the
+  crate-level guide in `src/lib.rs`: the first sentence stays, the feature that enables
+  the module comes next, and one section per capability follows, each with a
+  `rust,ignore` example taken from the crate-level guide. Link to the items of the module
+  by name. Add the same guide to the file of every new module, and update it with the
+  crate-level guide when a capability changes.
 - Keep the guide in `src/lib.rs` in step with the book, and keep every
   intra-doc link resolving.
 - The crate's `readme` is the root `README.md`.

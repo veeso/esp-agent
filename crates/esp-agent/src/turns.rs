@@ -1,4 +1,121 @@
 //! Holds conversations and recognizes declared commands. Re-exports `esp-agent-turns`.
+//!
+//! This module needs the `turns` feature. A [`Conversation`] dispatches the commands it
+//! recognizes to a firmware-provided [`TurnHandler`], and keeps a bounded memory so that a
+//! later turn can refer to what an earlier one named.
+//!
+//! # Holding a conversation
+//!
+//! A [`Conversation`] owns an [`Embedder`](crate::model::Embedder) for ranking paraphrases of
+//! the commands. [`Conversation::builder`] with [`context`](ConversationBuilder::context) gives
+//! it a bounded memory. The handler parses commands and resolves targets in its catalog. The
+//! firmware must validate and authorize the action before carrying it out. The conversation
+//! can ask which target the user means, resolve the answer, and let a later command refer to a
+//! single remembered target. The second argument of [`turn`](Conversation::turn) sets the
+//! minimum similarity for accepting a command, and an exact command scores `1.0`. The result
+//! is a [`TurnOutcome`]:
+//!
+//! ```rust,ignore
+//! use esp_agent::model::Embedder;
+//! use esp_agent::turns::{Conversation, TurnOutcome};
+//!
+//! let mut conversation = Conversation::builder(Embedder::new(USEM)).context(2).build();
+//! match conversation.turn("Turn on the lamp", 0.20, &mut home) {
+//!     TurnOutcome::Clarify(choices) => ask_which(&choices),
+//!     TurnOutcome::Executed(done) => report(done),
+//!     _ => {}
+//! }
+//! ```
+//!
+//! Each clone of a conversation has its own memory.
+//!
+//! # Declaring devices and commands
+//!
+//! A handler can be written by hand, or declared. [`targets!`] builds a [`TargetCatalog`] of
+//! devices, the phrases that name them, and the replies that pick one out of a question.
+//! `#[derive(TurnCommands)]` turns `#[command("..")]` patterns on an action enum into
+//! [`TurnCommands::parse_command`]. [`TurnCommands::handler`] joins the two with a callback
+//! that runs the action on the firmware's devices:
+//!
+//! ```rust,ignore
+//! use esp_agent::turns::{TargetCatalog, TurnCommands, targets};
+//!
+//! static LAMPS: TargetCatalog = targets! {
+//!     device Desk = 1, "desk lamp" { replies ["desk", "desk one"]; }
+//!     device Floor = 2, "floor lamp" { replies ["floor", "floor one"]; }
+//!     choose "lamp" from [Desk, Floor];
+//!     group ["living room"] = [Desk, Floor];
+//! };
+//!
+//! #[derive(TurnCommands)]
+//! #[commands(previous = "it")]
+//! enum Action {
+//!     #[command("turn on {target}", "turn {target} on")]
+//!     TurnOn,
+//!     #[command("turn off {target}", "turn {target} off")]
+//!     TurnOff,
+//!     #[command("dim {target} to {level}%")]
+//!     SetBrightness { level: Percent },
+//! }
+//!
+//! let mut handler = Action::handler(&LAMPS, |action, ids| home.dispatch(action, ids));
+//! let outcome = conversation.turn("Dim it to 12%", 0.20, &mut handler);
+//! ```
+//!
+//! Devices that firmware learns after startup, from a scan or a coordinator, go into a
+//! [`DynamicTargetCatalog`] instead. Build each [`DynamicTarget`] with [`target!`], insert it,
+//! and pass the catalog to [`TurnCommands::handler`] exactly like a `targets!` catalog. The
+//! handler accepts any [`TargetLookup`].
+//!
+//! # Switching languages
+//!
+//! A device with a language setting can switch its commands at run time. [`vocabulary!`]
+//! declares the phrases of one language, including `previous` phrases such as the Italian
+//! "spegnila" that refer to the last target without naming it. Build the handler with
+//! [`CommandHandler::new`] and select the language between turns with
+//! [`CommandHandler::set_vocabulary`]. With turn memory enabled, the conversation remembers the
+//! desk lamp from the first successful turn and keeps it across the switch:
+//!
+//! ```rust,ignore
+//! use esp_agent::turns::{CommandHandler, TurnOutcome, Vocabulary, vocabulary};
+//!
+//! static ITALIAN: Vocabulary<Action> = vocabulary! {
+//!     Action::TurnOn => explicit ["accendi {target}"], previous ["accendila", "accendilo"];
+//!     Action::TurnOff => explicit ["spegni {target}"], previous ["spegnila", "spegnilo"];
+//! };
+//!
+//! let mut handler = CommandHandler::new(&LAMPS, Vocabulary::<Action>::derived(), |action, ids| {
+//!     home.dispatch(action, ids)
+//! });
+//! assert!(matches!(conversation.turn("Turn on desk lamp", 0.20, &mut handler), TurnOutcome::Executed(_)));
+//!
+//! handler.set_vocabulary(ITALIAN);
+//! // Dispatches TurnOff on the same desk lamp.
+//! assert!(matches!(conversation.turn("Spegnila", 0.20, &mut handler), TurnOutcome::Executed(_)));
+//! ```
+//!
+//! The phrases of a language can also arrive at run time, for example from a coordinator. A
+//! [`RuntimeVocabulary`] is built from strings, checks each one with the rules of
+//! [`vocabulary!`] within [`VocabularyLimits`], and returns a [`VocabularyError`] instead of
+//! aborting. `#[derive(TurnCommands)]` implements [`NamedActions`], so phrases name the
+//! variants directly:
+//!
+//! ```rust,ignore
+//! use esp_agent::turns::RuntimeVocabulary;
+//!
+//! let mut german = RuntimeVocabulary::<Action>::new();
+//! german.insert_explicit("TurnOff", "schalte {target} aus")?;
+//! german.insert_previous("TurnOff", "ausschalten")?;
+//! handler.set_vocabulary(german);
+//! ```
+//!
+//! The macros and the handler are independent. A handwritten [`TurnHandler`] can call
+//! [`Vocabulary::parse_turn`] or [`TurnCommands::parse_command`] from its `parse`, try input of
+//! its own after it, and use a catalog for the two lookups. That is the way to ask a question
+//! the conversation does not manage, such as the value a command is missing. Generated exact
+//! matchers borrow the input. Field conversions and handwritten parsers can allocate. Ranking
+//! allocates temporary buffers. Both macros check their declarations while the firmware
+//! compiles.
 
 /// Support items for the turn macros and `#[derive(TurnCommands)]`, which name this module
 /// when the firmware depends only on the facade. Not part of the public API.
