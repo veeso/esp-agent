@@ -1,8 +1,7 @@
 #![no_std]
 #![no_main]
 
-use esp_agent::model::{Embedder, Model, model};
-use esp_agent::ranking::Query;
+use esp_agent::{Agent, Model, Query, model};
 use esp_backtrace as _;
 use esp_hal::main;
 use example_common::board::{self, PROMPT};
@@ -13,15 +12,17 @@ mod faults;
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
+// ANCHOR: agent
 static USEM: Model = model!("../common/model", encoding = "int8-row");
+static AGENT: Agent = Agent::new(USEM);
+// ANCHOR_END: agent
 
 #[main]
 fn main() -> ! {
     let mut input = board::init_serial();
     // ANCHOR: classifier_setup
-    let embedder = Embedder::new(USEM);
     let classifier =
-        faults::fault_classifier(&embedder).expect("fault examples fit the default limits");
+        faults::fault_classifier(&AGENT).expect("fault examples fit the default limits");
     // ANCHOR_END: classifier_setup
     println!("Describe a technical fault, such as 'the bearing is making a strange noise'.");
     let mut editor = LineEditor::new();

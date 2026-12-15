@@ -15,7 +15,7 @@ The retrieval layer: storing texts by meaning and searching them.
 - Tokenizing, model loading, and embedding: `esp-agent-model`.
 - Rankings, queries, and the vector and BM25 indexes: `esp-agent-ranking`.
 - Conversation turns, catalogs, vocabularies, and spelling: `esp-agent-turns`.
-- Re-exports and the crate-level guide of the whole stack: `esp-agent`.
+- Re-exports, the `Agent` factory, and the crate-level guide of the whole stack: `esp-agent`.
 
 ## Dependencies
 

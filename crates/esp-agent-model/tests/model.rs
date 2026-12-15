@@ -101,3 +101,24 @@ fn same_as_tells_models_apart() {
     assert!(TINY_2D.same_as(&TINY_2D));
     assert!(!TINY_2D.same_as(&TINY_3D));
 }
+
+#[test]
+fn similarity_compares_two_texts_for_either_normalization() {
+    for normalize in [true, false] {
+        let mut embedder = Embedder::new(TINY_2D);
+        embedder.config_mut().normalize = normalize;
+        for (a, b, expected) in [
+            ("fox", "fox", 1.0),
+            ("hello", "fox", core::f32::consts::FRAC_1_SQRT_2),
+            ("hello", "world", 0.0),
+            ("hotdog", "hello", 0.0),
+            ("", "", 0.0),
+        ] {
+            let actual = embedder.similarity(a, b);
+            assert!(
+                (actual - expected).abs() < 1e-6,
+                "{a:?} and {b:?} scored {actual}, expected {expected} (normalize: {normalize})"
+            );
+        }
+    }
+}

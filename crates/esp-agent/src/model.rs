@@ -22,17 +22,25 @@
 //!
 //! # Embedding text
 //!
-//! An [`Embedder`] pairs a [`Model`] with an [`EmbedderConfig`] that can change at run time:
+//! An [`Embedder`] pairs a [`Model`] with an [`EmbedderConfig`]. The [`Agent`](crate::Agent)
+//! holds one: [`Agent::new`](crate::Agent::new) uses the default settings, and
+//! [`Agent::with_config`](crate::Agent::with_config) takes your own. `Embedder::new` and
+//! `Embedder::with_config` build one directly, and [`Embedder::config_mut`] changes its settings
+//! at run time:
 //!
 //! ```rust,ignore
-//! use esp_agent::model::{Embedder, Model, model};
+//! use esp_agent::{Agent, EmbedderConfig, Model, model};
 //!
 //! static USEM: Model = model!("model", encoding = "int8-row");
 //!
-//! let mut embedder = Embedder::new(USEM);
-//! embedder.config_mut().max_length = 128;
-//! let vector = embedder.embed("Replace the pump bearing when vibration rises above 7 millimeters per second.");
+//! let mut config = EmbedderConfig::default();
+//! config.max_length = 128;
+//! let agent = Agent::with_config(USEM, config);
+//! let vector = agent.embed("Replace the pump bearing when vibration rises above 7 millimeters per second.");
 //! ```
+//!
+//! [`Agent::embedder`](crate::Agent::embedder) gives the [`Embedder`] for scratch buffers,
+//! tokenization, and pooling, and [`Embedder::similarity`] compares two texts.
 //!
 //! [`cosine_similarity`] compares two vectors, and [`normalize`] scales one to unit length.
 //! A [`WordPieceTokenizer`] gives the [`Encoding`] of a text, which is its token IDs, for
@@ -48,6 +56,7 @@
 //! ```rust,ignore
 //! use esp_agent::model::Scratch;
 //!
+//! let embedder = agent.embedder();
 //! let mut scratch = Scratch::new();
 //! let mut vector = vec![0f32; embedder.dim()];
 //! loop {

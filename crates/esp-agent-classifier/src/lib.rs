@@ -9,7 +9,8 @@
 //!
 //! # Classifying text
 //!
-//! A [`SemanticClassifier`] borrows an [`Embedder`](esp_agent_model::Embedder). Each label
+//! A [`SemanticClassifier`] keeps its own copy of an [`Embedder`](esp_agent_model::Embedder),
+//! so it outlives the embedder it was built from. Each label
 //! gets a few example phrases, which the classifier embeds once when you add them. A query
 //! comes back as the labels closest in meaning, best first, with their scores:
 //!

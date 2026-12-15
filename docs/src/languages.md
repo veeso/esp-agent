@@ -57,7 +57,19 @@ sits next to “living room”.
 ## Switch during a conversation
 
 Start with the English vocabulary from `Vocabulary::derived()`. Call
-`set_vocabulary` on the handler between turns.
+`set_vocabulary` on the handler between turns. The conversation comes from the
+agent of the firmware:
+
+```rust
+use esp_agent::{Agent, Model, model};
+
+static MODEL: Model = model!("model");
+static AGENT: Agent = Agent::new(MODEL);
+
+let mut conversation = AGENT.conversation_builder().context(2).build();
+```
+
+The excerpt continues with the handler and the turns.
 
 ```rust
 {{#include ../../crates/esp-agent-turns/tests/vocabulary.rs:switch}}

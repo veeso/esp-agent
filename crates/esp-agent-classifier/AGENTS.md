@@ -21,7 +21,7 @@ ranking with a policy.
 - Vector and BM25 indexes, rankings, and fusion: `esp-agent-ranking`.
 - Stored-text search: `esp-agent-retrieval`.
 - Conversation turns, catalogs, vocabularies, and spelling: `esp-agent-turns`.
-- Re-exports and the crate-level guide of the whole stack: `esp-agent`.
+- Re-exports, the `Agent` factory, and the crate-level guide of the whole stack: `esp-agent`.
 
 ## Dependencies
 
@@ -37,6 +37,8 @@ supported chip.
 ## API rules
 
 - Every public item has canonical rustdoc.
+- A classifier owns a copy of its `Embedder`, so it has no lifetime parameter and outlives
+  the embedder it was built from. Its constructors take `&Embedder` and copy it.
 - Embed only through the public `Embedder` API and compare with
   `cosine_similarity`; rank through `rank_rows` of `esp-agent-ranking`, never build a
   second search engine.

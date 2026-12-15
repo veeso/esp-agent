@@ -2,8 +2,7 @@
 #![no_main]
 
 use esp_agent::classifier::MatchDecision;
-use esp_agent::model::{Embedder, Model, model};
-use esp_agent::ranking::Query;
+use esp_agent::{Agent, Model, Query, model};
 use esp_backtrace as _;
 use esp_hal::main;
 use example_common::board::{self, PROMPT};
@@ -14,15 +13,17 @@ mod routes;
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
+// ANCHOR: agent
 static USEM: Model = model!("../common/model", encoding = "int8-row");
+static AGENT: Agent = Agent::new(USEM);
+// ANCHOR_END: agent
 
 #[main]
 fn main() -> ! {
     let mut input = board::init_serial();
     // ANCHOR: classifier_setup
-    let embedder = Embedder::new(USEM);
     let classifier =
-        routes::route_classifier(&embedder).expect("route examples fit the default limits");
+        routes::route_classifier(&AGENT).expect("route examples fit the default limits");
     // ANCHOR_END: classifier_setup
     println!("Ask for diagnostics, a manual page, or a device action, such as 'turn on the pump'.");
     let mut editor = LineEditor::new();

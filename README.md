@@ -40,10 +40,11 @@ structured responses within resource budgets set by firmware.
   with a ranking, a strict filter, and a soft hint. See the
   [ranking guide](https://esp-agent.veeso.dev/ranking.html).
 
-The `esp-agent` facade always exposes the model layer as its `model` module,
-and stored-text search as its `search` module through the default `search`
-feature. Enable `turns` to add the `turns` module for conversations, or turn
-off default features to leave search out. You can
+The `esp-agent` facade always exposes the model layer as its `model` module
+and the `Agent` factory, which creates independent components from one
+configured model. It adds stored-text search as its `search` module through the
+default `search` feature. Enable `turns` to add the `turns` module for
+conversations, or turn off default features to leave search out. You can
 also depend directly on the layers you need. Retrieval, classification, and conversations share the ranking and
 model layers and can be used independently or together. See the [crate guide](https://esp-agent.veeso.dev/crates.html).
 
@@ -111,25 +112,41 @@ lists every setting.
 Then embed text from your firmware:
 
 ```rust
-use esp_agent::model::{Embedder, Model, model};
+use esp_agent::{Agent, EmbedderConfig, Model, model};
 
 static USEM: Model = model!("model", encoding = "int8-row");
 
-let mut embedder = Embedder::new(USEM);
-embedder.config_mut().max_length = 128;
-let vector = embedder.embed("Replace the pump bearing when vibration rises above 7 millimeters per second.");
+let mut config = EmbedderConfig::default();
+config.max_length = 128;
+let agent = Agent::with_config(USEM, config);
+let vector = agent.embed("Replace the pump bearing when vibration rises above 7 millimeters per second.");
 ```
+
+An `Agent` holds one configured model and creates independent components from it.
+It is a small `Copy` value, so firmware can keep it in a `static`. A component
+copies the settings of the agent and never borrows it, and every component
+refers to the same model data in flash. The direct constructors, such as
+`Corpus::new` and `SemanticClassifier::new`, stay available and return the same
+types. The agent does not route requests or keep memory: your firmware decides
+how to combine the components.
+
+| Factory method                 | Feature      | Direct constructor                                           |
+| ------------------------------ | ------------ | ------------------------------------------------------------ |
+| `agent.corpus()`               | `search`     | `Corpus::new`, `Corpus::with_capacity`                       |
+| `agent.classifier()`           | `classifier` | `SemanticClassifier::new`, `SemanticClassifier::with_limits` |
+| `agent.conversation()`         | `turns`      | `Conversation::new`                                          |
+| `agent.conversation_builder()` | `turns`      | `Conversation::builder`                                      |
+| `agent.chunker(config)`        | `chunker`    | `Chunker::new`                                               |
 
 Then store texts in a `Corpus` and search them with a `Query`:
 
 ```rust
-use esp_agent::model::{Embedder, Model, model};
-use esp_agent::ranking::Query;
-use esp_agent::search::Corpus;
+use esp_agent::{Agent, Model, Query, model};
 
 static USEM: Model = model!("model", encoding = "int8-row");
 
-let mut corpus = Corpus::new(Embedder::new(USEM));
+let agent = Agent::new(USEM);
+let mut corpus = agent.corpus();
 corpus.insert("The thermostat lowers the heating to 17 degrees at night.", 1);
 corpus.insert("A watchdog reset in the log means the main task stopped responding.", 2);
 let best = corpus.search(Query::new("What does a watchdog reset mean?"), 1).expect("a semantic search cannot fail");
@@ -151,7 +168,7 @@ with different settings.
 The filter excludes passages for other revisions before ranking. A missing
 revision returns no hits. A hint puts preferred eligible passages first.
 Within each group, hits rank by descending cosine similarity and ties keep
-insertion order. Using the same `USEM` model as above, look up the reset
+insertion order. Using the same agent as above, look up the reset
 instructions for revision 2 and check what happens for revision 3.
 
 ```rust
@@ -160,7 +177,7 @@ struct Manual {
     error: u16,
 }
 
-let mut manuals = Corpus::new(Embedder::new(USEM));
+let mut manuals = agent.corpus();
 manuals.insert("Press Reset.", Manual { revision: 1, error: 7 });
 manuals.insert("Hold Reset.", Manual { revision: 2, error: 7 });
 manuals.insert("Check the cable.", Manual { revision: 2, error: 9 });
@@ -183,9 +200,10 @@ hit reports the rank and score for each branch that kept it. Semantic search
 stays the default.
 
 ```rust
-use esp_agent::ranking::{LexicalConfig, LexicalIndex, Ranking};
+use esp_agent::Ranking;
+use esp_agent::ranking::{LexicalConfig, LexicalIndex};
 
-let mut manual = Corpus::new(Embedder::new(USEM)).with_lexical_index(LexicalConfig::default());
+let mut manual = agent.corpus().with_lexical_index(LexicalConfig::default());
 manual.insert("Error E43 indicates excessive water temperature.", 43);
 manual.insert("Error E42 indicates excessive motor temperature.", 42);
 let bytes = manual.lexical_index().map(LexicalIndex::heap_size);
@@ -206,9 +224,7 @@ phrases are in meaning to a query. It needs the `classifier` feature, and no
 document store or conversation.
 
 ```rust
-use esp_agent::classifier::SemanticClassifier;
-use esp_agent::model::Embedder;
-use esp_agent::ranking::Query;
+use esp_agent::{Agent, Query};
 
 #[derive(Clone, PartialEq, Eq)]
 enum Fault {
@@ -216,8 +232,8 @@ enum Fault {
     Electrical,
 }
 
-let embedder = Embedder::new(USEM);
-let mut classifier = SemanticClassifier::new(&embedder);
+let agent = Agent::new(USEM);
+let mut classifier = agent.classifier();
 classifier.add_examples(Fault::Mechanical, &["motor noise", "bearing vibration"])?;
 classifier.add_examples(Fault::Electrical, &["short circuit", "voltage drop"])?;
 let ranked = classifier.classify(Query::new("The bearing is making a strange noise"), 2)?;
@@ -237,6 +253,7 @@ matches one label, is ambiguous between close labels, or is unknown, and every d
 carries its evidence:
 
 ```rust
+use esp_agent::Query;
 use esp_agent::classifier::{MatchDecision, MatchPolicy};
 
 match classifier.decide(Query::new("turn on the pump"), &MatchPolicy::default())? {
@@ -262,20 +279,21 @@ on an ESP32-S3 with `just run_matcher`.
 A `Chunker` cuts a document into passages that fit a token budget. Every passage is an exact
 slice of the source, with its document ID, position, byte range, and an optional section tag.
 It needs the `chunker` feature, and no document store. Tokens are counted with the tokenizer
-of the embedder, unknown words included:
+of the embedder of the agent, unknown words included. `agent.chunker(config)` validates the
+configuration, as the direct constructor `Chunker::new` does:
 
 ```rust
-use esp_agent::chunker::{ChunkConfig, Chunker};
-use esp_agent::model::Embedder;
+use esp_agent::Agent;
+use esp_agent::chunker::ChunkConfig;
 
-let embedder = Embedder::new(USEM);
+let agent = Agent::new(USEM);
 let config = ChunkConfig::Recursive {
     min_tokens: 16,
     max_tokens: 96,
     overlap_tokens: 8,
     separators: &["\n\n", "\n", " "],
 };
-let chunker = Chunker::new(&embedder, config)?;
+let chunker = agent.chunker(config)?;
 let text = "Device log\nTemperature sensor connected.\n";
 for passage in chunker.split(1, text)? {
     assert_eq!(passage.text, &text[passage.metadata.range]);
@@ -287,10 +305,9 @@ that includes the overlap, and `min_tokens` is a preference. With both `chunker`
 `search`, index each passage and retrieve its original source bytes:
 
 ```rust
-use esp_agent::ranking::Query;
-use esp_agent::search::Corpus;
+use esp_agent::Query;
 
-let mut corpus = Corpus::new(embedder);
+let mut corpus = agent.corpus();
 for passage in chunker.split(1, text)? {
     corpus.insert(passage.text, passage.metadata);
 }
@@ -307,17 +324,17 @@ Run the
 ### Hold a conversation
 
 A `Conversation` dispatches recognized commands to a firmware handler and
-remembers what a follow-up refers to. Build it with an embedder and enable
-memory. Pass a `TurnHandler` that knows your devices to `Conversation::turn`.
+remembers what a follow-up refers to. Create it from the agent and enable
+memory with `agent.conversation_builder()`, as `Conversation::builder` does, or use
+`agent.conversation()` for a conversation without memory. Pass a `TurnHandler` that knows your devices to `Conversation::turn`.
 The conversation can then ask which device you mean, keep the choice, and
 resolve "it" in the next command.
 
 ```rust
-use esp_agent::model::Embedder;
-use esp_agent::ranking::Query;
-use esp_agent::turns::Conversation;
+use esp_agent::{Agent, Query};
 
-let mut conversation = Conversation::builder(Embedder::new(USEM)).context(2).build();
+let agent = Agent::new(USEM);
+let mut conversation = agent.conversation_builder().context(2).build();
 let outcome = conversation.turn(Query::new("Turn on the lamp"), 0.20, &mut home)?;
 ```
 
@@ -593,7 +610,7 @@ mkdir -p model &&
 ```
 
 Use `static USEM: Model = model!("model", encoding = "int8-row");` with
-`Embedder::new(USEM)` as shown in [Use it as a library](#use-it-as-a-library),
+`Agent::new(USEM)` as shown in [Use it as a library](#use-it-as-a-library),
 and enable the `int8` feature of `esp-agent`. Without the encoding the table
 takes four times the flash. The general-purpose and medical models use plain
 `model!("model")`. Check that the resulting image fits the application partition
@@ -608,20 +625,21 @@ guarantee it will fit. Rebuild any stored embeddings when you switch models.
 
 The library is split into layer crates, and `esp-agent` re-exports them all:
 
-| Crate                    | What it holds                                                                                                  |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------- |
-| `esp-agent-model`        | `Model`, the WordPiece tokenizer, `Embedder`, and `model!`                                                     |
-| `esp-agent-chunker`      | `Chunker`, `ChunkConfig`, `Passage`, and `Section` for splitting documents into passages                       |
-| `esp-agent-classifier`   | `SemanticClassifier`, `RankedLabel`, `MatchPolicy`, and `ClassifierLimits` for classification and routing      |
-| `esp-agent-ranking`      | `Ranking`, `Query`, `Index`, and `LexicalIndex`, the ranking that search, classification, and turns share      |
-| `esp-agent-retrieval`    | `Corpus` and `TextHit`, the stored-text search                                                                 |
-| `esp-agent-turns`        | `Conversation`, catalogs, vocabularies, `targets!`, `target!`, and `vocabulary!`                               |
-| `esp-agent`              | The facade: the `model`, `ranking`, `chunker`, `classifier`, `search`, and `turns` modules and the crate guide |
-| `esp-agent-model-macros` | The build-time helper of `model!`                                                                              |
-| `esp-agent-turns-macros` | Build-time helpers for the turn macros and the `TurnCommands` derive                                           |
-| `esp-agent-patterns`     | The command pattern rules the turn crates share                                                                |
-| `esp-agent-pack`         | The model compiler and the `esp-agent-pack` command                                                            |
+| Crate                    | What it holds                                                                                                                        |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `esp-agent-model`        | `Model`, the WordPiece tokenizer, `Embedder`, and `model!`                                                                           |
+| `esp-agent-chunker`      | `Chunker`, `ChunkConfig`, `Passage`, and `Section` for splitting documents into passages                                             |
+| `esp-agent-classifier`   | `SemanticClassifier`, `RankedLabel`, `MatchPolicy`, and `ClassifierLimits` for classification and routing                            |
+| `esp-agent-ranking`      | `Ranking`, `Query`, `Index`, and `LexicalIndex`, the ranking that search, classification, and turns share                            |
+| `esp-agent-retrieval`    | `Corpus` and `TextHit`, the stored-text search                                                                                       |
+| `esp-agent-turns`        | `Conversation`, catalogs, vocabularies, `targets!`, `target!`, and `vocabulary!`                                                     |
+| `esp-agent`              | The facade: the `Agent` factory, the `model`, `ranking`, `chunker`, `classifier`, `search`, and `turns` modules, and the crate guide |
+| `esp-agent-model-macros` | The build-time helper of `model!`                                                                                                    |
+| `esp-agent-turns-macros` | Build-time helpers for the turn macros and the `TurnCommands` derive                                                                 |
+| `esp-agent-patterns`     | The command pattern rules the turn crates share                                                                                      |
+| `esp-agent-pack`         | The model compiler and the `esp-agent-pack` command                                                                                  |
 
+- `crates/esp-agent/src/agent.rs` is `Agent`, which holds one `Embedder` and creates corpora, classifiers, conversations, and chunkers through the constructors of their layers.
 - `crates/esp-agent-model/src/lib.rs` defines the public `model!` macro. Its
   `compile_model!` helper in `crates/esp-agent-model-macros/` turns
   `tokenizer.json` into a sorted binary vocabulary and reads the shape of

@@ -107,6 +107,14 @@ impl Embedder {
         out
     }
 
+    /// Returns the cosine similarity of the embeddings of two texts.
+    ///
+    /// The result is `0.0` when either text has no known words.
+    #[must_use]
+    pub fn similarity(&self, a: &str, b: &str) -> f32 {
+        cosine_similarity(&self.embed(a), &self.embed(b))
+    }
+
     /// Embeds `text` into `out`, which must hold exactly [`dim`](Self::dim) floats.
     ///
     /// Text with no known tokens gives a zero vector.

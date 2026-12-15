@@ -6,9 +6,11 @@
 //!
 //! # Holding a conversation
 //!
-//! A [`Conversation`] owns an [`Embedder`](crate::model::Embedder) for ranking paraphrases of
-//! the commands. [`Conversation::builder`] with [`context`](ConversationBuilder::context) gives
-//! it a bounded memory. The handler parses commands and resolves targets in its catalog. The
+//! A [`Conversation`] keeps its own copy of the [`Embedder`](crate::model::Embedder) for ranking
+//! paraphrases of the commands. [`Agent::conversation`](crate::Agent::conversation) creates one
+//! without memory, and [`Agent::conversation_builder`](crate::Agent::conversation_builder) with
+//! [`context`](ConversationBuilder::context) gives it a bounded memory, as the direct
+//! constructors [`Conversation::new`] and [`Conversation::builder`] do. The handler parses commands and resolves targets in its catalog. The
 //! firmware must validate and authorize the action before carrying it out. The conversation
 //! can ask which target the user means, resolve the answer, and let a later command refer to a
 //! single remembered target. The second argument of [`turn`](Conversation::turn) sets the
@@ -16,11 +18,11 @@
 //! is a [`TurnOutcome`]:
 //!
 //! ```rust,ignore
-//! use esp_agent::model::Embedder;
-//! use esp_agent::turns::{Conversation, TurnOutcome};
-//! use esp_agent::ranking::Query;
+//! use esp_agent::turns::TurnOutcome;
+//! use esp_agent::{Agent, Query};
 //!
-//! let mut conversation = Conversation::builder(Embedder::new(USEM)).context(2).build();
+//! let agent = Agent::new(USEM);
+//! let mut conversation = agent.conversation_builder().context(2).build();
 //! match conversation.turn(Query::new("Turn on the lamp"), 0.20, &mut home)? {
 //!     TurnOutcome::Clarify(choices) => ask_which(&choices),
 //!     TurnOutcome::Executed(done) => report(done),

@@ -34,7 +34,7 @@ fn unknown<K>(decision: MatchDecision<K>) -> (UnknownReason, Evidence) {
     }
 }
 
-fn greetings(embedder: &Embedder) -> SemanticClassifier<'_, &'static str> {
+fn greetings(embedder: &Embedder) -> SemanticClassifier<&'static str> {
     let mut classifier = SemanticClassifier::new(embedder);
     classifier.add_examples("greeting", &["hello"]).unwrap();
     classifier.add_examples("animal", &["fox"]).unwrap();
