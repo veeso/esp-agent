@@ -11,7 +11,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use esp_agent::model::{Embedder, Model, Scratch};
-use esp_agent::search::{Agent, Hit, Knowledge, SearchQuery};
+use esp_agent::ranking::Query;
+use esp_agent::search::{Corpus, Hit, LexicalScratch};
 use esp_agent::turns::Conversation;
 use esp_backtrace as _;
 use esp_hal::clock::CpuClock;
@@ -255,13 +256,10 @@ impl<const N: usize> Workload<N> {
 }
 
 /// Runs every search case once and times only the searches.
-#[expect(
-    clippy::large_stack_frames,
-    reason = "the search query carries its strategy and lexical scratch, which adds a few dozen bytes"
-)]
 fn search_pass<'a>(
-    agent: &Agent<'a, ()>,
+    corpus: &'a Corpus<()>,
     scratch: &mut Scratch,
+    lexical: &mut LexicalScratch,
     hits: &mut Vec<Hit<'a, ()>>,
     verdicts: &mut [bool; SEARCH_CASES.len()],
 ) -> Pass {
@@ -270,12 +268,8 @@ fn search_pass<'a>(
     for (position, case) in SEARCH_CASES.iter().enumerate() {
         let query = SEARCH.queries[position];
         let start = Instant::now();
-        agent
-            .search(
-                SearchQuery::new(query, TOP_K)
-                    .scratch(scratch)
-                    .context_hits(hits),
-            )
+        corpus
+            .search_into(Query::new(query), TOP_K, scratch, lexical, hits)
             .expect("a semantic search cannot fail");
         let us = start.elapsed().as_micros();
         if position == 0 {
@@ -351,20 +345,20 @@ fn main() -> ! {
 
     let embedder = Embedder::new(model);
     let heap_before = measure::heap_used();
-    let mut knowledge = Knowledge::with_capacity(embedder, SEARCH.corpus.len());
-    knowledge.extend(SEARCH.corpus.map(|text| (text, ())));
+    let mut corpus = Corpus::with_capacity(embedder, SEARCH.corpus.len());
+    corpus.extend(SEARCH.corpus.map(|text| (text, ())));
     let index_bytes = measure::heap_used() - heap_before;
-    let agent = Agent::new(model, &knowledge).expect("the corpus is embedded with the model");
 
     // The scratch buffers and the hit vector are created before the first pass, which warms them.
     let heap_before = measure::heap_used();
     let mut scratch = Scratch::new();
+    let mut lexical = LexicalScratch::new();
     let mut hits = Vec::with_capacity(TOP_K);
     let mut first_search_pass = true;
     let mut scratch_bytes = 0;
     let search =
         Workload::<{ SEARCH_CASES.len() }>::measure(SEARCH_CASES.len() as u64, |verdicts| {
-            let pass = search_pass(&agent, &mut scratch, &mut hits, verdicts);
+            let pass = search_pass(&corpus, &mut scratch, &mut lexical, &mut hits, verdicts);
             if core::mem::take(&mut first_search_pass) {
                 scratch_bytes = measure::heap_used() - heap_before;
             }

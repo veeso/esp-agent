@@ -18,6 +18,7 @@ pub mod console;
 #[path = "../../../examples/common/src/corpus.rs"]
 pub mod corpus;
 pub mod exact_terms;
+mod exact_terms_data;
 #[doc(hidden)]
 #[expect(
     clippy::new_without_default,
@@ -29,6 +30,7 @@ pub mod quality;
 pub mod report;
 #[path = "../../../examples/common/src/search_workload.rs"]
 pub mod search_workload;
+pub mod shared_ranking;
 
 use std::time::Duration;
 

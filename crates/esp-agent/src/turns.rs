@@ -18,9 +18,10 @@
 //! ```rust,ignore
 //! use esp_agent::model::Embedder;
 //! use esp_agent::turns::{Conversation, TurnOutcome};
+//! use esp_agent::ranking::Query;
 //!
 //! let mut conversation = Conversation::builder(Embedder::new(USEM)).context(2).build();
-//! match conversation.turn("Turn on the lamp", 0.20, &mut home) {
+//! match conversation.turn(Query::new("Turn on the lamp"), 0.20, &mut home)? {
 //!     TurnOutcome::Clarify(choices) => ask_which(&choices),
 //!     TurnOutcome::Executed(done) => report(done),
 //!     _ => {}
@@ -59,7 +60,7 @@
 //! }
 //!
 //! let mut handler = Action::handler(&LAMPS, |action, ids| home.dispatch(action, ids));
-//! let outcome = conversation.turn("Dim it to 12%", 0.20, &mut handler);
+//! let outcome = conversation.turn(Query::new("Dim it to 12%"), 0.20, &mut handler)?;
 //! ```
 //!
 //! Devices that firmware learns after startup, from a scan or a coordinator, go into a
@@ -87,11 +88,11 @@
 //! let mut handler = CommandHandler::new(&LAMPS, Vocabulary::<Action>::derived(), |action, ids| {
 //!     home.dispatch(action, ids)
 //! });
-//! assert!(matches!(conversation.turn("Turn on desk lamp", 0.20, &mut handler), TurnOutcome::Executed(_)));
+//! assert!(matches!(conversation.turn(Query::new("Turn on desk lamp"), 0.20, &mut handler)?, TurnOutcome::Executed(_)));
 //!
 //! handler.set_vocabulary(ITALIAN);
 //! // Dispatches TurnOff on the same desk lamp.
-//! assert!(matches!(conversation.turn("Spegnila", 0.20, &mut handler), TurnOutcome::Executed(_)));
+//! assert!(matches!(conversation.turn(Query::new("Spegnila"), 0.20, &mut handler)?, TurnOutcome::Executed(_)));
 //! ```
 //!
 //! The phrases of a language can also arrive at run time, for example from a coordinator. A
@@ -109,6 +110,36 @@
 //! handler.set_vocabulary(german);
 //! ```
 //!
+//! A turn ranks the command phrases with the [`Query`](crate::ranking::Query) it receives. The default
+//! ranks by meaning. `CommandHandler::with_lexical_index` keeps BM25 postings of the
+//! phrases, so a turn can also rank by exact words, and the filter and the hint of the
+//! query see each phrase as a [`CommandCandidate`] with its cleaned `intent` and its
+//! literal `phrase`. A filter removes phrases before they compete, and a hint only orders
+//! equal evidence. Hybrid ranking alone does not tell "on" from "off", so the firmware states
+//! that rule itself:
+//!
+//! ```rust,ignore
+//! let mut handler = CommandHandler::new(&LIGHTS, Vocabulary::<Lamp>::derived(), dispatch)
+//!     .with_lexical_index(LexicalConfig::default())?;
+//! let query = Query::new("switch the lights off")
+//!     .with_ranking(Ranking::hybrid(0.7))
+//!     .filter(|candidate: &CommandCandidate<'_>| {
+//!         match (candidate.intent_contains("on"), candidate.intent_contains("off")) {
+//!             (true, true) => false,
+//!             (true, false) => candidate.phrase_contains("on"),
+//!             (false, true) => candidate.phrase_contains("off"),
+//!             (false, false) => true,
+//!         }
+//!     });
+//! let outcome = conversation.turn(query, 0.4, &mut handler)?;
+//! handler.try_set_vocabulary(other_vocabulary)?;
+//! ```
+//!
+//! `try_set_vocabulary` builds the postings of the new vocabulary first and swaps both together,
+//! so a failed reservation keeps the previous pair. A ranking that cannot run, such as a
+//! lexical ranking on a handler without postings, returns a `SearchError` before the turn
+//! changes anything.
+//!
 //! The macros and the handler are independent. A handwritten [`TurnHandler`] can call
 //! [`Vocabulary::parse_turn`] or [`TurnCommands::parse_command`] from its `parse`, try input of
 //! its own after it, and use a catalog for the two lookups. That is the way to ask a question
@@ -123,8 +154,9 @@
 pub use esp_agent_turns::_private;
 #[doc(inline)]
 pub use esp_agent_turns::{
-    ActionSpec, ActiveVocabulary, CatalogError, Command, CommandHandler, Conversation,
-    ConversationBuilder, DynamicTarget, DynamicTargetCatalog, NamedActions, RuntimeVocabulary,
-    TargetCatalog, TargetId, TargetLookup, TargetMatch, TargetSelector, TurnCommands, TurnHandler,
-    TurnOutcome, Vocabulary, VocabularyError, VocabularyLimits, target, targets, vocabulary,
+    ActionSpec, ActiveVocabulary, CatalogError, Command, CommandCandidate, CommandHandler,
+    Conversation, ConversationBuilder, DynamicTarget, DynamicTargetCatalog, NamedActions,
+    RuntimeVocabulary, TargetCatalog, TargetId, TargetLookup, TargetMatch, TargetSelector,
+    TurnCommands, TurnHandler, TurnOutcome, TurnQuery, Vocabulary, VocabularyError,
+    VocabularyLimits, target, targets, vocabulary,
 };

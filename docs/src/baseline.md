@@ -167,11 +167,11 @@ Compiler: rustc 1.100.1 (20ddd0171 2026-11-25)
 
 #### Allocations
 
-| Path                                           | First use | Warmed |
-| ---------------------------------------------- | --------: | -----: |
-| Embedder::embed_with (SENTENCE)                |         8 |      0 |
-| Agent::search, reused buffers (8 texts, top 3) |         9 |      0 |
-| Home::respond ("turn on the desk lamp")        |        10 |      9 |
+| Path                                                 | First use | Warmed |
+| ---------------------------------------------------- | --------: | -----: |
+| Embedder::embed_with (SENTENCE)                      |         8 |      0 |
+| Corpus::search_into, reused buffers (8 texts, top 3) |         9 |      0 |
+| Home::respond ("turn on the desk lamp")              |        10 |      9 |
 
 #### Timing
 
@@ -263,11 +263,11 @@ Compiler: rustc 1.100.1 (20ddd0171 2026-11-25)
 
 #### Allocations
 
-| Path                                           | First use | Warmed |
-| ---------------------------------------------- | --------: | -----: |
-| Embedder::embed_with (SENTENCE)                |         8 |      0 |
-| Agent::search, reused buffers (8 texts, top 3) |         9 |      0 |
-| Home::respond ("turn on the desk lamp")        |        10 |      9 |
+| Path                                                 | First use | Warmed |
+| ---------------------------------------------------- | --------: | -----: |
+| Embedder::embed_with (SENTENCE)                      |         8 |      0 |
+| Corpus::search_into, reused buffers (8 texts, top 3) |         9 |      0 |
+| Home::respond ("turn on the desk lamp")              |        10 |      9 |
 
 #### Timing
 
@@ -359,11 +359,11 @@ Compiler: rustc 1.100.1 (20ddd0171 2026-11-25)
 
 #### Allocations
 
-| Path                                           | First use | Warmed |
-| ---------------------------------------------- | --------: | -----: |
-| Embedder::embed_with (SENTENCE)                |         8 |      0 |
-| Agent::search, reused buffers (8 texts, top 3) |         9 |      0 |
-| Home::respond ("turn on the desk lamp")        |        10 |      9 |
+| Path                                                 | First use | Warmed |
+| ---------------------------------------------------- | --------: | -----: |
+| Embedder::embed_with (SENTENCE)                      |         8 |      0 |
+| Corpus::search_into, reused buffers (8 texts, top 3) |         9 |      0 |
+| Home::respond ("turn on the desk lamp")              |        10 |      9 |
 
 #### Timing
 
@@ -458,11 +458,11 @@ Compiler: rustc 1.100.1 (20ddd0171 2026-11-25)
 
 #### Allocations
 
-| Path                                           | First use | Warmed |
-| ---------------------------------------------- | --------: | -----: |
-| Embedder::embed_with (SENTENCE)                |         8 |      0 |
-| Agent::search, reused buffers (8 texts, top 3) |         9 |      0 |
-| Home::respond ("turn on the desk lamp")        |        10 |      9 |
+| Path                                                 | First use | Warmed |
+| ---------------------------------------------------- | --------: | -----: |
+| Embedder::embed_with (SENTENCE)                      |         8 |      0 |
+| Corpus::search_into, reused buffers (8 texts, top 3) |         9 |      0 |
+| Home::respond ("turn on the desk lamp")              |        10 |      9 |
 
 #### Timing
 
@@ -557,11 +557,11 @@ Compiler: rustc 1.100.1 (20ddd0171 2026-11-25)
 
 #### Allocations
 
-| Path                                           | First use | Warmed |
-| ---------------------------------------------- | --------: | -----: |
-| Embedder::embed_with (SENTENCE)                |         8 |      0 |
-| Agent::search, reused buffers (8 texts, top 3) |         9 |      0 |
-| Home::respond ("turn on the desk lamp")        |        10 |      9 |
+| Path                                                 | First use | Warmed |
+| ---------------------------------------------------- | --------: | -----: |
+| Embedder::embed_with (SENTENCE)                      |         8 |      0 |
+| Corpus::search_into, reused buffers (8 texts, top 3) |         9 |      0 |
+| Home::respond ("turn on the desk lamp")              |        10 |      9 |
 
 #### Timing
 
@@ -649,9 +649,8 @@ gains from 0 to 3 of 4 with weighted fusion.
 
 ### Flash
 
-On the ESP32-S3, the `hybrid` feature adds **13,248 bytes** to the
-`semantic-search` image, increasing its size from 858,640 to 871,888 bytes.
-Reproduce it with `just size_hybrid_s3`.
+See the [shared ranking flash measurements](#esp32-s3-flash) for the ESP32-S3
+`semantic-search` image sizes and the command to reproduce them.
 
 ### RAM
 
@@ -679,19 +678,94 @@ weight of 0.7 and reciprocal rank fusion (RRF) uses `k = 60`.
 
 | Texts |  Semantic |  Lexical |  Weighted |       RRF |
 | ----: | --------: | -------: | --------: | --------: |
-|     8 |   5.38 µs |  1.01 µs |   6.50 µs |   6.49 µs |
-|  1024 |  87.24 µs |  7.11 µs |  97.82 µs |  97.66 µs |
-|  4096 | 331.45 µs | 22.37 µs | 351.21 µs | 348.75 µs |
+|     8 |   5.28 µs |  1.02 µs |   6.55 µs |   6.43 µs |
+|  1024 |  86.16 µs |  6.47 µs |  95.60 µs |  95.08 µs |
+|  4096 | 321.26 µs | 19.55 µs | 339.94 µs | 344.19 µs |
 
-Lexical search skips embedding. Both hybrid strategies took about 6% longer
-than semantic search at 4096 texts on this host. To reproduce the results, run
-the benchmarks and read the means for `agent_search_reused`,
-`agent_search_lexical`, `agent_search_hybrid` and `agent_search_rrf` in order.
+Lexical search skips embedding. Weighted fusion took about 6% and reciprocal rank
+fusion about 7% longer than semantic search at 4096 texts on this host. To reproduce
+the results, run the benchmarks and read the means for `corpus_search_reused`,
+`corpus_search_lexical`, `corpus_search_hybrid` and `corpus_search_rrf` in order.
 
 ```sh
 just bench search
 just baseline_report
 ```
+
+## Shared ranking
+
+One `Query` ranks stored texts, classifier labels and turn commands. This section
+compares the rankings on a classifier fixture and a lamp fixture from
+`crates/esp-agent-bench/src/shared_ranking.rs`. It comes from the same Apple M4 Max
+running macOS (arm64) with Rust 1.100 as the hybrid section, and it has no board
+measurements: the `baseline` firmware does not run it.
+
+### Quality and memory
+
+The classifier fixture holds three labels, two error codes and a manual that the
+query filters out, and asks four queries that name a code. The lamp fixture asks eight
+lines of a two-command lamp, including two with punctuation on the cue and two that
+must be declined. Each answer counts as correct, wrong (a command the case did not
+expect) or abstained (no command where one was expected). The filter reads the "on"
+and "off" cues of the line. Word overlap ranks turns only.
+
+For `usem-500k-en` (64 dimensions):
+
+| Ranking      | Classifier top-1 | Lamp (correct / wrong / abstained) | Lamp with filter | Classifier postings (bytes) | Handler postings (bytes) | Classify peak (bytes) | Filtered turn peak (bytes) |
+| ------------ | ---------------: | ---------------------------------: | ---------------: | --------------------------: | -----------------------: | --------------------: | -------------------------: |
+| semantic     |           3 of 4 |                          2 / 6 / 0 |        8 / 0 / 0 |                           - |                        - |                   595 |                        742 |
+| lexical      |           3 of 4 |                          3 / 1 / 4 |        8 / 0 / 0 |                         594 |                      319 |                   564 |                        881 |
+| hybrid-0.7   |           4 of 4 |                          2 / 6 / 0 |        8 / 0 / 0 |                         594 |                      319 |                   820 |                        889 |
+| rrf-60       |           3 of 4 |                          2 / 6 / 0 |        8 / 0 / 0 |                         594 |                      319 |                   820 |                        889 |
+| word-overlap |                - |                          2 / 6 / 0 |        8 / 0 / 0 |                           - |                        - |                     - |                        742 |
+
+Each call peak is the highest additional live heap over the corresponding fixture,
+including scratch buffers and results. The classifier, handler, and conversation
+were built before the measurements. The peak additional heap of `try_set_vocabulary`
+is 507 bytes, measured with the replacement vocabulary already built.
+
+`usem-1m-en` and `potion-base-2M` answer 4 of 4 classifier queries with semantic
+and hybrid ranking and 3 of 4 with the other two. `potion-base-4M` answers like
+`usem-500k-en`. `pubmedbert-base-embeddings-2M` answers 2 of 4 with semantic and
+hybrid ranking and 3 of 4 with the other two. Run `just baseline_report` for every
+model.
+
+The filter removes every wrong action on the lamp fixture. With it, `usem-500k-en`,
+`usem-1m-en`, `potion-base-2M` and `potion-base-4M` answer all eight lines correctly,
+and `pubmedbert-base-embeddings-2M` answers four correctly and declines four.
+
+### Latency
+
+The mean time of one filtered call on `usem-500k-en`, using the first query of each
+fixture. The benchmark reuses the classifier, handler, and conversation. Each call
+allocates its own ranking scratch and candidate buffers. The ids are
+`ranking/usem-500k-en/classify_<ranking>` and `ranking/usem-500k-en/turn_<ranking>`.
+
+| Ranking      |  Classify |    Turn |
+| ------------ | --------: | ------: |
+| semantic     |   1.48 µs | 5.87 µs |
+| lexical      | 242.81 ns | 5.43 µs |
+| hybrid-0.7   |   1.56 µs | 6.16 µs |
+| rrf-60       |   1.59 µs | 6.19 µs |
+| word-overlap |         - | 6.03 µs |
+
+```sh
+just bench ranking
+just baseline_report
+```
+
+### ESP32-S3 flash
+
+On the ESP32-S3, the `hybrid` feature adds **13,344 bytes** to the `semantic-search`
+image.
+
+| Image                     |   Bytes |
+| ------------------------- | ------: |
+| `semantic-search`         | 859,136 |
+| with the `hybrid` feature | 872,480 |
+| difference                |  13,344 |
+
+Reproduce it with `just size_hybrid_s3`.
 
 ## Board measurements
 
@@ -701,13 +775,13 @@ report. The measures mean:
 - **Flash image**: the size of the image that `espflash save-image` writes.
 - **Peak heap**: the highest number of heap bytes in use at once since boot,
   from the heap statistics of `esp-alloc`.
-- **Index bytes**: the heap that building the knowledge store takes.
+- **Index bytes**: the heap that building the corpus takes.
 - **Scratch bytes**: the heap that the first pass of the search workload adds
   for its scratch buffers and hit list.
 - **Stack used**: the high-water mark of the main stack. The firmware paints
   the free stack after board setup and scans for the first changed word.
 - **Cold latency**: the first query or line after boot, with empty scratch
-  buffers and after the knowledge store was built.
+  buffers and after the corpus was built.
 - **Warm latency**: the mean over 16 passes of the workload after two warm-up
   passes.
 - **Allocations, first use**: heap allocations of the first pass.

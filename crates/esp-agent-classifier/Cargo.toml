@@ -25,6 +25,7 @@ description = "Semantic classification and routing for esp-agent: rank firmware-
 
 [dependencies]
 esp-agent-model = { workspace = true }
+esp-agent-ranking = { workspace = true }
 
 [lints.clippy]
 missing_errors_doc = "warn"

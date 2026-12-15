@@ -36,13 +36,16 @@ structured responses within resource budgets set by firmware.
 - Recognize declared commands and pass typed actions to firmware. The
   [home assistant example](https://esp-agent.veeso.dev/turns.html#example-with-the-home-assistant)
   shows how to clarify which lamp the user means and resolve “it” in a follow-up.
+- Rank every request the same way. Search, classification, and turns take one `Query`
+  with a ranking, a strict filter, and a soft hint. See the
+  [ranking guide](https://esp-agent.veeso.dev/ranking.html).
 
 The `esp-agent` facade always exposes the model layer as its `model` module,
 and stored-text search as its `search` module through the default `search`
 feature. Enable `turns` to add the `turns` module for conversations, or turn
 off default features to leave search out. You can
-also depend directly on the layers you need. Retrieval and conversations share the model layer and can be
-used independently or together. See the [crate guide](https://esp-agent.veeso.dev/crates.html).
+also depend directly on the layers you need. Retrieval, classification, and conversations share the ranking and
+model layers and can be used independently or together. See the [crate guide](https://esp-agent.veeso.dev/crates.html).
 
 Each firmware chooses which [static embedding models](#embedding-models) to
 include. The semantic search example embeds `usem-500k-en` and reads
@@ -117,32 +120,29 @@ embedder.config_mut().max_length = 128;
 let vector = embedder.embed("Replace the pump bearing when vibration rises above 7 millimeters per second.");
 ```
 
-Then store texts in a `Knowledge` store and search them through an agent:
+Then store texts in a `Corpus` and search them with a `Query`:
 
 ```rust
 use esp_agent::model::{Embedder, Model, model};
-use esp_agent::search::{Agent, Knowledge, SearchQuery};
+use esp_agent::ranking::Query;
+use esp_agent::search::Corpus;
 
 static USEM: Model = model!("model", encoding = "int8-row");
 
-let mut knowledge = Knowledge::new(Embedder::new(USEM));
-knowledge.insert("The thermostat lowers the heating to 17 degrees at night.", 1);
-knowledge.insert("A watchdog reset in the log means the main task stopped responding.", 2);
-let agent = Agent::new(USEM, &knowledge).expect("the store is embedded with USEM");
-let best = agent.search(SearchQuery::new("What does a watchdog reset mean?", 1)).expect("a semantic search cannot fail");
+let mut corpus = Corpus::new(Embedder::new(USEM));
+corpus.insert("The thermostat lowers the heating to 17 degrees at night.", 1);
+corpus.insert("A watchdog reset in the log means the main task stopped responding.", 2);
+let best = corpus.search(Query::new("What does a watchdog reset mean?"), 1).expect("a semantic search cannot fail");
 ```
 
-`Agent::new` fails with `AgentError::ModelMismatch` when the store was embedded
-with another model. Any number of agents can borrow the same store.
-
-Each hit returned by `search` holds the score, the insertion index, and references to both the original
+The same `Query` drives classification and turns. Each hit returned by `search` holds the score, the insertion index, and references to both the original
 text and its payload.
 Scores are cosine similarities, so they stay correct when the embedder's
 `normalize` setting is off. A plain search ranks by descending score, and entries with
 equal scores keep their insertion order. A `k` larger than the number of
 entries returns every entry, and a `k` of zero returns none. A query with no
 known words scores every entry `0.0`, so the hits are the first entries in
-insertion order. The store gives read-only access to its embedder, because
+insertion order. The corpus gives read-only access to its embedder, because
 changing the embedder settings after inserting texts would mix vectors built
 with different settings.
 
@@ -160,13 +160,12 @@ struct Manual {
     error: u16,
 }
 
-let mut manuals = Knowledge::new(Embedder::new(USEM));
+let mut manuals = Corpus::new(Embedder::new(USEM));
 manuals.insert("Press Reset.", Manual { revision: 1, error: 7 });
 manuals.insert("Hold Reset.", Manual { revision: 2, error: 7 });
 manuals.insert("Check the cable.", Manual { revision: 2, error: 9 });
-let agent = Agent::new(USEM, &manuals).unwrap();
 let lookup = |revision| {
-    agent.search(SearchQuery::new("Reset", 1).filter(|m: &Manual| m.revision == revision)).expect("a semantic search cannot fail")
+    manuals.search(Query::new("Reset").filter(|m: &Manual| m.revision == revision), 1).expect("a semantic search cannot fail")
 };
 assert_eq!(lookup(2)[0].text, "Hold Reset.");
 assert!(lookup(3).is_empty());
@@ -177,29 +176,28 @@ See [Search](https://esp-agent.veeso.dev/search.html#advanced-search-options) fo
 ### Combine exact terms with meaning
 
 Embeddings can rank `E43` above `E42` for a question about `E42`, because a
-model knows little about codes. Build the store with a lexical index, which
-keeps codes, numbers, and units whole, and search with the hybrid strategy. The
+model knows little about codes. Build the corpus with a lexical index, which
+keeps codes, numbers, and units whole, and search with a hybrid ranking. The
 semantic and the lexical candidates are fused, filters apply to both, and every
 hit reports the rank and score for each branch that kept it. Semantic search
 stays the default.
 
 ```rust
-use esp_agent::search::{FusionConfig, LexicalConfig, LexicalIndex, SearchStrategy};
+use esp_agent::ranking::{LexicalConfig, LexicalIndex, Ranking};
 
-let mut manual = Knowledge::new(Embedder::new(USEM)).with_lexical_index(LexicalConfig::default());
+let mut manual = Corpus::new(Embedder::new(USEM)).with_lexical_index(LexicalConfig::default());
 manual.insert("Error E43 indicates excessive water temperature.", 43);
 manual.insert("Error E42 indicates excessive motor temperature.", 42);
 let bytes = manual.lexical_index().map(LexicalIndex::heap_size);
-let agent = Agent::new(USEM, &manual).unwrap();
-let hits = agent.search(
-    SearchQuery::new("What should I do when I get error E42?", 2).with_strategy(
-        SearchStrategy::Hybrid(FusionConfig::Weighted { semantic_weight: 0.7 }),
-    ),
+let hits = manual.search(
+    Query::new("What should I do when I get error E42?").with_ranking(Ranking::hybrid(0.7)),
+    2,
 )?;
 assert_eq!(*hits[0].payload, 42);
 ```
 
-See [Search](https://esp-agent.veeso.dev/search.html#hybrid-search) for fusion, filters, and how to size the index.
+See [Search](https://esp-agent.veeso.dev/search.html#hybrid-search) for fusion, filters, and how to size the index, and
+[Ranking](https://esp-agent.veeso.dev/ranking.html) for the rankings that search, classification, and turns share.
 
 ### Classify and route text
 
@@ -210,6 +208,7 @@ document store or conversation.
 ```rust
 use esp_agent::classifier::SemanticClassifier;
 use esp_agent::model::Embedder;
+use esp_agent::ranking::Query;
 
 #[derive(Clone, PartialEq, Eq)]
 enum Fault {
@@ -221,13 +220,13 @@ let embedder = Embedder::new(USEM);
 let mut classifier = SemanticClassifier::new(&embedder);
 classifier.add_examples(Fault::Mechanical, &["motor noise", "bearing vibration"])?;
 classifier.add_examples(Fault::Electrical, &["short circuit", "voltage drop"])?;
-let ranked = classifier.classify("The bearing is making a strange noise", 2);
+let ranked = classifier.classify(Query::new("The bearing is making a strange noise"), 2)?;
 // Inspect ranked[0].label and ranked[0].score to choose a route.
 ```
 
 `add_examples` embeds each example once and caches its vector. A cached example
-has a payload of `dim * 4 + 4` bytes on a 32-bit chip. With a 64-dimension model, that
-is 260 bytes per example or about 16.3 KiB for 64 examples. A label scores
+has a payload of `dim * 4 + 8` bytes on a 32-bit chip. With a 64-dimension model, that
+is 264 bytes per example or about 16.5 KiB for 64 examples. A label scores
 as its best example, and labels with equal scores keep their insertion order. Classification is
 prototype-based, so it does not guarantee zero-shot generalization. See
 the [technical fault console](https://esp-agent.veeso.dev/classification.html#classify-a-technical-fault),
@@ -240,7 +239,7 @@ carries its evidence:
 ```rust
 use esp_agent::classifier::{MatchDecision, MatchPolicy};
 
-match classifier.decide("turn on the pump", &MatchPolicy::default())? {
+match classifier.decide(Query::new("turn on the pump"), &MatchPolicy::default())? {
     MatchDecision::Matched(route, evidence) => { /* act on route.label */ }
     MatchDecision::Ambiguous(routes, evidence) => { /* ask which one was meant */ }
     MatchDecision::Unknown(reason, evidence) => { /* say it is not supported */ }
@@ -288,14 +287,14 @@ that includes the overlap, and `min_tokens` is a preference. With both `chunker`
 `search`, index each passage and retrieve its original source bytes:
 
 ```rust
-use esp_agent::search::{Agent, Knowledge, SearchQuery};
+use esp_agent::ranking::Query;
+use esp_agent::search::Corpus;
 
-let mut knowledge = Knowledge::new(embedder);
+let mut corpus = Corpus::new(embedder);
 for passage in chunker.split(1, text)? {
-    knowledge.insert(passage.text, passage.metadata);
+    corpus.insert(passage.text, passage.metadata);
 }
-let agent = Agent::new(USEM, &knowledge)?;
-for hit in agent.search(SearchQuery::new("temperature sensor", 1))? {
+for hit in corpus.search(Query::new("temperature sensor"), 1)? {
     let excerpt = &text[hit.payload.range.clone()];
     assert_eq!(hit.text, excerpt);
 }
@@ -315,10 +314,11 @@ resolve "it" in the next command.
 
 ```rust
 use esp_agent::model::Embedder;
+use esp_agent::ranking::Query;
 use esp_agent::turns::Conversation;
 
 let mut conversation = Conversation::builder(Embedder::new(USEM)).context(2).build();
-let outcome = conversation.turn("Turn on the lamp", 0.20, &mut home);
+let outcome = conversation.turn(Query::new("Turn on the lamp"), 0.20, &mut home)?;
 ```
 
 `context(2)` keeps at most two targets in each list: the choices of a pending
@@ -330,14 +330,16 @@ line is accepted as a command. A unique exact match qualifies for any finite min
 in `0.0..=1.0`. A paraphrase such as "switch on the lamp" or a misspelling such
 as "trun on the lamp" qualifies when its meaning is close enough to a declared
 phrase. Typing mistakes, as in "turn on the lamb", are corrected toward your commands and devices.
-`turn` returns `Executed`, `Failed`, `Clarify`, `NeedTarget`,
+`turn` takes a `Query` and returns `Executed`, `Failed`, `Clarify`, `NeedTarget`,
 `Unrecognized`, or `Cancelled`, which answers a
 [cancel phrase](https://esp-agent.veeso.dev/turns.html#cancel-phrases) such as
 "never mind".
 
-Each clone of a conversation has its own memory. A firmware can keep an `Agent`
-for search and a `Conversation` for commands side by side: the agent's payload
-type and the conversation's action type are independent.
+Each clone of a conversation has its own memory. A firmware can keep a `Corpus`
+for search and a `Conversation` for commands side by side: the corpus's payload
+type and the conversation's action type are independent. A query can also carry a
+ranking, a filter, and a hint. See [Ranking](https://esp-agent.veeso.dev/ranking.html) for a turn
+filter that tells "on" from "off".
 
 #### Declare devices and commands
 
@@ -367,7 +369,7 @@ enum Action {
 }
 
 let mut handler = Action::handler(&LAMPS, |action, ids| home.dispatch(action, ids));
-let outcome = conversation.turn("Dim the lamp to 37%", 0.20, &mut handler);
+let outcome = conversation.turn(Query::new("Dim the lamp to 37%"), 0.20, &mut handler)?;
 ```
 
 "Lamp" is a `choose` phrase, so the conversation asks which lamp and `desk one` is a
@@ -421,20 +423,30 @@ fn parse<'a>(
     input: &'a str,
     embedder: &Embedder,
     min_similarity: f32,
-) -> Option<Command<'a, Action>> {
+    query: &TurnQuery<'_>,
+) -> Result<Option<Command<'a, Action>>, SearchError> {
     if let Some(lamp) = self.awaiting_brightness.get()
         && let Some(level) = parse_level(input)
     {
-        return Some(Command {
+        return Ok(LAMPS.name(lamp).map(|name| Command {
             action: Action::SetBrightness { level },
-            target: TargetSelector::Explicit(LAMPS.name(lamp)?),
-        });
+            target: TargetSelector::Explicit(name),
+        }));
     }
-    let command = begin_dim(input).or_else(|| {
-        Vocabulary::<Action>::derived().parse_turn(input, embedder, min_similarity, &LAMPS)
-    })?;
-    self.awaiting_brightness.set(None);
-    Some(command)
+    let command = match begin_dim(input) {
+        Some(command) => Some(command),
+        None => Vocabulary::<Action>::derived().parse_turn(
+            input,
+            embedder,
+            min_similarity,
+            query,
+            &LAMPS,
+        )?,
+    };
+    if command.is_some() {
+        self.awaiting_brightness.set(None);
+    }
+    Ok(command)
 }
 ```
 
@@ -449,23 +461,25 @@ extern crate alloc;
 
 use alloc::vec::Vec;
 use esp_agent::model::Scratch;
-use esp_agent::search::SearchQuery;
+use esp_agent::ranking::{LexicalScratch, Query};
 
 let mut scratch = Scratch::new();
+let mut lexical = LexicalScratch::new();
 let mut hits = Vec::with_capacity(3);
-agent.search(
-    SearchQuery::new("What does a watchdog reset mean?", 3)
-        .scratch(&mut scratch)
-        .context_hits(&mut hits),
-).expect("a semantic search cannot fail");
+corpus
+    .search_into(
+        Query::new("What does a watchdog reset mean?"),
+        3,
+        &mut scratch,
+        &mut lexical,
+        &mut hits,
+    )
+    .expect("a semantic search cannot fail");
 ```
 
-`encode_with`, `embed_with`, `search_into`, and semantic searches with `scratch`
-and `context_hits` allocate only when a buffer needs to grow. For lexical and
-hybrid searches, also pass a warm `LexicalScratch` as `lexical_scratch`.
-Reserve room for `top_k.min(knowledge.len())` hits, even if fewer entries
-pass the filter.
-Use `agent.knowledge().text(hit.index)` to borrow the original text for a hit.
+`encode_with`, `embed_with`, and `search_into` allocate only when a buffer needs
+to grow. Reserve room for `top_k` hits. Use `corpus.text(hit.index)` to borrow
+the original text for a hit.
 
 The library ships no model. `model!` embeds the folder you name, which holds
 `tokenizer.json` and `model.safetensors`, and a relative path is resolved
@@ -598,10 +612,11 @@ The library is split into layer crates, and `esp-agent` re-exports them all:
 | ------------------------ | -------------------------------------------------------------------------------------------------------------- |
 | `esp-agent-model`        | `Model`, the WordPiece tokenizer, `Embedder`, and `model!`                                                     |
 | `esp-agent-chunker`      | `Chunker`, `ChunkConfig`, `Passage`, and `Section` for splitting documents into passages                       |
-| `esp-agent-classifier`   | `SemanticClassifier`, `ClassifiedResult`, `MatchPolicy`, and `ClassifierLimits` for classification and routing |
-| `esp-agent-retrieval`    | `Index`, `Knowledge`, and `Agent`, the stored-text search                                                      |
+| `esp-agent-classifier`   | `SemanticClassifier`, `RankedLabel`, `MatchPolicy`, and `ClassifierLimits` for classification and routing      |
+| `esp-agent-ranking`      | `Ranking`, `Query`, `Index`, and `LexicalIndex`, the ranking that search, classification, and turns share      |
+| `esp-agent-retrieval`    | `Corpus` and `TextHit`, the stored-text search                                                                 |
 | `esp-agent-turns`        | `Conversation`, catalogs, vocabularies, `targets!`, `target!`, and `vocabulary!`                               |
-| `esp-agent`              | The facade: the `model`, `chunker`, `classifier`, `search`, and `turns` modules and the crate guide            |
+| `esp-agent`              | The facade: the `model`, `ranking`, `chunker`, `classifier`, `search`, and `turns` modules and the crate guide |
 | `esp-agent-model-macros` | The build-time helper of `model!`                                                                              |
 | `esp-agent-turns-macros` | Build-time helpers for the turn macros and the `TurnCommands` derive                                           |
 | `esp-agent-patterns`     | The command pattern rules the turn crates share                                                                |
@@ -616,16 +631,15 @@ The library is split into layer crates, and `esp-agent` re-exports them all:
 - `crates/esp-agent-model/src/tokenizer.rs` is a `no_std` BERT WordPiece tokenizer: normalize (clean text, CJK spacing, accent stripping, lowercase), split on whitespace and punctuation, then greedy longest-match WordPiece.
 - `crates/esp-agent-model/src/embedder.rs` looks up the token rows, mean-pools them, and optionally L2-normalizes (`normalize`, default `true`). Its settings live in `EmbedderConfig`.
 - `crates/esp-agent-chunker/src/chunker.rs` is `Chunker`, which validates a `ChunkConfig` and splits a text into `Passage`s. `src/recursive.rs` cuts at separators, `src/semantic.rs` cuts where the topic changes, `src/ranges.rs` counts tokens and cuts oversized pieces, and `src/passage.rs` holds `Passage`, `Metadata`, and `Section`.
-- `crates/esp-agent-classifier/src/classifier.rs` is `SemanticClassifier`, which embeds the examples of each label once and ranks labels for a query by their best example, and `src/policy.rs` holds `MatchPolicy`, `Evidence`, and `MatchDecision`, which `decide` returns.
-- `crates/esp-agent-retrieval/src/index.rs` is `Index`, a brute-force in-memory vector index: one contiguous buffer of floats plus a payload per entry, searched by cosine similarity.
-- `crates/esp-agent-retrieval/src/knowledge.rs` is `Knowledge`, the store that pairs an `Embedder` with an `Index` and keeps the original texts.
-- `crates/esp-agent-retrieval/src/agent.rs` is `Agent`, which borrows a `Knowledge` store and searches it for the closest stored texts. `crates/esp-agent-retrieval/src/retriever.rs` is the internal search it forwards to.
-- `crates/esp-agent-turns/src/conversation.rs` is `Conversation`, which runs conversation turns. `crates/esp-agent-turns/src/context.rs` holds its bounded memory and the `TurnHandler` types. `crates/esp-agent-turns/src/catalog.rs` is `TargetCatalog`, the read-only device catalog that `targets!` builds, and the `TargetLookup` trait that it shares with `DynamicTargetCatalog`, the owned catalog that firmware fills at runtime and that lives in `crates/esp-agent-turns/src/catalog/dynamic.rs`. `crates/esp-agent-turns/src/commands.rs` is the `TurnCommands` trait, the switchable `CommandHandler` and its `Vocabulary`, and the matching helpers. `crates/esp-agent-turns/src/runtime_vocabulary.rs` is `RuntimeVocabulary`, the vocabulary that firmware builds from strings at runtime. `crates/esp-agent-turns/src/semantic.rs` ranks the active phrases against a line by meaning and reads the target and values of the winner from the original text. `crates/esp-agent-turns/src/spelling.rs` corrects typing mistakes toward the words of the commands and devices. `crates/esp-agent-patterns` holds the pattern rules that the turn crate and the macros share. `crates/esp-agent-turns-macros/src/catalog.rs` and `commands.rs` compile the static catalog and command declarations, `target.rs` compiles the arguments of `target!`, and `vocabulary.rs` compiles `vocabulary!`.
+- `crates/esp-agent-ranking` holds the ranking that the next three crates share: `Ranking` and `Query` (`src/ranking.rs`, `src/query.rs`), `Index` (`src/index.rs`), the BM25 `LexicalIndex` (`src/lexical.rs`), `HybridIndex` (`src/hybrid.rs`), and the fusion of the scores (`src/fusion.rs`).
+- `crates/esp-agent-classifier/src/classifier.rs` is `SemanticClassifier`, which embeds the examples of each label once and ranks labels for a `Query` by their best example, and `src/policy.rs` holds `MatchPolicy`, `Evidence`, and `MatchDecision`, which `decide` returns.
+- `crates/esp-agent-retrieval/src/corpus.rs` is `Corpus`, which pairs an `Embedder` with an `Index` of `esp-agent-ranking`, keeps the original texts, and searches them for the closest ones with a `Query`.
+- `crates/esp-agent-turns/src/conversation.rs` is `Conversation`, which runs conversation turns. `crates/esp-agent-turns/src/context.rs` holds its bounded memory and the `TurnHandler` types. `crates/esp-agent-turns/src/catalog.rs` is `TargetCatalog`, the read-only device catalog that `targets!` builds, and the `TargetLookup` trait that it shares with `DynamicTargetCatalog`, the owned catalog that firmware fills at runtime and that lives in `crates/esp-agent-turns/src/catalog/dynamic.rs`. `crates/esp-agent-turns/src/commands.rs` is the `TurnCommands` trait, the switchable `CommandHandler` and its `Vocabulary`, and the matching helpers. `crates/esp-agent-turns/src/runtime_vocabulary.rs` is `RuntimeVocabulary`, the vocabulary that firmware builds from strings at runtime. `crates/esp-agent-turns/src/semantic.rs` ranks the active phrases against a line with the ranking, filter, and hint of the query and reads the target and values of the winner from the original text. `crates/esp-agent-turns/src/spelling.rs` corrects typing mistakes toward the words of the commands and devices. `crates/esp-agent-patterns` holds the pattern rules that the turn crate and the macros share. `crates/esp-agent-turns-macros/src/catalog.rs` and `commands.rs` compile the static catalog and command declarations, `target.rs` compiles the arguments of `target!`, and `vocabulary.rs` compiles `vocabulary!`.
 - `examples/` holds one firmware crate per example, plus the code they share:
   - `examples/semantic-search` embeds the usem-500k-en model, indexes sample
-    sentences in a `Knowledge` store, and runs an interactive serial search
+    sentences in a `Corpus`, and runs an interactive serial search
     console that prints the search time and ranked matches.
-  - `examples/chunker` splits a SQLite CLI guide into passages with `Chunker`, indexes them in a `Knowledge` store, and traces each search result back to its section and bytes.
+  - `examples/chunker` splits a SQLite CLI guide into passages with `Chunker`, indexes them in a `Corpus`, and traces each search result back to its section and bytes.
   - `examples/classification` ranks mechanical and electrical faults entered at the serial prompt.
   - `examples/matcher` matches, clarifies, or rejects requests entered at the serial prompt with `SemanticClassifier::decide`.
   - `examples/home-assistant` drives two simulated lamps through `Conversation::turn`.
@@ -962,12 +976,13 @@ and `just test_bench`, and checks the workspace dependency policy once with
 ### Run the benchmarks
 
 The `esp-agent-bench` crate holds criterion benchmarks that run on your computer
-with the standard Rust toolchain. Each supported model runs the same four
+with the standard Rust toolchain. Each supported model runs the same five
 groups:
 
 - `tokenize`: text normalization and WordPiece encoding.
 - `embed`: turning text into vectors, and mean-pooling token ids.
-- `search`: storing texts in a `Knowledge` store, searching an `Agent`, and searching an `Index`.
+- `search`: storing texts in a `Corpus`, searching it, and searching an `Index`.
+- `ranking`: ranking labels and running filtered command turns.
 - `chunker`: splitting one document with the recursive and the semantic strategy.
 
 On first use, the benchmark recipes download and verify all five pinned models:
@@ -978,14 +993,14 @@ tell whether a change makes the library faster or slower.
 
 ```sh
 just bench_all
-just bench tokenize
+just bench ranking
 just bench_smoke
 just bench_report
 ```
 
 `just bench_all` runs every group, and `just bench <group>` runs one of
-`tokenize`, `embed`, `search`, or `chunker`. `just bench_smoke` runs every benchmark once
-without measuring, to check that they work. `just bench_report` prints the
+`tokenize`, `embed`, `search`, `ranking`, or `chunker`. `just bench_smoke` runs
+every benchmark once without measuring. `just bench_report` prints the
 results of the last run as one Markdown table per model. `just baseline_report` adds the
 quality cases and allocation counts to that table. The HTML report is in
 `target/criterion/report/index.html`.

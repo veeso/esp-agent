@@ -9,8 +9,8 @@ the user paraphrases a command.
 
 It is the turn layer of [`esp-agent`](https://crates.io/crates/esp-agent),
 which re-exports everything here with its `turns` feature, and it builds on
-`esp-agent-model`. Depend on it
-directly when firmware needs commands but no knowledge search. Read the
+`esp-agent-model` and `esp-agent-ranking`. Depend on it
+directly when firmware needs commands but no stored-text search. Read the
 [documentation website](https://esp-agent.veeso.dev) for guides.
 
 ## Usage
@@ -21,6 +21,7 @@ dependencies to the firmware manifest. No library feature flags are required.
 ```toml
 [dependencies]
 esp-agent-model = "0.8"
+esp-agent-ranking = "0.8"
 esp-agent-turns = "0.8"
 ```
 
@@ -29,6 +30,7 @@ Declare the devices and the commands, then run each line through a
 
 ```rust
 use esp_agent_model::{Model, model};
+use esp_agent_ranking::Query;
 use esp_agent_turns::{Conversation, Embedder, TargetCatalog, TurnCommands, targets};
 
 static POTION: Model = model!("model");
@@ -50,10 +52,11 @@ enum Action {
 
 let mut conversation = Conversation::builder(Embedder::new(POTION)).context(2).build();
 let mut handler = Action::handler(&LAMPS, |action, ids| home.dispatch(action, ids));
-let outcome = conversation.turn("Turn on the lamp", 0.20, &mut handler);
+let outcome = conversation.turn(Query::new("Turn on the lamp"), 0.20, &mut handler)?;
 ```
 
-`turn` returns `Executed`, `Failed`, `Clarify`, `NeedTarget`, `Unrecognized`,
+`turn` takes a `Query`, whose ranking, filter, and hint choose how command phrases
+compete, and returns `Executed`, `Failed`, `Clarify`, `NeedTarget`, `Unrecognized`,
 or `Cancelled`. `context(2)` keeps at most two targets in each list of the
 memory.
 

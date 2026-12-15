@@ -6,9 +6,8 @@
 use std::fmt::Write as _;
 
 use esp_agent::model::{Embedder, Model, Scratch};
-use esp_agent::search::{
-    Agent, FusionConfig, Knowledge, LexicalConfig, LexicalScratch, SearchQuery, SearchStrategy,
-};
+use esp_agent::ranking::{Query, Ranking};
+use esp_agent::search::{Corpus, FusionConfig, LexicalConfig, LexicalScratch, SearchStrategy};
 use esp_agent::turns::Conversation;
 
 use crate::baseline::{
@@ -89,12 +88,11 @@ fn run_cases(
     queries: &[&str],
     strategy: SearchStrategy,
 ) -> Vec<CaseResult> {
-    let mut knowledge = Knowledge::with_capacity(Embedder::new(model), corpus.len());
+    let mut store = Corpus::with_capacity(Embedder::new(model), corpus.len());
     if strategy != SearchStrategy::Semantic {
-        knowledge = knowledge.with_lexical_index(LexicalConfig::default());
+        store = store.with_lexical_index(LexicalConfig::default());
     }
-    knowledge.extend(corpus.iter().map(|&text| (text, ())));
-    let agent = Agent::new(model, &knowledge).expect("the corpus is embedded with the model");
+    store.extend(corpus.iter().map(|&text| (text, ())));
     let mut scratch = Scratch::new();
     let mut lexical = LexicalScratch::new();
     let mut hits = Vec::with_capacity(TOP_K);
@@ -102,15 +100,15 @@ fn run_cases(
         .iter()
         .zip(queries)
         .map(|(case, query)| {
-            agent
-                .search(
-                    SearchQuery::new(query, TOP_K)
-                        .with_strategy(strategy)
-                        .scratch(&mut scratch)
-                        .lexical_scratch(&mut lexical)
-                        .context_hits(&mut hits),
+            store
+                .search_into(
+                    Query::new(query).with_ranking(Ranking::from(strategy)),
+                    TOP_K,
+                    &mut scratch,
+                    &mut lexical,
+                    &mut hits,
                 )
-                .expect("the store has a lexical index when the strategy needs one");
+                .expect("the corpus has a lexical index when the strategy needs one");
             let shown: Vec<(usize, f32)> = hits.iter().map(|hit| (hit.index, hit.score)).collect();
             let cosine: Vec<(usize, f32)> = hits
                 .iter()

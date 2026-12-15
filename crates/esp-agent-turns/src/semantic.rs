@@ -4,6 +4,7 @@
 //! no exact command, every declared phrase is scored against what the user said, and the
 //! best phrase reads its target and typed values from the original input.
 
+use alloc::collections::TryReserveError;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -12,10 +13,13 @@ use core::marker::PhantomData;
 
 use esp_agent_model::{Embedder, Scratch, cosine_similarity};
 use esp_agent_patterns::MAX_CAPTURES;
+use esp_agent_ranking::_private::{LexicalFingerprint, Ties, best_rows, rank_rows};
+use esp_agent_ranking::{LexicalConfig, LexicalIndex, LexicalScratch, Ranking, SearchError};
+use unicase::UniCase;
 
 use crate::catalog::TargetLookup;
 use crate::commands::{CaptureMatch, selector, split, trim_vocabulary};
-use crate::context::{Command, TargetSelector};
+use crate::context::{Command, TargetSelector, TurnQuery};
 
 /// The slot of a capture that names the target, rather than a field of the action.
 #[doc(hidden)]
@@ -23,6 +27,10 @@ pub const TARGET_SLOT: usize = usize::MAX;
 
 /// The most words of a line that are ranked. A longer line is not a command.
 const MAX_WORDS: usize = 32;
+/// The maximum starts or ends kept by the ordinary target scan.
+const MAX_TARGET_EDGES: usize = 2 * MAX_WORDS;
+/// The span and catalog lookup budgets for a filtered scan after edge overflow.
+const MAX_TARGET_CHECKS: usize = MAX_TARGET_EDGES * MAX_TARGET_EDGES;
 /// The maximum candidate field ranges examined across aliases in one ranked turn.
 const MAX_BINDING_STEPS: usize = 1024;
 /// The most words that one typed value spans.
@@ -57,6 +65,81 @@ impl<'a, T> From<Option<Command<'a, T>>> for ExactParse<'a, T> {
     fn from(command: Option<Command<'a, T>>) -> Self {
         command.map_or(Self::Missing, Self::Unique)
     }
+}
+
+/// A command phrase that a turn considers, as the filter and the hint of a turn see it.
+///
+/// A turn ranks every phrase of the active vocabulary against what the user said. The filter of
+/// the [`Query`](esp_agent_ranking::Query) removes the candidates it rejects before ranking, and
+/// the hint ranks the candidates it prefers first. A candidate shows the words on both sides, so
+/// a test can compare them:
+///
+/// ```rust,ignore
+/// let query = Query::new("please turn off the lamp")
+///     .filter(|c: &CommandCandidate<'_>| c.phrase_contains("turn"))
+///     .hint(|c: &CommandCandidate<'_>| c.phrase_contains("off"));
+/// let outcome = conversation.turn(query, 0.6, &mut handler)?;
+/// ```
+///
+/// A test must be pure, because a turn can run it several times for one phrase.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy)]
+pub struct CommandCandidate<'p> {
+    /// The words of the input about what to do: the target removed and the spelling corrected.
+    pub intent: &'p str,
+    /// The literal words of the phrase, without its captures.
+    pub phrase: &'p str,
+    /// Whether the phrase names a target, as opposed to referring to the previous one.
+    pub has_target: bool,
+}
+
+impl<'p> CommandCandidate<'p> {
+    /// Builds a borrowed candidate for a handwritten parser's fallback ranking.
+    ///
+    /// Pass the cleaned `intent` without the target text, the literal words of the
+    /// `phrase` without captures, and whether the phrase names an explicit target.
+    #[must_use]
+    pub const fn new(intent: &'p str, phrase: &'p str, has_target: bool) -> Self {
+        Self {
+            intent,
+            phrase,
+            has_target,
+        }
+    }
+
+    /// Returns whether the input's intent contains `word` using Unicode case folding.
+    ///
+    /// Words are runs of alphanumeric characters and underscores.
+    #[must_use]
+    pub fn intent_contains(&self, word: &str) -> bool {
+        contains_word(self.intent, word)
+    }
+
+    /// Returns whether the phrase's literals contain `word` using Unicode case folding.
+    ///
+    /// Words are runs of alphanumeric characters and underscores.
+    #[must_use]
+    pub fn phrase_contains(&self, word: &str) -> bool {
+        contains_word(self.phrase, word)
+    }
+}
+
+impl esp_agent_ranking::CandidateFamily<CommandCandidate<'static>> for CommandCandidate<'static> {
+    type Candidate<'p> = CommandCandidate<'p>;
+}
+
+/// Tells whether `text` has `word` as a whole word, ignoring case.
+fn contains_word(text: &str, word: &str) -> bool {
+    !word.is_empty()
+        && text
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .any(|known| {
+                if known.is_ascii() && word.is_ascii() {
+                    known.eq_ignore_ascii_case(word)
+                } else {
+                    UniCase::unicode(known) == UniCase::unicode(word)
+                }
+            })
 }
 
 /// One phrase of a compiled vocabulary, as `vocabulary!` and the derive declare it.
@@ -173,16 +256,29 @@ impl<'p> PhraseRef<'p> {
     /// The text that stands for the phrase when it is embedded: its literals only.
     fn intent(&self, out: &mut String) {
         out.clear();
+        self.visit_intent(|fragment| out.push_str(fragment));
+    }
+
+    fn visit_intent(&self, mut visit: impl FnMut(&str)) {
+        let mut first = true;
         for index in 0..self.literals.len() {
             let literal = self.literals.get(index).trim();
             if literal.is_empty() {
                 continue;
             }
-            if !out.is_empty() {
-                out.push(' ');
+            if !first {
+                visit(" ");
             }
-            out.push_str(literal);
+            first = false;
+            visit(literal);
         }
+    }
+
+    /// The most bytes that [`intent`](Self::intent) can write.
+    fn intent_bound(&self) -> usize {
+        (0..self.literals.len())
+            .map(|index| self.literals.get(index).len() + 1)
+            .sum()
     }
 
     fn words(self) -> impl Iterator<Item = &'p str> {
@@ -261,26 +357,116 @@ pub(crate) fn valid_threshold(min_similarity: f32) -> bool {
     (0.0..=1.0).contains(&min_similarity)
 }
 
+/// Checks whether the ranking can run with these phrases and postings.
+pub(crate) fn check_ranking(
+    ranking: Ranking,
+    has_literals: impl FnOnce() -> bool,
+    indexed: bool,
+) -> Result<(), SearchError> {
+    ranking.validate()?;
+    if ranking == Ranking::word_overlap() && !has_literals() {
+        return Err(SearchError::UnsupportedRanking);
+    }
+    if ranking.needs_lexical_index() && !indexed {
+        return Err(SearchError::MissingLexicalIndex);
+    }
+    Ok(())
+}
+
+/// Returns whether at least one command phrase contains literal words.
+pub(crate) fn has_literals<T>(phrases: &impl Phrases<T>) -> bool {
+    (0..phrases.count()).any(|row| phrases.phrase(row).words().next().is_some())
+}
+
 /// Settles one turn: the exact command when there is one, otherwise the best phrase.
+///
+/// The ranking is checked before the input is read, so a configuration error is never hidden by
+/// an exact command or a threshold that recognizes nothing. A lexical or hybrid ranking needs
+/// the postings of the vocabulary, one row per command phrase and then one per cancel phrase.
+///
+/// Semantic and word overlap rankings keep only the phrases tied for the best score as they
+/// scan. Lexical and hybrid rankings retain row scores for fusion. The worst-case working
+/// memory is linear in the number of phrases.
 pub(crate) fn parse_turn<'a, T>(
-    exact: ExactParse<'a, T>,
+    exact: impl FnOnce() -> ExactParse<'a, T>,
     phrases: &impl Phrases<T>,
     input: &'a str,
     embedder: &Embedder,
     min_similarity: f32,
+    query: &TurnQuery<'_>,
     targets: &(impl TargetLookup + ?Sized),
-) -> Option<Command<'a, T>> {
-    if !valid_threshold(min_similarity) {
-        return None;
+) -> Result<Option<Command<'a, T>>, SearchError> {
+    check_ranking(
+        query.ranking(),
+        || has_literals(phrases),
+        query.lexical_index().is_some(),
+    )?;
+    if query.ranking().needs_lexical_index()
+        && let Some(postings) = query.unverified_lexical_index()
+        && (postings.len() != phrases.count() + phrases.cancel_count()
+            || postings.fingerprint() != fingerprint(phrases))
+    {
+        return Err(SearchError::MismatchedLexicalIndex);
     }
-    match exact {
-        ExactParse::Unique(command) => Some(command),
-        ExactParse::Ambiguous => None,
+    if !valid_threshold(min_similarity) {
+        return Ok(None);
+    }
+    match exact() {
+        ExactParse::Unique(command) => Ok(Some(command)),
+        ExactParse::Ambiguous => Ok(None),
         // Only a line that a phrase spells reaches the score 1.0, even if a reordered or
         // corrected line embeds to the same vector.
-        ExactParse::Missing if min_similarity >= 1.0 => None,
-        ExactParse::Missing => rank(phrases, input, embedder, min_similarity, targets),
+        ExactParse::Missing if min_similarity >= 1.0 => Ok(None),
+        ExactParse::Missing => rank(phrases, input, embedder, min_similarity, query, targets),
     }
+}
+
+/// Computes the identity of the ordered text rows without allocating a text buffer.
+fn fingerprint<T>(phrases: &impl Phrases<T>) -> LexicalFingerprint {
+    let mut fingerprint = LexicalFingerprint::new();
+    for row in 0..phrases.count() {
+        phrases
+            .phrase(row)
+            .visit_intent(|text| fingerprint.write(text));
+        fingerprint.end_row();
+    }
+    for row in 0..phrases.cancel_count() {
+        fingerprint.write(phrases.cancel_phrase(row).trim());
+        fingerprint.end_row();
+    }
+    fingerprint
+}
+
+/// Calls `visit` with the text of every row of the postings of `phrases`: the literals of each
+/// command phrase in phrase order, then each cancel phrase.
+///
+/// The text buffer is reserved fallibly, so a failed reservation is an error and never an abort.
+pub(crate) fn visit_rows<T>(
+    phrases: &impl Phrases<T>,
+    mut visit: impl FnMut(&str) -> Result<(), TryReserveError>,
+) -> Result<(), TryReserveError> {
+    let mut text = String::new();
+    for index in 0..phrases.count() {
+        let phrase = phrases.phrase(index);
+        text.clear();
+        text.try_reserve(phrase.intent_bound())?;
+        phrase.intent(&mut text);
+        visit(&text)?;
+    }
+    for index in 0..phrases.cancel_count() {
+        visit(phrases.cancel_phrase(index).trim())?;
+    }
+    Ok(())
+}
+
+/// Builds the postings of `phrases`, reserving memory fallibly.
+pub(crate) fn build_lexical_index<T>(
+    phrases: &impl Phrases<T>,
+    config: LexicalConfig,
+) -> Result<LexicalIndex, TryReserveError> {
+    let mut index = LexicalIndex::new(config);
+    visit_rows(phrases, |text| index.try_insert(text))?;
+    Ok(index)
 }
 
 /// The words of a line, as byte ranges of the trimmed text.
@@ -330,24 +516,66 @@ type TargetSpan = (usize, usize);
 fn recognized_selector<'a>(
     name: &'a str,
     previous: Option<&str>,
-    targets: &(impl TargetLookup + ?Sized),
+    mut contains: impl FnMut(&str) -> bool,
 ) -> Option<TargetSelector<'a>> {
     unwrapped_variants(name).find_map(|name| {
         let target = selector(name, previous);
-        (target == TargetSelector::Previous || targets.contains_selector(name)).then_some(target)
+        (target == TargetSelector::Previous || contains(name)).then_some(target)
     })
 }
 
-/// Finds the one target of the line, or the absence of any. `None` means the line names
-/// several different targets, which no command can act on.
+/// Finds the one target of the line, or the absence of any. Returns `None` on ambiguity or
+/// search exhaustion.
 fn find_target<T>(
     text: &str,
     words: &Words,
     phrases: &impl Phrases<T>,
+    query: &TurnQuery<'_>,
     targets: &(impl TargetLookup + ?Sized),
 ) -> Option<Option<TargetSpan>> {
     let mut starts: Vec<_> = words.as_slice().iter().map(|&(start, _)| start).collect();
     let mut ends: Vec<_> = words.as_slice().iter().map(|&(_, end)| end).collect();
+    let fits = visit_attached_edges(text, words, phrases, |edge, leading| {
+        let edges = if leading { &mut starts } else { &mut ends };
+        if let Err(insert) = edges.binary_search(&edge) {
+            // Bound the span search when a separator occurs repeatedly.
+            if edges.len() >= MAX_TARGET_EDGES {
+                return None;
+            }
+            edges.insert(insert, edge);
+        }
+        Some(())
+    });
+    if fits.is_none() {
+        drop((starts, ends));
+        return if query.has_filter() {
+            scan_filtered_targets(text, words, phrases, query, targets)
+        } else {
+            None
+        };
+    }
+    let check_edges = query.has_filter() && (starts.len() > words.len || ends.len() > words.len);
+    let recognizes = |target: TargetSpan, written_end| {
+        let name = &text[target.0..target.1];
+        Some(
+            recognized_selector(name, phrases.previous(), |name| {
+                targets.contains_selector(name)
+            })
+            .is_some()
+                && (!check_edges
+                    || supports_target_edges(text, target, written_end, phrases, query)),
+        )
+    };
+    select_target(text, starts, ends.iter().rev().copied(), recognizes)
+}
+
+/// Visits the declared target edges inside words, stopping if the visitor declines an edge.
+fn visit_attached_edges<T>(
+    text: &str,
+    words: &Words,
+    phrases: &impl Phrases<T>,
+    mut visit: impl FnMut(usize, bool) -> Option<()>,
+) -> Option<()> {
     // Try declared target edges inside words as well as the complete catalog name.
     for index in 0..phrases.count() {
         let phrase = phrases.phrase(index);
@@ -355,7 +583,7 @@ fn find_target<T>(
             continue;
         };
         let (before, after) = phrase.attached_literals(slot);
-        for (literal, edges, leading) in [(before, &mut starts, true), (after, &mut ends, false)] {
+        for (literal, leading) in [(before, true), (after, false)] {
             if literal.is_empty() {
                 continue;
             }
@@ -369,23 +597,72 @@ fn find_target<T>(
                         continue;
                     }
                     let edge = start + offset + if leading { literal.len() } else { 0 };
-                    if edge > start
-                        && edge < end
-                        && let Err(insert) = edges.binary_search(&edge)
-                    {
-                        // Bound the span search when a separator occurs repeatedly.
-                        if edges.len() >= 2 * MAX_WORDS {
-                            return None;
-                        }
-                        edges.insert(insert, edge);
+                    if edge > start && edge < end {
+                        visit(edge, leading)?;
                     }
                 }
             }
         }
     }
+    Some(())
+}
+
+/// Streams target hypotheses after the raw edges overflow. Only whole-word or filter-eligible
+/// attached spans reach the catalog, and exhaustion of either budget aborts the turn.
+#[cold]
+fn scan_filtered_targets<T>(
+    text: &str,
+    words: &Words,
+    phrases: &impl Phrases<T>,
+    query: &TurnQuery<'_>,
+    targets: &(impl TargetLookup + ?Sized),
+) -> Option<Option<TargetSpan>> {
+    // Bound the text each hypothesis can send through spelling and the filter.
+    if text.len() > MAX_TARGET_CHECKS {
+        return None;
+    }
+    // Two bits per byte boundary track starts and ends, including the end of the line.
+    let mut edges = vec![0_u8; (text.len() + 1).div_ceil(4)];
+    let mask = |edge: usize, leading: bool| 1_u8 << (2 * (edge % 4) + usize::from(!leading));
+    let mut mark = |edge, leading| edges[edge / 4] |= mask(edge, leading);
+    for &(start, end) in words.as_slice() {
+        mark(start, true);
+        mark(end, false);
+    }
+    visit_attached_edges(text, words, phrases, |edge, leading| {
+        mark(edge, leading);
+        Some(())
+    })?;
+    let starts = (0..=text.len()).filter(|&edge| edges[edge / 4] & mask(edge, true) != 0);
+    let ends = (0..=text.len())
+        .rev()
+        .filter(|&edge| edges[edge / 4] & mask(edge, false) != 0);
+    let mut hypotheses = MAX_TARGET_CHECKS;
+    let mut lookups = Some(MAX_TARGET_CHECKS);
+    select_target(text, starts, ends, |target, written_end| {
+        hypotheses = hypotheses.checked_sub(1)?;
+        if !supports_target_edges(text, target, written_end, phrases, query) {
+            return Some(false);
+        }
+        let name = &text[target.0..target.1];
+        let found = recognized_selector(name, phrases.previous(), |name| {
+            lookups = lookups.and_then(|remaining| remaining.checked_sub(1));
+            lookups.is_some() && targets.contains_selector(name)
+        });
+        lookups.map(|_| found.is_some())
+    })
+}
+
+/// Picks the longest recognized name at each start, rejecting separate or overlapping names.
+fn select_target(
+    text: &str,
+    starts: impl IntoIterator<Item = usize>,
+    ends: impl Iterator<Item = usize> + Clone,
+    mut recognizes: impl FnMut(TargetSpan, usize) -> Option<bool>,
+) -> Option<Option<TargetSpan>> {
     let mut selected = None;
     'starts: for start in starts {
-        for &written_end in ends.iter().rev() {
+        for written_end in ends.clone() {
             if written_end <= start || selected.is_some_and(|(_, end)| written_end <= end) {
                 break;
             }
@@ -393,7 +670,7 @@ fn find_target<T>(
             // Prefer the written name. A closing comma or quote may itself be part of it.
             while end > start && selected.is_none_or(|(_, previous)| end > previous) {
                 let name = &text[start..end];
-                if recognized_selector(name, phrases.previous(), targets).is_some() {
+                if recognizes((start, end), written_end)? {
                     if selected.is_some() {
                         return None;
                     }
@@ -410,72 +687,197 @@ fn find_target<T>(
     Some(selected)
 }
 
+/// Checks that eligible phrases support the edges inside words of a recognized target.
+fn supports_target_edges<T>(
+    text: &str,
+    target: TargetSpan,
+    written_end: usize,
+    phrases: &impl Phrases<T>,
+    query: &TurnQuery<'_>,
+) -> bool {
+    let left = &text[..target.0];
+    let right = &text[written_end..];
+    let mut needs_start = !left.is_empty() && !left.ends_with(char::is_whitespace);
+    let mut needs_end = !right.is_empty() && !right.starts_with(char::is_whitespace);
+    if !needs_start && !needs_end {
+        return true;
+    }
+
+    // Test the hypothesis on the same intent ranking would see if this were the target.
+    let mut intent = None;
+    let mut literal_text = String::new();
+    for index in 0..phrases.count() {
+        let phrase = phrases.phrase(index);
+        let Some(slot) = phrase.slots.iter().position(|&slot| slot == TARGET_SLOT) else {
+            continue;
+        };
+        let (before, after) = phrase.attached_literals(slot);
+        let supports_start = needs_start
+            && !before.is_empty()
+            && left
+                .get(left.len().saturating_sub(before.len())..)
+                .is_some_and(|s| s.eq_ignore_ascii_case(before));
+        let supports_end = needs_end
+            && !after.is_empty()
+            && right
+                .get(..after.len())
+                .is_some_and(|s| s.eq_ignore_ascii_case(after));
+        if supports_start || supports_end {
+            let intent = intent
+                .get_or_insert_with(|| intent_text(text, Some(target), &[], phrases, query).0);
+            phrase.intent(&mut literal_text);
+            if query.accepts(&CommandCandidate::new(intent, &literal_text, true)) {
+                needs_start &= !supports_start;
+                needs_end &= !supports_end;
+                if !needs_start && !needs_end {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// The cosine similarity of `text` and an embedded line, or `None` when `text` says nothing.
+fn cosine_of(
+    embedder: &Embedder,
+    scratch: &mut Scratch,
+    line: &[f32],
+    text: &str,
+    buffer: &mut [f32],
+) -> Option<f32> {
+    if text.is_empty() {
+        return None;
+    }
+    embedder.embed_with(text, scratch, buffer);
+    if !has_signal(buffer) {
+        return None;
+    }
+    let score = cosine_similarity(line, buffer).clamp(-1.0, 1.0);
+    score.is_finite().then_some(score)
+}
+
 /// Scores every phrase and returns the command of the best one.
+///
+/// The cancel phrases always compete, and the filter of `query` removes command phrases before
+/// they do. Semantic and word overlap rankings scan for the best score, and lexical and hybrid
+/// rankings fuse their scores with `rank_rows`. The winners are the command phrases whose score
+/// ties the best one. The hint only orders the aliases that bind the values.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one pass reads the ranking, the binding, and the checks of a turn in order"
+)]
 fn rank<'a, T>(
     phrases: &impl Phrases<T>,
     input: &'a str,
     embedder: &Embedder,
     min_similarity: f32,
+    query: &TurnQuery<'_>,
     targets: &(impl TargetLookup + ?Sized),
-) -> Option<Command<'a, T>> {
+) -> Result<Option<Command<'a, T>>, SearchError> {
     if phrases.count() == 0 {
-        return None;
+        return Ok(None);
     }
     let text = trim_vocabulary(input);
-    let words = Words::split(text)?;
-    let target = find_target(text, &words, phrases, targets)?;
-    let (intent, unclear) = intent_text(text, target, &[], phrases);
+    let Some(words) = Words::split(text) else {
+        return Ok(None);
+    };
+    let Some(target) = find_target(text, &words, phrases, query, targets) else {
+        return Ok(None);
+    };
+    let (intent, unclear) = intent_text(text, target, &[], phrases, query);
 
     let mut scratch = Scratch::new();
-    let mut query = vec![0.0; embedder.dim()];
-    embedder.embed_with(&intent, &mut scratch, &mut query);
-    if !has_signal(&query) {
-        return None;
+    let mut line = vec![0.0; embedder.dim()];
+    embedder.embed_with(&intent, &mut scratch, &mut line);
+    if !has_signal(&line) {
+        return Ok(None);
     }
-    let mut candidate = vec![0.0; embedder.dim()];
-    let mut literal_text = String::new();
-    // A model can give a word such as "on" almost no weight, so "put on" would mean "turn off".
-    // The phrase with the most words that the user wrote wins, and meaning settles the rest.
-    let mut best = (0, f32::NEG_INFINITY);
-    let mut winners: Vec<usize> = Vec::new();
-    // Whether a cancel phrase has the best score, alone or tied.
-    let mut cancelled = false;
     let commands = phrases.count();
-    for index in 0..commands + phrases.cancel_count() {
+    let rows = commands + phrases.cancel_count();
+    // The literal text of a row, as it is embedded and shown to the filter and the hint.
+    let row_text = |index: usize, out: &mut String| {
         if index < commands {
-            phrases.phrase(index).intent(&mut literal_text);
+            phrases.phrase(index).intent(out);
         } else {
-            literal_text.clear();
-            literal_text.push_str(phrases.cancel_phrase(index - commands).trim());
+            out.clear();
+            out.push_str(phrases.cancel_phrase(index - commands).trim());
         }
-        if literal_text.is_empty() {
-            continue;
+    };
+    let mut buffer = vec![0.0; embedder.dim()];
+    let mut literal_text = String::new();
+    // The command phrases that tie for the best score, in phrase order, and whether a cancel
+    // phrase ties with them.
+    let mut winners: Vec<usize> = Vec::new();
+    let mut cancelled = false;
+    if !query.ranking().needs_lexical_index() {
+        // A model can give a word such as "on" almost no weight, so "put on" would mean "turn
+        // off". The phrase with the most words that the user wrote wins, and meaning settles
+        // the rest.
+        let word_overlap = query.ranking() == Ranking::word_overlap();
+        let scores = (0..rows).filter_map(|index| {
+            row_text(index, &mut literal_text);
+            if index < commands
+                && !query.accepts(&CommandCandidate::new(
+                    &intent,
+                    &literal_text,
+                    phrases.phrase(index).has_target(),
+                ))
+            {
+                return None;
+            }
+            let score = cosine_of(embedder, &mut scratch, &line, &literal_text, &mut buffer)?;
+            let overlap = if word_overlap {
+                shared_words(&intent, &literal_text)
+            } else {
+                0
+            };
+            Some((index, (overlap, score)))
+        });
+        best_rows(scores, &mut winners);
+        cancelled = winners.last().is_some_and(|&row| row >= commands);
+    } else {
+        let mut ranked = Vec::new();
+        let mut lexical = LexicalScratch::new();
+        let mut semantic_text = String::new();
+        let mut eligible_text = String::new();
+        rank_rows(
+            rows,
+            query.lexical_index().map(|index| (index, intent.as_str())),
+            query.ranking(),
+            |index| {
+                row_text(index, &mut semantic_text);
+                cosine_of(embedder, &mut scratch, &line, &semantic_text, &mut buffer)
+            },
+            |index| {
+                row_text(index, &mut eligible_text);
+                index >= commands
+                    || query.accepts(&CommandCandidate::new(
+                        &intent,
+                        &eligible_text,
+                        phrases.phrase(index).has_target(),
+                    ))
+            },
+            |_| false,
+            Ties::Shared,
+            &mut lexical,
+            &mut ranked,
+        )?;
+        let best = ranked
+            .iter()
+            .map(|ranked| ranked.score)
+            .fold(f32::NEG_INFINITY, f32::max);
+        for ranked in ranked.iter().filter(|ranked| ranked.score == best) {
+            if ranked.row >= commands {
+                cancelled = true;
+            } else {
+                winners.push(ranked.row);
+            }
         }
-        embedder.embed_with(&literal_text, &mut scratch, &mut candidate);
-        if !has_signal(&candidate) {
-            continue;
-        }
-        let score = cosine_similarity(&query, &candidate).clamp(-1.0, 1.0);
-        if !score.is_finite() {
-            continue;
-        }
-        let is_cancel = index >= commands;
-        let rank = (shared_words(&intent, &literal_text), score);
-        if rank > best {
-            best = rank;
-            winners.clear();
-            cancelled = is_cancel;
-        } else if rank == best {
-            cancelled |= is_cancel;
-        } else {
-            continue;
-        }
-        if !is_cancel {
-            winners.push(index);
-        }
+        winners.sort_unstable();
     }
-    if cancelled || winners.is_empty() || best.1 < min_similarity {
-        return None;
+    if cancelled || winners.is_empty() {
+        return Ok(None);
     }
     // Phrases of different actions, or one action spelled with and without a named target,
     // are a tie that no one can break.
@@ -487,61 +889,114 @@ fn rank<'a, T>(
         .iter()
         .all(|&index| same_command(&phrases.phrase(index)))
     {
-        return None;
+        return Ok(None);
     }
-    // The winner is the action. Any of its phrases can read the line, since one alias may
-    // write the unit of a value and another may not. They must agree, and no other action
-    // is tried.
-    let mut bound: Option<Binding> = None;
-    let mut remaining = MAX_BINDING_STEPS;
+    // The score that ranked a winner can be a BM25 or a fused one, so every winner also needs
+    // the meaning of the line to be close enough.
+    let mut passing: Vec<usize> = Vec::new();
+    for &index in &winners {
+        row_text(index, &mut literal_text);
+        if cosine_of(embedder, &mut scratch, &line, &literal_text, &mut buffer)
+            .is_some_and(|score| score >= min_similarity)
+        {
+            passing.push(index);
+        }
+    }
+    if passing.is_empty() {
+        return Ok(None);
+    }
+    // The winner is the action. Any of its eligible phrases can read the line, since one alias
+    // may write the unit of a value and another may not. The hinted ones go first. They must
+    // agree, and no other action is tried.
+    let mut aliases: Vec<(usize, bool)> = Vec::new();
     for index in 0..commands {
         let phrase = phrases.phrase(index);
         if !same_command(&phrase) {
             continue;
         }
-        let candidate = bind(text, &words, target, &phrase, phrases, &mut remaining);
-        if remaining == 0 {
-            return None;
-        }
-        let candidate = match candidate {
-            Readings::Missing => continue,
-            Readings::Unique(candidate) => candidate,
-            Readings::Ambiguous => return None,
-        };
-        match &bound {
-            Some(known) if *known != candidate => return None,
-            Some(_) => {}
-            None => bound = Some(candidate),
+        row_text(index, &mut literal_text);
+        let shown = CommandCandidate::new(&intent, &literal_text, phrase.has_target());
+        if query.accepts(&shown) {
+            aliases.push((index, query.prefers(&shown)));
         }
     }
-    let bound = bound?;
+    aliases.sort_by_key(|&(_, hinted)| !hinted);
+    let mut bound: Option<Binding> = None;
+    let mut remaining = MAX_BINDING_STEPS;
+    for &(index, _) in &aliases {
+        let phrase = phrases.phrase(index);
+        let reading = bind(
+            text,
+            &words,
+            target,
+            &phrase,
+            phrases,
+            &aliases,
+            &mut remaining,
+        );
+        if remaining == 0 {
+            return Ok(None);
+        }
+        let reading = match reading {
+            Readings::Missing => continue,
+            Readings::Unique(reading) => reading,
+            Readings::Ambiguous => return Ok(None),
+        };
+        match &bound {
+            Some(known) if *known != reading => return Ok(None),
+            Some(_) => {}
+            None => bound = Some(reading),
+        }
+    }
+    let Some(bound) = bound else {
+        return Ok(None);
+    };
     if bound.count > 0 || unclear {
         // The text used for a field cannot also supply the evidence for the command.
-        let (intent, unclear) = intent_text(text, target, &bound.fields[..bound.count], phrases);
+        let (intent, unclear) =
+            intent_text(text, target, &bound.fields[..bound.count], phrases, query);
         if unclear {
-            return None;
+            return Ok(None);
         }
-        embedder.embed_with(&intent, &mut scratch, &mut query);
-        if !has_signal(&query)
-            || !winners.iter().any(|&index| {
-                phrases.phrase(index).intent(&mut literal_text);
-                embedder.embed_with(&literal_text, &mut scratch, &mut candidate);
-                cosine_similarity(&query, &candidate) >= min_similarity
-            })
-        {
-            return None;
+        embedder.embed_with(&intent, &mut scratch, &mut line);
+        if !has_signal(&line) {
+            return Ok(None);
+        }
+        // The same alias must pass before and after the values are removed.
+        let confirmed = passing.iter().any(|&index| {
+            row_text(index, &mut literal_text);
+            query.accepts(&CommandCandidate::new(
+                &intent,
+                &literal_text,
+                phrases.phrase(index).has_target(),
+            )) && cosine_of(embedder, &mut scratch, &line, &literal_text, &mut buffer)
+                .is_some_and(|score| score >= min_similarity)
+        });
+        if !confirmed {
+            return Ok(None);
         }
     }
     let mut fields = [""; MAX_CAPTURES];
     for (slot, range) in fields.iter_mut().zip(&bound.fields[..bound.count]) {
         *slot = &text[range.0..range.1];
     }
-    let action = phrases.build(first.action, &fields[..bound.count])?;
+    let Some(action) = phrases.build(first.action, &fields[..bound.count]) else {
+        return Ok(None);
+    };
     let target = match bound.target {
-        Some((start, end)) => recognized_selector(&text[start..end], phrases.previous(), targets)?,
+        Some((start, end)) => {
+            let Some(selector) =
+                recognized_selector(&text[start..end], phrases.previous(), |name| {
+                    targets.contains_selector(name)
+                })
+            else {
+                return Ok(None);
+            };
+            selector
+        }
         None => TargetSelector::Previous,
     };
-    Some(Command { action, target })
+    Ok(Some(Command { action, target }))
 }
 
 /// Counts the words of `phrase` that also occur in `written`, ignoring ASCII case.
@@ -572,13 +1027,14 @@ enum Spelling<'p> {
 }
 
 /// The words the user said about what to do: no target, and each unknown word that has
-/// one unambiguous spelling among the vocabulary words replaced by it. The flag records
-/// words with several possible spellings so they can be checked after field binding.
+/// one unambiguous spelling among eligible vocabulary words replaced by it. The flag
+/// records words with several possible spellings so they can be checked after field binding.
 fn intent_text<T>(
     text: &str,
     target: Option<TargetSpan>,
     fields: &[(usize, usize)],
     phrases: &impl Phrases<T>,
+    query: &TurnQuery<'_>,
 ) -> (String, bool) {
     let mut unclear = false;
     let mut intent = String::new();
@@ -595,48 +1051,83 @@ fn intent_text<T>(
         .iter()
         .copied()
         .chain(core::iter::once((text.len(), text.len())))
-        .map(|(start, end)| {
+        .map(move |(start, end)| {
             let gap = &text[cursor..start];
             cursor = end;
             gap
         });
-    for word in gaps.flat_map(str::split_whitespace) {
-        let written = match spelling(word, phrases) {
-            Spelling::Keep => word,
-            Spelling::Replace(known) => known,
-            Spelling::Unclear => {
-                unclear = true;
-                continue;
-            }
-        };
-        if !intent.is_empty() {
-            intent.push(' ');
+    let words = gaps.flat_map(str::split_whitespace);
+    let mut hypothesis = String::new();
+    let mut literal = String::new();
+    for (index, word) in words.clone().enumerate() {
+        let mut selected = spelling(word, phrases, |_, _| true);
+        if query.has_filter() && !matches!(selected, Spelling::Keep) {
+            // Test one substitution at a time, keeping other words as typed. The assembled
+            // intent is filtered again during ranking. Reuse these buffers across suggestions.
+            selected = spelling(word, phrases, |phrase, known| {
+                hypothesis.clear();
+                for (other, written) in words.clone().enumerate() {
+                    let part = if other == index { known } else { written };
+                    push_word(&mut hypothesis, part);
+                }
+                phrase.intent(&mut literal);
+                query.accepts(&CommandCandidate::new(
+                    &hypothesis,
+                    &literal,
+                    phrase.has_target(),
+                ))
+            });
         }
-        intent.push_str(written);
+        match selected {
+            Spelling::Keep => push_word(&mut intent, word),
+            Spelling::Replace(known) => push_word(&mut intent, known),
+            Spelling::Unclear => unclear = true,
+        }
     }
     (intent, unclear)
 }
 
+/// Appends a word to an intent, separated by one space.
+fn push_word(intent: &mut String, word: &str) {
+    if !intent.is_empty() {
+        intent.push(' ');
+    }
+    intent.push_str(word);
+}
+
 /// Looks `word` up among the words of the command and cancel phrases. Only a word of at least
 /// [`MIN_CORRECTED_LETTERS`] is replaced, but a shorter one that two vocabulary words could be
-/// still makes the line unclear.
-fn spelling<'p, T>(word: &str, phrases: &'p impl Phrases<T>) -> Spelling<'p> {
+/// still makes the line unclear. A known word keeps its spelling, and cancel phrases always
+/// support their suggestions.
+fn spelling<'p, T>(
+    word: &str,
+    phrases: &'p impl Phrases<T>,
+    mut supports: impl FnMut(PhraseRef<'p>, &'p str) -> bool,
+) -> Spelling<'p> {
     let core = word.trim_matches(|ch: char| ch.is_ascii_punctuation());
     if core.len() < 2 || !core.bytes().all(|byte| byte.is_ascii_alphabetic()) {
         return Spelling::Keep;
     }
     let mut found: Option<&str> = None;
     let mut ambiguous = false;
-    let commands = (0..phrases.count()).flat_map(|index| phrases.phrase(index).words());
-    let cancels = (0..phrases.cancel_count())
-        .flat_map(|index| phrases.cancel_phrase(index).split_whitespace());
-    for known in commands.chain(cancels) {
+    let commands = (0..phrases.count()).flat_map(|index| {
+        let phrase = phrases.phrase(index);
+        phrase.words().map(move |known| (known, Some(phrase)))
+    });
+    let cancels = (0..phrases.cancel_count()).flat_map(|index| {
+        phrases
+            .cancel_phrase(index)
+            .split_whitespace()
+            .map(|known| (known, None))
+    });
+    for (known, phrase) in commands.chain(cancels) {
         if known.eq_ignore_ascii_case(core) {
             return Spelling::Keep;
         }
         if known.len() < 2
             || !known.bytes().all(|byte| byte.is_ascii_alphabetic())
             || !one_edit_apart(core.as_bytes(), known.as_bytes())
+            || phrase.is_some_and(|phrase| !supports(phrase, known))
         {
             continue;
         }
@@ -715,6 +1206,7 @@ fn bind<T>(
     target: Option<TargetSpan>,
     phrase: &PhraseRef<'_>,
     phrases: &impl Phrases<T>,
+    aliases: &[(usize, bool)],
     remaining: &mut usize,
 ) -> Readings {
     if phrase.has_target() != target.is_some() {
@@ -726,6 +1218,7 @@ fn bind<T>(
         words,
         phrase,
         phrases,
+        aliases,
         target,
         ranges: [(0, 0); MAX_CAPTURES],
         consumed: [(0, 0); MAX_CAPTURES],
@@ -743,6 +1236,8 @@ struct Search<'s, T, P> {
     words: &'s Words,
     phrase: &'s PhraseRef<'s>,
     phrases: &'s P,
+    /// The eligible aliases of this action and target mode, with their hint flags.
+    aliases: &'s [(usize, bool)],
     target: Option<(usize, usize)>,
     /// The value range of each capture so far, in capture order.
     ranges: [(usize, usize); MAX_CAPTURES],
@@ -934,10 +1429,8 @@ impl<T, P: Phrases<T>> Search<'_, T, P> {
                 literal_words[word] = true;
             }
         }
-        for alias in (0..self.phrases.count()).map(|index| self.phrases.phrase(index)) {
-            if alias.action != self.phrase.action {
-                continue;
-            }
+        for &(row, _) in self.aliases {
+            let alias = self.phrases.phrase(row);
             for (capture, &slot) in alias.slots.iter().enumerate() {
                 if slot != TARGET_SLOT
                     && self.extra_fields(&gap, &literal_words, &alias, capture..=capture, fields)
@@ -1063,10 +1556,8 @@ impl<T, P: Phrases<T>> Search<'_, T, P> {
             return true;
         }
         // A spare value may use a unit from another spelling of this action.
-        for alias in (0..self.phrases.count()).map(|index| self.phrases.phrase(index)) {
-            if alias.action != self.phrase.action {
-                continue;
-            }
+        for &(row, _) in self.aliases {
+            let alias = self.phrases.phrase(row);
             for (capture, &slot) in alias.slots.iter().enumerate() {
                 if slot == TARGET_SLOT {
                     continue;
@@ -1229,4 +1720,23 @@ fn looks_numeric(word: &str) -> bool {
     (!whole.is_empty() || fraction.is_some_and(|digits| !digits.is_empty()))
         && whole.bytes().all(|byte| byte.is_ascii_digit())
         && fraction.is_none_or(|digits| digits.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CommandCandidate;
+
+    #[test]
+    fn both_cue_helpers_use_word_boundaries() {
+        let candidate = CommandCandidate {
+            intent: "switch (OFF), before noon",
+            phrase: "turn off!",
+            has_target: true,
+        };
+        assert!(candidate.intent_contains("off"));
+        assert!(candidate.phrase_contains("OFF"));
+        assert!(!candidate.intent_contains("on"));
+        assert!(!candidate.phrase_contains("of"));
+        assert!(!candidate.phrase_contains(""));
+    }
 }

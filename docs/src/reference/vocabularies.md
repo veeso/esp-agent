@@ -110,12 +110,24 @@ and `previous` forbids it.
   runs it. A vocabulary is `Copy`.
 - `Vocabulary::with_cancel(phrases)` sets the cancel phrases of a vocabulary built
   with `new`. It does not normalize or check them as `vocabulary!` does.
-- `Vocabulary::parse_turn(input, embedder, min_similarity, &targets)` is the
+- `Vocabulary::parse_turn(input, embedder, min_similarity, query, &targets)` is the
   parser of a turn. It returns the exact command with the score `1.0`, and
   otherwise ranks the phrases of a vocabulary made by `vocabulary!` or
   `derived()`. A vocabulary made with `new` has no phrases to rank, so it
-  recognizes exact commands only. `ActiveVocabulary` and `RuntimeVocabulary`
-  have the same method.
+  recognizes exact commands only and rejects `Ranking::word_overlap()`.
+  `ActiveVocabulary` and `RuntimeVocabulary`
+  have the same method. `query` is the `TurnQuery` of the turn, which carries the
+  ranking, the filter, the hint, and the postings, and the method returns
+  `Err(SearchError)` for a ranking that cannot run.
+- `build_lexical_index(config)` builds the BM25 postings that the lexical and
+  hybrid rankings read: one row for each command phrase, in phrase order, then
+  one for each cancel phrase. It returns `VocabularyError::OutOfMemory` when a
+  reservation fails. A handwritten `TurnHandler` hands it to its turns with
+  `TurnQuery::with_lexical_index`, and builds it again after a phrase is added to a
+  `RuntimeVocabulary`. The ranking returns `SearchError::MismatchedLexicalIndex`
+  if the postings have different rows or a different row order. A `CommandHandler`
+  builds and keeps its own postings: pass a `LexicalConfig` to
+  `CommandHandler::with_lexical_index`.
 - `cancels(input)`, on a `Vocabulary<T>` or an `ActiveVocabulary<T>`, tells
   whether the input is a cancel phrase.
 - `Vocabulary::<Action>::derived()` wraps `Action::parse_command`, including any
@@ -168,7 +180,7 @@ the vocabularies written for the old name.
   target and has no `{target}`.
 - `insert_cancel(phrase)` adds a [cancel phrase](#cancel-phrases).
 - `parse(input)` extracts the command that spells all of the input.
-- `parse_turn(input, embedder, min_similarity, &targets)` also ranks the phrases
+- `parse_turn(input, embedder, min_similarity, query, &targets)` also ranks the phrases
   by meaning, as for a compiled vocabulary. Ranking allocates temporary buffers.
 - `cancels(input)` tells whether the input is a cancel phrase.
 - `len()`, `is_empty()`, `limits()`, and `bytes()` describe what it holds.

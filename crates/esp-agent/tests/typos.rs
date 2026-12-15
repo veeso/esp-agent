@@ -9,7 +9,11 @@ mod console;
 mod home;
 
 use esp_agent::model::{Embedder, Model, model};
-use esp_agent::turns::Conversation;
+use esp_agent::ranking::{LexicalConfig, Query, Ranking};
+use esp_agent::turns::{
+    CommandCandidate, CommandHandler, Conversation, RuntimeVocabulary, TargetCatalog, TargetId,
+    TurnCommands, TurnOutcome, targets,
+};
 
 static USEM: Model = model!("../../examples/common/model", encoding = "int8-row");
 
@@ -93,4 +97,80 @@ fn one_wrong_key_never_runs_another_command() {
         refused.len() * 100 < total,
         "refused of {total}: {refused:?}"
     );
+}
+
+#[test]
+fn rejected_phrases_cannot_make_fallback_spelling_ambiguous() {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, TurnCommands)]
+    enum Action {
+        #[command("switch {target}")]
+        On,
+        #[command("swatch {target}")]
+        Off,
+    }
+
+    static LIGHTS: TargetCatalog = targets! {
+        device Lights = 1, "the lights" {}
+    };
+
+    let on = ("On", "switch {target}");
+    let off = ("Off", "swatch {target}");
+    for phrases in [&[on][..], &[on, off], &[off, on]] {
+        let mut vocabulary = RuntimeVocabulary::<Action>::new();
+        for &(name, phrase) in phrases {
+            vocabulary.insert_explicit(name, phrase).unwrap();
+        }
+        let mut handler = CommandHandler::new(&LIGHTS, vocabulary, |action, ids: &[TargetId]| {
+            Ok::<_, core::convert::Infallible>((action, ids.to_vec()))
+        })
+        .with_lexical_index(LexicalConfig::default())
+        .unwrap();
+        let mut conversation = Conversation::new(Embedder::new(USEM));
+        let filter = |candidate: &CommandCandidate<'_>| {
+            candidate.intent == "please switch" && !candidate.phrase_contains("swatch")
+        };
+        let lexical = |input| Query::new(input).with_ranking(Ranking::lexical());
+        assert_eq!(
+            conversation
+                .turn(
+                    lexical("please swtch the lights").filter(filter),
+                    0.2,
+                    &mut handler,
+                )
+                .unwrap(),
+            TurnOutcome::Executed((Action::On, vec![1])),
+            "{phrases:?}",
+        );
+        if phrases.len() == 2 {
+            assert_eq!(
+                conversation
+                    .turn(lexical("please swtch the lights"), 0.2, &mut handler)
+                    .unwrap(),
+                TurnOutcome::Unrecognized,
+                "{phrases:?}",
+            );
+            assert_eq!(
+                conversation
+                    .turn(
+                        lexical("swatch the lights").filter(filter),
+                        0.2,
+                        &mut handler,
+                    )
+                    .unwrap(),
+                TurnOutcome::Executed((Action::Off, vec![1])),
+                "{phrases:?}",
+            );
+            assert_eq!(
+                conversation
+                    .turn(
+                        lexical("please swatch the lights").filter(filter),
+                        0.2,
+                        &mut handler,
+                    )
+                    .unwrap(),
+                TurnOutcome::Unrecognized,
+                "{phrases:?}",
+            );
+        }
+    }
 }

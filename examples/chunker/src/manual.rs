@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 
 use esp_agent::chunker::{ChunkConfig, Chunker, Metadata, Section};
 use esp_agent::model::{Embedder, Model};
-use esp_agent::search::Knowledge;
+use esp_agent::search::Corpus;
 
 /// The complete source, stored in flash. A blank pair of lines separates chapters.
 pub const TEXT: &str = include_str!("sqlite-guide.txt");
@@ -27,7 +27,7 @@ pub struct Payload {
 // ANCHOR_END: payload
 
 /// Builds a searchable index over chapters of the embedded guide.
-pub fn index(model: Model) -> Knowledge<Payload> {
+pub fn index(model: Model) -> Corpus<Payload> {
     let mut sections = Vec::new();
     let mut start = 0;
     for chapter in TEXT.split_inclusive("\n\n\n") {
@@ -40,14 +40,14 @@ pub fn index(model: Model) -> Knowledge<Payload> {
     }
 
     // ANCHOR: split_and_index
-    let mut knowledge = Knowledge::new(Embedder::new(model));
+    let mut corpus = Corpus::new(Embedder::new(model));
     let config = ChunkConfig::Semantic {
         min_tokens: MIN_TOKENS,
         max_tokens: MAX_TOKENS,
         overlap_tokens: OVERLAP_TOKENS,
         threshold: 0.8,
     };
-    let chunker = Chunker::new(knowledge.embedder(), config).expect("the limits fit the model");
+    let chunker = Chunker::new(corpus.embedder(), config).expect("the limits fit the model");
     let passages = chunker
         .split_sections(1, TEXT, &sections)
         .expect("the chapters cover the guide");
@@ -56,8 +56,8 @@ pub fn index(model: Model) -> Knowledge<Payload> {
             metadata: passage.metadata,
             reference: "https://www.sqlite.org/cli.html",
         };
-        knowledge.insert(passage.text, payload);
+        corpus.insert(passage.text, payload);
     }
     // ANCHOR_END: split_and_index
-    knowledge
+    corpus
 }

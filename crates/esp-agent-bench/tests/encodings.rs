@@ -6,7 +6,6 @@ use std::path::PathBuf;
 
 use esp_agent::classifier::{ClassifierError, SemanticClassifier};
 use esp_agent::model::{Embedder, Encoding as ModelEncoding, Model};
-use esp_agent::search::{Agent, AgentError, Knowledge};
 use esp_agent_bench::corpus::CORPUS;
 use esp_agent_pack::{Encoding, HEADER_LEN, pack, pack_with};
 use serde_json::Value;
@@ -135,19 +134,6 @@ fn equal_width_models() -> [Model; 2] {
         let image = pack_with(&shapes(folder), Encoding::Int8PerRow).unwrap();
         Model::from_bytes(image.leak()).unwrap()
     })
-}
-
-#[test]
-fn equal_width_index_of_another_model_is_refused() {
-    let [old, new] = equal_width_models();
-    assert_eq!((old.dim(), old.vocab_size()), (new.dim(), new.vocab_size()));
-    let mut index = Knowledge::with_capacity(Embedder::new(old), CORPUS.len());
-    index.extend(CORPUS.map(|text| (text, ())));
-    assert!(Agent::new(old, &index).is_ok());
-    assert_eq!(
-        Agent::new(new, &index).err(),
-        Some(AgentError::ModelMismatch)
-    );
 }
 
 #[test]

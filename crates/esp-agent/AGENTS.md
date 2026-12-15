@@ -10,9 +10,10 @@ The facade that firmware depends on.
   module re-exports its layer and holds that module's `//!` guide: `src/model.rs` (`esp-agent-model`), `src/chunker.rs`
   (`esp-agent-chunker`), `src/classifier.rs`
   (`esp-agent-classifier`), `src/search.rs` (`esp-agent-retrieval`), and `src/turns.rs`
-  (`esp-agent-turns`). `src/turns.rs` also holds the hidden re-export of the turns
+  (`esp-agent-turns`), and `src/ranking.rs` (`esp-agent-ranking`). `src/turns.rs` also holds the hidden re-export of the turns
   crate's `_private` module that the derive needs.
-- Features: `search` (default) re-exports `esp-agent-retrieval`, `turns`
+- Features: `search` (default) re-exports `esp-agent-retrieval`, `ranking` re-exports
+  `esp-agent-ranking` (`search`, `classifier`, and `turns` enable it), `turns`
   re-exports `esp-agent-turns`, `chunker` re-exports `esp-agent-chunker`, and `classifier` re-exports
   `esp-agent-classifier`. The model layer is always re-exported.
 - `tests/`: the tests that span layers or include example firmware code:
@@ -31,7 +32,8 @@ The facade that firmware depends on.
 ## Dependencies
 
 - The facade depends on `esp-agent-model`. Its optional layer dependencies are
-  `esp-agent-chunker`, `esp-agent-classifier`, `esp-agent-retrieval`, and `esp-agent-turns`.
+  `esp-agent-chunker`, `esp-agent-classifier`, `esp-agent-ranking`, `esp-agent-retrieval`, and
+  `esp-agent-turns`.
 - Never: `esp-hal` or any chip crate, and no cargo features that select chips.
 
 ## `no_std`
@@ -58,8 +60,8 @@ The facade that firmware depends on.
 
 - `chunker.rs` needs `chunker` and `search`. It checks passage boundaries and
   traces indexed passages back to the source used by the firmware example.
-- `cross_layer.rs` pins that facade types are the layer types and that an
-  `Agent` and a `Conversation` work side by side.
+- `cross_layer.rs` pins that facade types are the layer types and that a
+  `Corpus` and a `Conversation` work side by side.
 - `home_assistant.rs`, `typos.rs`, and `default_model.rs` include example firmware
   code, which imports `esp_agent::`, so they live here. `typos.rs` and
   `default_model.rs` embed the usem-500k-en model from `just download_test_model`.
@@ -67,7 +69,7 @@ The facade that firmware depends on.
   declare such needs with `required-features` in `Cargo.toml`.
 - `diagnostic.rs` builds downstream crates that depend only on `esp-agent`.
 - `features.rs` builds a downstream crate for each feature set (minimal,
-  default, turns-only, classifier-only, chunker-only, and combined) and pins the layers each one compiles and
+  default, ranking-only, turns-only, classifier-only, chunker-only, and combined) and pins the layers each one compiles and
   exposes. It also checks that only capability modules are exported at the crate root.
 
 ## Checks

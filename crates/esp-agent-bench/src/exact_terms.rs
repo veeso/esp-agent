@@ -5,41 +5,33 @@
 //! [`EXACT_CORPUS`].
 
 use crate::baseline::{CaseKind, SearchCase, SearchExpect};
-
-/// Three error codes with conflicting causes and three passages that differ in a number or unit.
-pub const EXACT_CORPUS: [&str; 6] = [
-    "Error E41 indicates a motor communication failure. Inspect the wiring.",
-    "Error E42 indicates excessive motor temperature. Allow the motor to cool before restarting.",
-    "Error E43 indicates excessive water temperature. Check the heating element.",
-    "Connect the display data line to GPIO 21.",
-    "Connect the display clock line to GPIO 22.",
-    "Replace the bearing when vibration rises above 7 mm/s.",
-];
+pub use crate::exact_terms_data::EXACT_CORPUS;
+use crate::exact_terms_data::EXACT_QUERIES;
 
 /// Queries that name a code or a pin, and a paraphrase that shares no technical terms with its passage.
 pub const EXACT_CASES: [SearchCase; 4] = [
     SearchCase {
         label: "error-e42",
         kind: CaseKind::Ranking,
-        query: "error E42",
+        query: EXACT_QUERIES[0],
         expect: SearchExpect::Top(1),
     },
     SearchCase {
         label: "meaning-e41",
         kind: CaseKind::Ranking,
-        query: "What does E41 mean?",
+        query: EXACT_QUERIES[1],
         expect: SearchExpect::Top(0),
     },
     SearchCase {
         label: "gpio-22",
         kind: CaseKind::Ranking,
-        query: "what is on GPIO 22",
+        query: EXACT_QUERIES[2],
         expect: SearchExpect::Top(4),
     },
     SearchCase {
         label: "engine-hot",
         kind: CaseKind::Ranking,
-        query: "The engine is getting too hot",
+        query: EXACT_QUERIES[3],
         expect: SearchExpect::Top(1),
     },
 ];

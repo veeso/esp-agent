@@ -2,8 +2,12 @@
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
+use core::fmt;
 
 use esp_agent_model::Embedder;
+use esp_agent_ranking::{LexicalIndex, Ranking, SearchError};
+
+use crate::semantic::{CommandCandidate, check_ranking};
 
 /// A stable identifier of one device that firmware can act on.
 ///
@@ -58,6 +62,130 @@ pub enum TurnOutcome<Success, Error> {
     Cancelled,
 }
 
+/// A test on a [`CommandCandidate`], shared by the filter and the hint of a [`TurnQuery`].
+type CandidateTest<'q> = &'q dyn Fn(&CommandCandidate<'_>) -> bool;
+
+/// How one turn ranks the phrases of a vocabulary.
+///
+/// [`Conversation::turn`](crate::Conversation::turn) builds it from the
+/// [`Query`](esp_agent_ranking::Query) of the turn and hands it to every
+/// [`TurnHandler::parse`] call of that turn. It is `Copy`, so a handler passes it on freely. A
+/// handler that delegates to [`Vocabulary::parse_turn`](crate::Vocabulary::parse_turn) passes it
+/// unchanged.
+///
+/// It carries the [`Ranking`], the filter for fallback candidates, the hint for binding aliases,
+/// and the postings of the vocabulary that a lexical or hybrid ranking reads. Use
+/// [`accepts`](Self::accepts) to filter candidates before scoring. Use [`prefers`](Self::prefers)
+/// only to put preferred aliases of the winning action and target mode first when trying to
+/// bind the input.
+#[derive(Clone, Copy)]
+pub struct TurnQuery<'q> {
+    ranking: Ranking,
+    filter: Option<CandidateTest<'q>>,
+    hint: Option<CandidateTest<'q>>,
+    lexical: Option<&'q LexicalIndex>,
+    lexical_matches_vocabulary: bool,
+}
+
+impl<'q> TurnQuery<'q> {
+    /// Creates a query that ranks by `ranking`, with no filter, no hint, and no postings.
+    #[must_use]
+    pub const fn new(ranking: Ranking) -> Self {
+        Self {
+            ranking,
+            filter: None,
+            hint: None,
+            lexical: None,
+            lexical_matches_vocabulary: false,
+        }
+    }
+
+    /// Returns the query with the filter and the hint of a turn.
+    pub(crate) const fn with_tests(
+        mut self,
+        filter: Option<CandidateTest<'q>>,
+        hint: Option<CandidateTest<'q>>,
+    ) -> Self {
+        self.filter = filter;
+        self.hint = hint;
+        self
+    }
+
+    /// Returns the query with the postings that a lexical or hybrid ranking reads.
+    ///
+    /// The postings have one row for each command phrase literal, in phrase order, followed by
+    /// one for each cancel phrase. Build them from the active vocabulary with
+    /// [`Vocabulary::build_lexical_index`](crate::Vocabulary::build_lexical_index).
+    #[must_use]
+    pub const fn with_lexical_index(mut self, lexical: &'q LexicalIndex) -> Self {
+        self.lexical = Some(lexical);
+        self.lexical_matches_vocabulary = false;
+        self
+    }
+
+    /// Attaches postings that the handler built and keeps with the vocabulary it parses.
+    pub(crate) const fn with_owned_lexical_index(mut self, lexical: &'q LexicalIndex) -> Self {
+        self.lexical = Some(lexical);
+        self.lexical_matches_vocabulary = true;
+        self
+    }
+
+    /// Returns the ranking of the turn.
+    #[must_use]
+    pub const fn ranking(&self) -> Ranking {
+        self.ranking
+    }
+
+    pub(crate) const fn has_filter(&self) -> bool {
+        self.filter.is_some()
+    }
+
+    /// Returns whether the filter accepts `candidate`. Without a filter, every candidate does.
+    #[must_use]
+    pub fn accepts(&self, candidate: &CommandCandidate<'_>) -> bool {
+        self.filter.is_none_or(|filter| filter(candidate))
+    }
+
+    /// Returns whether the hint prefers `candidate`. Without a hint, no candidate is preferred.
+    #[must_use]
+    pub fn prefers(&self, candidate: &CommandCandidate<'_>) -> bool {
+        self.hint.is_some_and(|hint| hint(candidate))
+    }
+
+    /// Returns the postings of the vocabulary, when the turn has them.
+    #[must_use]
+    pub const fn lexical_index(&self) -> Option<&'q LexicalIndex> {
+        self.lexical
+    }
+
+    /// Returns postings whose row identity still needs checking against the vocabulary.
+    pub(crate) const fn unverified_lexical_index(&self) -> Option<&'q LexicalIndex> {
+        if self.lexical_matches_vocabulary {
+            None
+        } else {
+            self.lexical
+        }
+    }
+}
+
+impl Default for TurnQuery<'_> {
+    /// Ranks by [`Ranking::semantic`].
+    fn default() -> Self {
+        Self::new(Ranking::semantic())
+    }
+}
+
+impl fmt::Debug for TurnQuery<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TurnQuery")
+            .field("ranking", &self.ranking)
+            .field("filter", &self.filter.is_some())
+            .field("hint", &self.hint.is_some())
+            .field("lexical", &self.lexical.is_some())
+            .finish()
+    }
+}
+
 /// The firmware side of a [`Conversation`](crate::Conversation): its vocabulary, its
 /// catalog of targets, and the calls that act on them.
 ///
@@ -98,19 +226,45 @@ pub trait TurnHandler<T> {
     /// `embedder` is the conversation's embedder, so scoring uses the tokenizer and the settings of
     /// the conversation. `min_similarity` is the lowest score that the conversation accepts, as
     /// [`Conversation::turn`](crate::Conversation::turn) documents. The conversation calls `parse`
-    /// only with a finite value in `0.0..=1.0`.
+    /// only with a finite value in `0.0..=1.0`. `query` says how to rank the phrases of the turn,
+    /// and the conversation passes the same one to every call of the turn.
     ///
     /// A parser that understands exact text only acknowledges a match with the score
     /// `1.0`, which every valid minimum accepts, and returns `None` for anything else. A
     /// handwritten handler can delegate declared commands to
     /// [`Vocabulary::parse_turn`](crate::Vocabulary::parse_turn). The command must be
     /// complete: a score never supplies a missing argument.
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`SearchError`] of a ranking that cannot run, such as a lexical ranking
+    /// without postings. [`check_ranking`](Self::check_ranking) refuses these before the turn
+    /// changes anything, so a handler that implements it faithfully never fails here.
     fn parse<'a>(
         &self,
         input: &'a str,
         embedder: &Embedder,
         min_similarity: f32,
-    ) -> Option<Command<'a, T>>;
+        query: &TurnQuery<'_>,
+    ) -> Result<Option<Command<'a, T>>, SearchError>;
+
+    /// Checks that `ranking` can run before a turn changes anything.
+    ///
+    /// [`Conversation::turn`](crate::Conversation::turn) calls it first, so a refused ranking
+    /// never cancels a question or clears a memory. The default validates the ranking and accepts
+    /// semantic ranking. A handwritten handler that delegates to a vocabulary with command
+    /// phrase literals can override this method to accept [`Ranking::word_overlap`] as well.
+    /// A handler can accept lexical and hybrid rankings when it holds postings for its active
+    /// vocabulary, as [`CommandHandler`](crate::CommandHandler) does with `with_lexical_index`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SearchError::InvalidWeight`] for a weight that is not a finite number between
+    /// 0 and 1, and [`SearchError::MissingLexicalIndex`] for a ranking that needs postings.
+    /// Returns [`SearchError::UnsupportedRanking`] when word overlap needs command phrase literals.
+    fn check_ranking(&self, ranking: Ranking) -> Result<(), SearchError> {
+        check_ranking(ranking, || false, false)
+    }
 
     /// Visits every word that the user can say: in commands, cancel phrases, and device names.
     ///

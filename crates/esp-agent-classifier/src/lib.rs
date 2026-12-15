@@ -16,6 +16,7 @@
 //! ```rust,ignore
 //! use esp_agent_classifier::SemanticClassifier;
 //! use esp_agent_model::{Embedder, Model, model};
+//! use esp_agent_ranking::Query;
 //!
 //! static POTION: Model = model!("model");
 //!
@@ -29,7 +30,7 @@
 //! let mut classifier = SemanticClassifier::new(&embedder);
 //! classifier.add_examples(Fault::Mechanical, &["motor noise", "bearing vibration"])?;
 //! classifier.add_examples(Fault::Electrical, &["short circuit", "voltage drop"])?;
-//! let ranked = classifier.classify("The bearing is making a strange noise", 2);
+//! let ranked = classifier.classify(Query::new("The bearing is making a strange noise"), 2)?;
 //! // ranked[0].label is the candidate route, not a safety decision.
 //! ```
 //!
@@ -41,6 +42,14 @@
 //! guarantee zero-shot generalization.
 //!
 //! # Ranking
+//!
+//! A [`Query`](esp_agent_ranking::Query) carries the [`Ranking`](esp_agent_ranking::Ranking), a
+//! filter that excludes labels, and a hint that ranks preferred labels first.
+//! [`with_lexical_index`](SemanticClassifier::with_lexical_index) keeps BM25 postings of the
+//! example texts, and must come before the first example, so a lexical or hybrid ranking can
+//! tell `E42` from `E43`. A classifier with postings refuses prototypes, which have no text.
+//! A ranking that cannot run is a [`SearchError`](esp_agent_ranking::SearchError), never an
+//! empty result.
 //!
 //! A label scores as its best example, so adding phrases never lowers it, and each label
 //! appears once. Results come back by descending cosine similarity, and labels with equal
@@ -55,7 +64,7 @@
 //! ```rust,ignore
 //! use esp_agent_classifier::{MatchDecision, MatchPolicy};
 //!
-//! match classifier.decide("turn on the pump", &MatchPolicy::default())? {
+//! match classifier.decide(Query::new("turn on the pump"), &MatchPolicy::default())? {
 //!     MatchDecision::Matched(route, evidence) => { /* act on route.label */ }
 //!     MatchDecision::Ambiguous(routes, evidence) => { /* ask which one was meant */ }
 //!     MatchDecision::Unknown(reason, evidence) => { /* say it is not supported */ }
@@ -72,6 +81,10 @@
 //! decision carries its [`Evidence`]: the best score, the lead over the runner-up, and the
 //! share of known tokens.
 //!
+//! A policy calibrates cosine similarities, so [`decide`](SemanticClassifier::decide) accepts
+//! only the semantic ranking. A filter excludes labels before the decision, and a hint never
+//! decides.
+//!
 //! A decision names a label. It is not a command and not a safety decision: firmware still
 //! checks the request against its own rules and device state before it acts. The
 //! [defaults](MatchPolicy::DEFAULT) are starting points measured with potion-2M. Measure
@@ -82,8 +95,9 @@
 //!
 //! [`ClassifierLimits`] bound a classifier: by default 16 labels and 64 examples in total.
 //! An addition that would exceed a limit returns a [`ClassifierError`] and stores nothing.
-//! Each example keeps its embedding, so it costs `dim * 4 + 4` bytes on the chips: 260 bytes
-//! with potion-2M, and about 16.3 KiB for the 64 default examples. Results are bounded by
+//! Each example keeps its vector, label position, and example ordinal. On a 32-bit chip,
+//! that is `dim * 4 + 8` bytes of payload, or 264 bytes with a 64-dimension model and 16,896
+//! bytes for the 64 default examples. Results are bounded by
 //! the number of labels. [`SemanticClassifier::add_prototype`] stores a vector you computed
 //! elsewhere and refuses one from another model, one of the wrong length, or one with a
 //! `NaN` or an infinity.
@@ -96,6 +110,6 @@ mod classifier;
 mod policy;
 
 #[doc(inline)]
-pub use classifier::{ClassifiedResult, ClassifierError, ClassifierLimits, SemanticClassifier};
+pub use classifier::{ClassifierError, ClassifierLimits, RankedLabel, SemanticClassifier};
 #[doc(inline)]
 pub use policy::{Evidence, MatchDecision, MatchPolicy, PolicyError, UnknownReason};

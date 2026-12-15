@@ -10,7 +10,8 @@ mod console;
 mod home;
 
 use esp_agent::model::{Embedder, Model, model};
-use esp_agent::turns::Conversation;
+use esp_agent::ranking::{Query, Ranking};
+use esp_agent::turns::{Conversation, TurnQuery};
 
 static TINY: Model = model!("../esp-agent-model/tests/fixtures/tiny-2d");
 
@@ -23,7 +24,13 @@ fn parsing_short_dim_commands_does_not_allocate() {
     for input in ["dim desk lamp", "dim the lamp", "dim living room lights"] {
         let allocations = allocation_counter::allocations_during(|| {
             let command = home
-                .parse(std::hint::black_box(input), &embedder, 1.0)
+                .parse(
+                    std::hint::black_box(input),
+                    &embedder,
+                    1.0,
+                    &TurnQuery::new(Ranking::word_overlap()),
+                )
+                .unwrap()
                 .unwrap();
             assert_eq!(command.action, home::Action::BeginDim);
         });
@@ -350,7 +357,13 @@ fn home_understands_paraphrases_with_the_pinned_model() {
         .build();
     let mut home = home::Home::new();
     // ANCHOR: paraphrases
-    let outcome = conversation.turn("put the desk lamp on", 0.20, &mut home);
+    let outcome = conversation
+        .turn(
+            Query::new("put the desk lamp on").with_ranking(Ranking::word_overlap()),
+            0.20,
+            &mut home,
+        )
+        .unwrap();
     // ANCHOR_END: paraphrases
     assert_eq!(home.reply(&outcome), "The desk lamp is on.");
     for (line, reply) in [

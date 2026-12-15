@@ -1,0 +1,39 @@
+[package]
+name = "esp-agent-ranking"
+version.workspace = true
+categories = [
+  "artificial-intelligence",
+  "embedded",
+  "no-std",
+  "text-processing",
+]
+edition.workspace = true
+exclude = ["/tests"]
+homepage.workspace = true
+keywords = [
+  "bare-metal",
+  "bm25",
+  "embeddings",
+  "esp32",
+  "vector-search",
+]
+license.workspace = true
+readme = "README.md"
+repository.workspace = true
+rust-version.workspace = true
+description = "Shared ranking for esp-agent: vector and BM25 indexes, filters, hints, and fusion for bare-metal ESP32 chips"
+
+[dependencies]
+# Cosine similarity in the index (no_std).
+libm = { workspace = true }
+
+[dev-dependencies]
+esp-agent-model = { workspace = true }
+
+[lints.clippy]
+missing_errors_doc = "warn"
+missing_panics_doc = "warn"
+
+[lints.rust]
+missing_debug_implementations = "warn"
+missing_docs = "warn"

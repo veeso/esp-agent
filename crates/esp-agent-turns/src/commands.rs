@@ -5,12 +5,14 @@ use core::fmt;
 use core::marker::PhantomData;
 
 use esp_agent_model::Embedder;
+use esp_agent_ranking::{LexicalConfig, LexicalIndex, Ranking, SearchError};
 
 use crate::catalog::{TargetCatalog, TargetLookup, trim_target_suffix};
-use crate::context::{Command, TargetId, TargetMatch, TargetSelector, TurnHandler};
-use crate::runtime_vocabulary::RuntimeVocabulary;
+use crate::context::{Command, TargetId, TargetMatch, TargetSelector, TurnHandler, TurnQuery};
+use crate::runtime_vocabulary::{RuntimeVocabulary, VocabularyError};
 use crate::semantic::{
-    Declared, ExactParse, PhraseRef, PhraseSpec, Phrases, parse_turn, visit_words,
+    Declared, ExactParse, PhraseRef, PhraseSpec, Phrases, build_lexical_index, check_ranking,
+    has_literals, parse_turn, visit_words,
 };
 
 /// An action enum whose commands are declared next to its variants.
@@ -255,19 +257,37 @@ impl<T> Vocabulary<T> {
         }
     }
 
+    fn has_literals(&self) -> bool {
+        self.declared
+            .is_some_and(|declared| has_literals(&declared))
+    }
+
     /// Extracts the command of one turn, or returns `None`.
     ///
     /// A handwritten [`TurnHandler::parse`] can delegate to it. A line that a phrase spells
     /// whole, and that no other phrase spells, is that phrase's command with the score
     /// `1.0`, exactly as [`parse`](Self::parse) reads it.
     ///
-    /// If multiple phrases match exactly, the turn returns `None` immediately. A line with no exact
-    /// match is ranked by meaning when the vocabulary was built by
+    /// If multiple phrases match exactly, the turn returns `None` immediately, whatever the
+    /// ranking. A line with no exact match is ranked by meaning when the vocabulary was built by
     /// [`vocabulary!`](crate::vocabulary) or [`derived`](Self::derived). The words that `targets`
-    /// knows are set aside, and the rest is compared with the literal words of every phrase. The
-    /// phrase that shares the most words with the line wins, then the one with the highest cosine
-    /// similarity of their embeddings. Its score must be at least `min_similarity`, and it reads
-    /// its target and values from `input`. Each alias scores independently. Once a phrase wins,
+    /// knows are set aside, and the rest is compared with the literal words of every phrase.
+    /// The ranking of `query` decides which phrase wins:
+    ///
+    /// * [`Ranking::semantic`](esp_agent_ranking::Ranking::semantic) picks the phrase with the
+    ///   highest cosine similarity of the embeddings.
+    /// * [`Ranking::word_overlap`](esp_agent_ranking::Ranking::word_overlap) picks the phrase
+    ///   that shares the most words with the line, then the one with the highest cosine
+    ///   similarity.
+    /// * [`Ranking::lexical`](esp_agent_ranking::Ranking::lexical),
+    ///   [`Ranking::hybrid`](esp_agent_ranking::Ranking::hybrid), and
+    ///   [`Ranking::reciprocal_rank`](esp_agent_ranking::Ranking::reciprocal_rank) pick the
+    ///   phrase with the best BM25 or fused score. They read the postings of the query, so the
+    ///   turn returns [`SearchError::MissingLexicalIndex`](esp_agent_ranking::SearchError::MissingLexicalIndex)
+    ///   without them.
+    ///
+    /// The cosine similarity of the winner must be at least `min_similarity`, whatever the
+    /// ranking, and the turn reads its target and values from `input`. Each alias scores independently. Once a phrase wins,
     /// aliases for the same action and target mode can also bind its arguments. Phrases of
     /// different actions that share the best score decline the line, and so does a winner whose
     /// arguments are missing, invalid, or ambiguous: no weaker phrase is tried.
@@ -277,16 +297,22 @@ impl<T> Vocabulary<T> {
     /// [`new`](Self::new) holds no phrases to rank, so it recognizes exact commands only.
     /// The generated exact matcher borrows the input. Field conversions and parsers passed
     /// to [`new`](Self::new) can allocate. Semantic ranking allocates temporary buffers.
-    #[must_use]
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`SearchError`] of a ranking that cannot run, before the input is read: a
+    /// weight that is not a finite number between 0 and 1, word overlap without phrase
+    /// literals, or a lexical or hybrid ranking without matching postings in `query`.
     pub fn parse_turn<'a>(
         &self,
         input: &'a str,
         embedder: &Embedder,
         min_similarity: f32,
+        query: &TurnQuery<'_>,
         targets: &(impl TargetLookup + ?Sized),
-    ) -> Option<Command<'a, T>> {
+    ) -> Result<Option<Command<'a, T>>, SearchError> {
         parse_turn(
-            self.parse_exact(input),
+            || self.parse_exact(input),
             &Ranked {
                 declared: self.declared.unwrap_or(Declared::none()),
                 cancel: self.cancel,
@@ -294,8 +320,36 @@ impl<T> Vocabulary<T> {
             input,
             embedder,
             min_similarity,
+            query,
             targets,
         )
+    }
+
+    /// Builds the BM25 postings that the lexical and hybrid rankings read.
+    ///
+    /// The index holds one row for each command phrase, in phrase order, whose text is the
+    /// literal words of the phrase, followed by one row for each cancel phrase. A handwritten
+    /// [`TurnHandler`] passes it to its turns with
+    /// [`TurnQuery::with_lexical_index`](crate::TurnQuery::with_lexical_index). A
+    /// [`CommandHandler`](crate::CommandHandler) builds and keeps its own postings, through
+    /// [`with_lexical_index`](crate::CommandHandler::with_lexical_index), which takes a
+    /// [`LexicalConfig`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VocabularyError::OutOfMemory`] when a reservation fails.
+    pub fn build_lexical_index(
+        &self,
+        config: LexicalConfig,
+    ) -> Result<LexicalIndex, VocabularyError> {
+        build_lexical_index(
+            &Ranked {
+                declared: self.declared.unwrap_or(Declared::none()),
+                cancel: self.cancel,
+            },
+            config,
+        )
+        .map_err(|_| VocabularyError::OutOfMemory)
     }
 
     /// Visits every word of the command and cancel phrases.
@@ -373,17 +427,57 @@ impl<T> ActiveVocabulary<T> {
     /// Extracts the command of one turn, or returns `None`.
     ///
     /// See [`Vocabulary::parse_turn`].
-    #[must_use]
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`SearchError`] of a ranking that cannot run, as
+    /// [`Vocabulary::parse_turn`] describes.
     pub fn parse_turn<'a>(
         &self,
         input: &'a str,
         embedder: &Embedder,
         min_similarity: f32,
+        query: &TurnQuery<'_>,
         targets: &(impl TargetLookup + ?Sized),
-    ) -> Option<Command<'a, T>> {
+    ) -> Result<Option<Command<'a, T>>, SearchError> {
         match &self.0 {
-            Source::Compiled(words) => words.parse_turn(input, embedder, min_similarity, targets),
-            Source::Runtime(words) => words.parse_turn(input, embedder, min_similarity, targets),
+            Source::Compiled(words) => {
+                words.parse_turn(input, embedder, min_similarity, query, targets)
+            }
+            Source::Runtime(words) => {
+                words.parse_turn(input, embedder, min_similarity, query, targets)
+            }
+        }
+    }
+
+    /// Builds the BM25 postings that the lexical and hybrid rankings read.
+    ///
+    /// The index holds one row for each command phrase, in phrase order, whose text is the
+    /// literal words of the phrase, followed by one row for each cancel phrase. A handwritten
+    /// [`TurnHandler`] passes it to its turns with
+    /// [`TurnQuery::with_lexical_index`](crate::TurnQuery::with_lexical_index). A
+    /// [`CommandHandler`](crate::CommandHandler) builds and keeps its own postings, through
+    /// [`with_lexical_index`](crate::CommandHandler::with_lexical_index), which takes a
+    /// [`LexicalConfig`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VocabularyError::OutOfMemory`] when a reservation fails.
+    pub fn build_lexical_index(
+        &self,
+        config: LexicalConfig,
+    ) -> Result<LexicalIndex, VocabularyError> {
+        match &self.0 {
+            Source::Compiled(words) => words.build_lexical_index(config),
+            Source::Runtime(words) => words.build_lexical_index(config),
+        }
+    }
+
+    /// Returns whether there are command phrase literals for word overlap to rank.
+    fn has_literals(&self) -> bool {
+        match &self.0 {
+            Source::Compiled(words) => words.has_literals(),
+            Source::Runtime(words) => has_literals(words),
         }
     }
 
@@ -434,9 +528,22 @@ impl<T> fmt::Debug for ActiveVocabulary<T> {
 /// between turns while the [`Conversation`](crate::Conversation) keeps the conversation memory. Its
 /// vocabulary also holds the cancel phrases, and [`with_cancel`](Self::with_cancel) adds firmware
 /// work to run on each cancel.
-pub struct CommandHandler<'c, T, F, C: ?Sized = TargetCatalog, G = fn(Option<T>)> {
+///
+/// The `INDEXED` parameter is set by [`with_lexical_index`](CommandHandler::with_lexical_index).
+/// An indexed handler uses [`try_set_vocabulary`](CommandHandler::try_set_vocabulary) to
+/// replace its vocabulary, and an unindexed handler uses [`set_vocabulary`](CommandHandler::set_vocabulary).
+pub struct CommandHandler<
+    'c,
+    T,
+    F,
+    C: ?Sized = TargetCatalog,
+    G = fn(Option<T>),
+    const INDEXED: bool = false,
+> {
     handler: Handler<'c, C, ActiveVocabulary<T>, F>,
     cancel: Option<G>,
+    /// The postings of the vocabulary, when the handler serves lexical and hybrid rankings.
+    lexical: Option<LexicalIndex>,
 }
 
 impl<'c, T, F, C: TargetLookup + ?Sized> CommandHandler<'c, T, F, C> {
@@ -464,11 +571,14 @@ impl<'c, T, F, C: TargetLookup + ?Sized> CommandHandler<'c, T, F, C> {
                 dispatch,
             },
             cancel: None,
+            lexical: None,
         }
     }
 }
 
-impl<'c, T, F, C: TargetLookup + ?Sized, G> CommandHandler<'c, T, F, C, G> {
+impl<'c, T, F, C: TargetLookup + ?Sized, G, const INDEXED: bool>
+    CommandHandler<'c, T, F, C, G, INDEXED>
+{
     /// Runs `hook` each time the user cancels, replacing any previous hook.
     ///
     /// The hook does what [`TurnHandler::on_cancel`] does. The conversation calls it once for each
@@ -480,28 +590,103 @@ impl<'c, T, F, C: TargetLookup + ?Sized, G> CommandHandler<'c, T, F, C, G> {
     /// [`Conversation::forget`](crate::Conversation::forget). The conversation's question is
     /// already gone, and `forget` would also drop the remembered targets that a cancel keeps.
     #[must_use]
-    pub fn with_cancel<H>(self, hook: H) -> CommandHandler<'c, T, F, C, H>
+    pub fn with_cancel<H>(self, hook: H) -> CommandHandler<'c, T, F, C, H, INDEXED>
     where
         H: FnMut(Option<T>),
     {
         CommandHandler {
             handler: self.handler,
             cancel: Some(hook),
+            lexical: self.lexical,
         }
     }
 
+    /// Returns the postings of the vocabulary, when the handler holds them.
+    #[must_use]
+    pub const fn lexical_index(&self) -> Option<&LexicalIndex> {
+        self.lexical.as_ref()
+    }
+    /// Builds the BM25 postings of the current vocabulary, so that a turn can rank with
+    /// [`Ranking::lexical`](esp_agent_ranking::Ranking::lexical) or
+    /// [`Ranking::hybrid`](esp_agent_ranking::Ranking::hybrid).
+    ///
+    /// The handler keeps the postings with its vocabulary. A later
+    /// [`try_set_vocabulary`](CommandHandler::try_set_vocabulary) rebuilds them with the same
+    /// configuration.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VocabularyError::OutOfMemory`] when a reservation fails.
+    pub fn with_lexical_index(
+        self,
+        config: LexicalConfig,
+    ) -> Result<CommandHandler<'c, T, F, C, G, true>, VocabularyError> {
+        let lexical = self.handler.parse.build_lexical_index(config)?;
+        Ok(CommandHandler {
+            handler: self.handler,
+            cancel: self.cancel,
+            lexical: Some(lexical),
+        })
+    }
+}
+
+impl<T, F, C: TargetLookup + ?Sized, G> CommandHandler<'_, T, F, C, G> {
     /// Replaces the phrases the handler understands from the next turn on.
     ///
     /// Only phrases in the new vocabulary participate in ranking. Wording from the old
     /// vocabulary can still match a new phrase as a paraphrase. The conversation keeps the
     /// remembered targets and any pending question.
     /// A replaced [`RuntimeVocabulary`] is dropped, which frees its heap.
+    ///
+    /// An indexed handler uses [`try_set_vocabulary`](CommandHandler::try_set_vocabulary).
+    ///
+    /// ```compile_fail
+    /// use esp_agent_turns::{CommandHandler, TargetCatalog, Vocabulary};
+    ///
+    /// fn replace<T, F>(
+    ///     handler: &mut CommandHandler<'_, T, F, TargetCatalog, fn(Option<T>), true>,
+    ///     vocabulary: Vocabulary<T>,
+    /// ) {
+    ///     handler.set_vocabulary(vocabulary);
+    /// }
+    /// ```
     pub fn set_vocabulary(&mut self, vocabulary: impl Into<ActiveVocabulary<T>>) {
         self.handler.parse = vocabulary.into();
     }
 }
 
-impl<T, F, C: fmt::Debug + ?Sized, G> fmt::Debug for CommandHandler<'_, T, F, C, G> {
+impl<T, F, C: TargetLookup + ?Sized, G> CommandHandler<'_, T, F, C, G, true> {
+    /// Replaces the vocabulary and its postings for the next turn.
+    ///
+    /// The new postings are built with the same configuration. The conversation keeps the
+    /// remembered targets and any pending question.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VocabularyError::OutOfMemory`] when a reservation fails, and the handler keeps
+    /// its previous vocabulary and postings.
+    pub fn try_set_vocabulary(
+        &mut self,
+        vocabulary: impl Into<ActiveVocabulary<T>>,
+    ) -> Result<(), VocabularyError> {
+        let vocabulary = vocabulary.into();
+        let config = self.postings().config();
+        let lexical = vocabulary.build_lexical_index(config)?;
+        self.lexical = Some(lexical);
+        self.handler.parse = vocabulary;
+        Ok(())
+    }
+
+    fn postings(&self) -> &LexicalIndex {
+        self.lexical
+            .as_ref()
+            .expect("an indexed handler has postings")
+    }
+}
+
+impl<T, F, C: fmt::Debug + ?Sized, G, const INDEXED: bool> fmt::Debug
+    for CommandHandler<'_, T, F, C, G, INDEXED>
+{
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("CommandHandler")
@@ -511,7 +696,8 @@ impl<T, F, C: fmt::Debug + ?Sized, G> fmt::Debug for CommandHandler<'_, T, F, C,
     }
 }
 
-impl<T, F, C, G, S, E> TurnHandler<T> for CommandHandler<'_, T, F, C, G>
+impl<T, F, C, G, S, E, const INDEXED: bool> TurnHandler<T>
+    for CommandHandler<'_, T, F, C, G, INDEXED>
 where
     C: TargetLookup + ?Sized,
     F: FnMut(T, &[TargetId]) -> Result<S, E>,
@@ -525,8 +711,19 @@ where
         input: &'a str,
         embedder: &Embedder,
         min_similarity: f32,
-    ) -> Option<Command<'a, T>> {
-        self.handler.parse(input, embedder, min_similarity)
+        query: &TurnQuery<'_>,
+    ) -> Result<Option<Command<'a, T>>, SearchError> {
+        match &self.lexical {
+            Some(postings) => {
+                let query = query.with_owned_lexical_index(postings);
+                self.handler.parse(input, embedder, min_similarity, &query)
+            }
+            None => self.handler.parse(input, embedder, min_similarity, query),
+        }
+    }
+
+    fn check_ranking(&self, ranking: Ranking) -> Result<(), SearchError> {
+        check_ranking(ranking, || self.handler.parse.has_literals(), INDEXED)
     }
 
     fn cancels(&self, input: &str) -> bool {
@@ -575,12 +772,15 @@ trait ParseInput<T> {
         input: &'a str,
         embedder: &Embedder,
         min_similarity: f32,
+        query: &TurnQuery<'_>,
         targets: &C,
-    ) -> Option<Command<'a, T>>;
+    ) -> Result<Option<Command<'a, T>>, SearchError>;
 
     fn cancels_input(&self, input: &str) -> bool;
 
     fn visit_input_words(&self, visit: &mut dyn FnMut(&str));
+
+    fn has_literals(&self) -> bool;
 }
 
 /// The patterns and cancel phrases that `#[derive(TurnCommands)]` declares.
@@ -592,9 +792,10 @@ impl<T: TurnCommands> ParseInput<T> for Derived<T> {
         input: &'a str,
         embedder: &Embedder,
         min_similarity: f32,
+        query: &TurnQuery<'_>,
         targets: &C,
-    ) -> Option<Command<'a, T>> {
-        Vocabulary::<T>::derived().parse_turn(input, embedder, min_similarity, targets)
+    ) -> Result<Option<Command<'a, T>>, SearchError> {
+        Vocabulary::<T>::derived().parse_turn(input, embedder, min_similarity, query, targets)
     }
 
     fn cancels_input(&self, input: &str) -> bool {
@@ -604,6 +805,10 @@ impl<T: TurnCommands> ParseInput<T> for Derived<T> {
     fn visit_input_words(&self, visit: &mut dyn FnMut(&str)) {
         Vocabulary::<T>::derived().visit_words(visit);
     }
+
+    fn has_literals(&self) -> bool {
+        Vocabulary::<T>::derived().has_literals()
+    }
 }
 
 impl<T> ParseInput<T> for ActiveVocabulary<T> {
@@ -612,9 +817,10 @@ impl<T> ParseInput<T> for ActiveVocabulary<T> {
         input: &'a str,
         embedder: &Embedder,
         min_similarity: f32,
+        query: &TurnQuery<'_>,
         targets: &C,
-    ) -> Option<Command<'a, T>> {
-        self.parse_turn(input, embedder, min_similarity, targets)
+    ) -> Result<Option<Command<'a, T>>, SearchError> {
+        self.parse_turn(input, embedder, min_similarity, query, targets)
     }
 
     fn cancels_input(&self, input: &str) -> bool {
@@ -623,6 +829,10 @@ impl<T> ParseInput<T> for ActiveVocabulary<T> {
 
     fn visit_input_words(&self, visit: &mut dyn FnMut(&str)) {
         self.visit_words(visit);
+    }
+
+    fn has_literals(&self) -> bool {
+        self.has_literals()
     }
 }
 
@@ -640,9 +850,14 @@ where
         input: &'a str,
         embedder: &Embedder,
         min_similarity: f32,
-    ) -> Option<Command<'a, T>> {
+        query: &TurnQuery<'_>,
+    ) -> Result<Option<Command<'a, T>>, SearchError> {
         self.parse
-            .parse_input(input, embedder, min_similarity, self.catalog)
+            .parse_input(input, embedder, min_similarity, query, self.catalog)
+    }
+
+    fn check_ranking(&self, ranking: Ranking) -> Result<(), SearchError> {
+        check_ranking(ranking, || self.parse.has_literals(), false)
     }
 
     fn cancels(&self, input: &str) -> bool {

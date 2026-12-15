@@ -3,11 +3,35 @@
 #[path = "../../esp-agent-model/tests/support/allocation_counter.rs"]
 mod allocation_counter;
 
-use allocation_counter::allocations_during;
+use allocation_counter::{allocations_during, peak_heap_during};
 use esp_agent_model::{Model, model};
-use esp_agent_turns::{DynamicTarget, DynamicTargetCatalog, Embedder};
+use esp_agent_ranking::Ranking;
+use esp_agent_turns::{CommandCandidate, DynamicTarget, DynamicTargetCatalog, Embedder, TurnQuery};
 
 static TINY_2D: Model = model!("../esp-agent-model/tests/fixtures/tiny-2d");
+
+#[test]
+fn cue_checks_fold_whole_words_without_allocation() {
+    use std::hint::black_box;
+
+    let allocations = allocations_during(|| {
+        let candidate = black_box(CommandCandidate::new(
+            "(λέσβος), Straße",
+            "(ΛΈΣΒΟΣ), STRASSE",
+            false,
+        ));
+        assert!(candidate.intent_contains(black_box("ΛΈΣΒΟΣ")));
+        assert!(candidate.phrase_contains(black_box("λέσβος")));
+        assert!(candidate.intent_contains(black_box("STRASSE")));
+        assert!(candidate.phrase_contains(black_box("Straße")));
+
+        let candidate = black_box(CommandCandidate::new("λέσβος_2", "πΛΈΣΒΟΣ", false));
+        assert!(!candidate.intent_contains(black_box("ΛΈΣΒΟΣ")));
+        assert!(!candidate.phrase_contains(black_box("λέσβος")));
+    });
+
+    assert_eq!(allocations, 0);
+}
 
 #[test]
 fn command_matcher_borrows_input_without_heap_allocation() {
@@ -181,12 +205,71 @@ fn repeated_attached_units_do_not_allocate_candidate_lists() {
     let embedder = Embedder::new(TINY_2D);
     let count = |length| {
         let line = format!("fox Luna {}", "x".repeat(length));
-        allocations_during(|| assert_eq!(words.parse_turn(&line, &embedder, 0.5, &catalog), None))
+        allocations_during(|| {
+            assert_eq!(
+                words
+                    .parse_turn(
+                        &line,
+                        &embedder,
+                        0.5,
+                        &TurnQuery::new(Ranking::word_overlap()),
+                        &catalog
+                    )
+                    .unwrap(),
+                None
+            )
+        })
     };
     let short = count(64);
     let long = count(256);
     assert!(
         long <= short + 16,
         "{short} allocations for 64 characters, {long} for 256"
+    );
+}
+
+#[test]
+fn semantic_fallback_heap_does_not_grow_with_losing_phrases() {
+    use esp_agent_turns::{RuntimeVocabulary, TurnCommands, targets};
+
+    #[derive(Debug, PartialEq, Eq, TurnCommands)]
+    enum Op {
+        #[command("hello {target}")]
+        Win,
+        #[command("world {target}")]
+        Lose,
+    }
+    let catalog = targets! { device Luna = 1, "Luna" {} };
+    let mut words = RuntimeVocabulary::<Op>::new();
+    words.insert_explicit("Win", "hello {target}").unwrap();
+    let embedder = Embedder::new(TINY_2D);
+    let peak = |words: &RuntimeVocabulary<Op>| {
+        let line = "extra hello Luna";
+        assert!(words.parse(line).is_none());
+        peak_heap_during(|| {
+            let command = words
+                .parse_turn(
+                    line,
+                    &embedder,
+                    0.5,
+                    &TurnQuery::new(Ranking::semantic()),
+                    &catalog,
+                )
+                .unwrap()
+                .unwrap();
+            assert_eq!(command.action, Op::Win);
+        })
+    };
+    words.insert_explicit("Lose", "world {target} x0").unwrap();
+    let small = peak(&words);
+    for id in 10..110 {
+        words
+            .insert_explicit("Lose", &format!("world {{target}} x{id}"))
+            .unwrap();
+    }
+    let large = peak(&words);
+    assert!(
+        large <= small + 32,
+        "{small} bytes for two rows, {large} for 102"
     );
 }

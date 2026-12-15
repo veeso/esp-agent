@@ -29,16 +29,19 @@ say “it” in a follow-up. The command and its context are handled on the chip
 
 The conversation handles the order of events in a turn and keeps its memory.
 Your handler decides what the input means and how to act on it. The conversation
-passes `parse` the original input, its embedder, and the minimum similarity of
-the turn. `parse` validates the original input, including every argument,
-before returning a command. A conversation needs no knowledge store: a turn
-only ranks the phrases of the handler's vocabulary, and `Agent::search`
+passes `parse` the original input, its embedder, the minimum similarity of
+the turn, and the `TurnQuery` that carries the ranking of the turn. `parse` validates the original input, including every argument,
+before returning a command. A conversation needs no stored texts: a turn
+only ranks the phrases of the handler's vocabulary, and `Corpus::search`
 searches stored texts separately.
 
 ## Matching by meaning
 
-`Conversation::turn(input, min_similarity, &mut handler)` takes the lowest similarity
-at which a line is accepted as a command. The minimum is a cosine similarity
+`Conversation::turn(Query::new(input), min_similarity, &mut handler)` takes the
+text in a [`Query`](ranking.md) and the lowest similarity
+at which a line is accepted as a command. It returns `Result<TurnOutcome, SearchError>`:
+a ranking that cannot run is an error, and a dispatch error is still the
+`TurnOutcome::Failed` outcome. The minimum is a cosine similarity
 and it is inclusive. It must be finite and within `0.0..=1.0`. Any other value
 recognizes no command, so the line is handled as the answer to a pending
 question, or is `Unrecognized`.
@@ -47,8 +50,12 @@ question, or is `Unrecognized`.
   minimum of `1.0` requires a unique exact match. A line that two phrases spell
   is declined.
 - Any other line is compared with the words of every declared phrase. The words
-  of a target that your catalog knows are set aside first. The phrase that shares the most words with the line
-  wins, and meaning decides between phrases that share as many. A winner at or above the minimum reads
+  of a target that your catalog knows are set aside first. The ranking of the
+  query decides which phrase wins: `Ranking::semantic()` picks the phrase closest
+  in meaning, and `Ranking::word_overlap()` picks the phrase that shares the most words with
+  the line, with meaning deciding between phrases that share as many.
+  A [lexical or hybrid](#rank-with-a-query) ranking adds the exact words of the
+  phrases. A winner at or above the minimum reads
   its target and values from the original line. A device name can include punctuation.
   For example, “James'” selects the device with the apostrophe even when “James” is also in the catalog.
   A name in matching quotes or brackets selects the device inside them, unless the
@@ -85,7 +92,7 @@ question, or is `Unrecognized`.
   keeps its spelling even when the vocabulary contains “bell” and “ball”.
   A word in a command or cancel phrase keeps its spelling. A word typed with
   one wrong, missing, extra or swapped letter is corrected if it matches
-  exactly one word from those phrases after that edit. Both the whole input token
+  exactly one word from eligible phrases after that edit. Both the whole input token
   and the vocabulary word must consist of at least four ASCII letters. For
   example, “hellp” can match “hello”, while the comma in “hellp,” prevents correction.
 - Before ranking, a line that the conversation does not understand is corrected with the
@@ -123,20 +130,86 @@ What meaning matching cannot do:
 - Values are read in the order the phrase writes them, and a name or a text
   value is read only when the line has one reading of it. Ranking considers lines
   of up to 32 words and values of up to six words. To bound work on the device,
-  it considers up to 64 possible target starts and 64 ends, including declared
-  separators inside words. It declines the turn when the search reaches 1,024
-  candidate value ranges across the winning action’s phrases.
-- When a turn qualifies for ranking, the parser allocates buffers and embeds
-  each eligible phrase. Keep the number of phrases in line with the heap and the time
-  that your device can spare.
+  the target scan keeps up to 64 starts and 64 ends, including declared separators
+  inside words. If the separators exceed that limit and the query has a filter,
+  the parser tries spans at word boundaries and declared separators one at a time.
+  It checks the filter against the cleaned intent before an attached span reaches
+  the catalog. This scan accepts up to 4,096 input bytes, considers up to 4,096
+  span hypotheses, and makes up to 4,096 catalog lookups. The parser declines a
+  turn when the target is ambiguous, the target search exceeds its limits, or
+  value binding reaches 1,024 candidate ranges across the winning action’s phrases.
+- When a turn qualifies for ranking, the parser embeds each eligible phrase on
+  demand. Semantic ranking and word overlap keep only the current best phrases
+  and their ties during scoring. Lexical and hybrid ranking retain row scores,
+  using working memory that grows with the number of phrases.
+
+## Rank with a query
+
+The `Query` of a turn picks how phrases compete. The default ranks by meaning.
+To let exact words count too, build the postings of the vocabulary once with
+`CommandHandler::with_lexical_index`, then choose a lexical or hybrid
+[ranking](ranking.md#the-rankings) on any turn. Switching the ranking between
+turns never rebuilds the postings.
+
+A turn gives the `filter` and the `hint` of the query a `CommandCandidate` for
+every phrase: the cleaned `intent` of the line, without the target and with
+spelling corrected, the literal words of the `phrase`, and whether the phrase
+names a `target`. `intent_contains` and `phrase_contains` test a whole word,
+using Unicode case folding. Words are runs of alphanumeric characters and
+underscores. Punctuation such as parentheses and commas separates words, so both
+`(off)` and `off,` contain `off`.
+
+A handwritten fallback parser can build the same view with
+`CommandCandidate::new(intent, phrase, has_target)` and pass it to
+`TurnQuery::accepts` and `TurnQuery::prefers`.
+
+- A filter removes phrases before they compete. Cancel phrases are never
+  filtered, so a cancel phrase can still win and decline the line.
+- For spelling corrections during ranking, a command phrase must pass the filter
+  to suggest a replacement. Each suggestion is tested in the cleaned intent
+  with that replacement in place and the other words as typed. The filter
+  also sees the intent with all accepted replacements in place during ranking.
+- When a phrase's literals mark a target boundary within a word, the phrase
+  must pass the filter on the cleaned intent with that target removed.
+- A hint orders equal evidence only. It orders the aliases tried for binding and
+  it never selects an action.
+- Winners are the phrases that tie for the best score. The turn declines the
+  line when a cancel phrase is among them, when they hold different actions or
+  target modes, or when none reads the line closely enough. The minimum
+  similarity applies to a lexical winner too, and a weaker phrase is never tried.
+- Binding checks only eligible aliases of the winning action and target mode.
+- After the target and values are bound and removed, the filter and the
+  similarity are checked again on the remaining words. At least one winning alias
+  must pass both checks before and after.
+
+Hybrid ranking alone does not understand opposites, so a line that says "off"
+can rank a phrase that says "on". The filter states the rule with the firmware's
+own words. The [ranking guide](ranking.md#hybrid-ranking-does-not-understand-opposites)
+shows a filter for "on" and "off" in a lamp vocabulary.
+
+`try_set_vocabulary` replaces the vocabulary of an indexed handler. It builds
+the new postings first, swaps both together only on success, and returns
+`VocabularyError::OutOfMemory` while keeping the previous pair. The
+conversation memory survives both outcomes. Use the infallible
+`set_vocabulary` on an unindexed handler.
+`build_lexical_index` on a `Vocabulary`, a `RuntimeVocabulary`, or an
+`ActiveVocabulary` builds postings with one row for each command phrase, in
+phrase order, and one for each cancel phrase. A lexical or hybrid turn rejects
+postings whose ordered rows differ from the active vocabulary's rows.
 
 ## The handler
 
 - `cancels` tells whether the input is a [cancel phrase](#cancel-phrases). The
   conversation asks before `parse`, and the default accepts nothing.
 - `on_cancel` is an optional place to clean up firmware state after a cancel.
+- `check_ranking` validates the ranking of the query before the conversation
+  changes anything. The default accepts semantic ranking. A handwritten handler
+  that delegates to a vocabulary with command phrase literals overrides
+  `check_ranking` to accept word overlap. A handler with postings for its active
+  vocabulary can also accept lexical and hybrid rankings.
 - `parse` extracts a `Command` with an action and a `TargetSelector`, given the
-  embedder and the minimum similarity of the turn.
+  embedder, the minimum similarity, and the `TurnQuery` of the turn. It returns
+  `Err` for a ranking that cannot run.
   `Explicit` carries a device name, alias, or group. `Previous` refers to
   the target of the last successful command, as in “dim it”.
 - `resolve_targets` looks up an explicit selector in your device catalog.
@@ -159,7 +232,8 @@ What meaning matching cannot do:
 
 ## Outcomes
 
-`Conversation::turn` returns a `TurnOutcome` that your firmware can use to respond.
+`Conversation::turn` returns `Result<TurnOutcome<_, _>, SearchError>`. Handle
+ranking configuration errors in `Err`. Use the outcome in `Ok` to respond.
 
 | Outcome        | Meaning                                                           |
 | -------------- | ----------------------------------------------------------------- |

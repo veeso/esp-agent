@@ -3,6 +3,7 @@
 
 use esp_agent::classifier::MatchDecision;
 use esp_agent::model::{Embedder, Model, model};
+use esp_agent::ranking::Query;
 use esp_backtrace as _;
 use esp_hal::main;
 use example_common::board::{self, PROMPT};
@@ -35,7 +36,7 @@ fn main() -> ! {
             continue;
         }
         // ANCHOR: decide
-        match classifier.decide(&request, &routes::POLICY) {
+        match classifier.decide(Query::new(&request), &routes::POLICY) {
             Ok(MatchDecision::Matched(route, evidence)) => {
                 println!(
                     "{label:?} {score:.3}",
@@ -55,7 +56,7 @@ fn main() -> ! {
                 println!("?");
             }
             Ok(MatchDecision::Unknown(reason, _)) => println!("Not supported: {reason}"),
-            Err(error) => println!("Invalid policy: {error}"),
+            Err(error) => println!("Cannot decide: {error}"),
         }
         // ANCHOR_END: decide
     }

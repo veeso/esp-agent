@@ -19,7 +19,7 @@ back to their source.
 ## Not here
 
 - Tokenizing, model loading, and embedding: `esp-agent-model`.
-- Vector indexes, knowledge stores, and stored-text search: `esp-agent-retrieval`.
+- Vector indexes, BM25 postings, rankings, and stored-text search: `esp-agent-ranking` and `esp-agent-retrieval`.
 - Parsing PDFs, OCR, or file formats, and stable IDs across edits.
 - Re-exports and the crate-level guide of the whole stack: `esp-agent`.
 

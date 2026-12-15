@@ -1,10 +1,11 @@
 //! Checks that firmware can build command vocabularies from strings it received at run time.
 
-use esp_agent_model::{Model, model};
+use esp_agent_model::{Model, cosine_similarity, model};
+use esp_agent_ranking::{Query, Ranking};
 use esp_agent_turns::{
     ActionSpec, ActiveVocabulary, Command, CommandHandler, Conversation, Embedder, NamedActions,
     RuntimeVocabulary, TargetCatalog, TargetId, TargetSelector, TurnCommands, TurnOutcome,
-    Vocabulary, VocabularyError, VocabularyLimits, targets, vocabulary,
+    TurnQuery, Vocabulary, VocabularyError, VocabularyLimits, targets, vocabulary,
 };
 use serde_json::Value;
 
@@ -681,11 +682,23 @@ fn installed_runtime_phrase_binds_a_paraphrased_brightness() {
         .unwrap();
     handler.set_vocabulary(words);
     assert_eq!(
-        conversation.turn("fox Sole 75%", 0.5, &mut handler),
+        conversation
+            .turn(
+                Query::new("fox Sole 75%").with_ranking(Ranking::word_overlap()),
+                0.5,
+                &mut handler
+            )
+            .unwrap(),
         done(Action::SetBrightness { level: Level(75) }, &[2])
     );
     assert_eq!(
-        conversation.turn("fox Sole 150%", 0.5, &mut handler),
+        conversation
+            .turn(
+                Query::new("fox Sole 150%").with_ranking(Ranking::word_overlap()),
+                0.5,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Unrecognized
     );
 }
@@ -697,23 +710,47 @@ fn handler_switches_to_a_runtime_vocabulary_and_keeps_the_target() {
         .build();
     let mut handler = CommandHandler::new(&LAMPS, Vocabulary::<Action>::derived(), run);
     assert_eq!(
-        conversation.turn("Turn on Luna", 1.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("Turn on Luna").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         done(Action::TurnOn, &[1])
     );
 
     install_language(&mut handler, PAYLOAD).unwrap();
     assert_eq!(
-        conversation.turn("Spegnila", 1.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("Spegnila").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         done(Action::TurnOff, &[1])
     );
     assert_eq!(
-        conversation.turn("Turn off Luna", 1.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("Turn off Luna").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Unrecognized
     );
 
     handler.set_vocabulary(Vocabulary::derived());
     assert_eq!(
-        conversation.turn("Turn on it", 1.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("Turn on it").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         done(Action::TurnOn, &[1])
     );
 }
@@ -725,12 +762,24 @@ fn a_pending_question_survives_installing_a_runtime_vocabulary() {
         .build();
     let mut handler = CommandHandler::new(&LAMPS, Vocabulary::derived(), run);
     assert_eq!(
-        conversation.turn("Turn on the lamp", 1.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("Turn on the lamp").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Clarify(vec![1, 2])
     );
     handler.set_vocabulary(vocabulary_from(PAYLOAD).unwrap());
     assert_eq!(
-        conversation.turn("Luna", 1.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("Luna").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         done(Action::TurnOn, &[1])
     );
 }
@@ -744,7 +793,13 @@ fn a_rejected_payload_keeps_the_current_language() {
 
     install_language(&mut handler, PAYLOAD).unwrap();
     assert_eq!(
-        conversation.turn("Accendi Luna", 1.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("Accendi Luna").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         done(Action::TurnOn, &[1])
     );
 
@@ -758,11 +813,23 @@ fn a_rejected_payload_keeps_the_current_language() {
         Some(&VocabularyError::MissingTarget)
     );
     assert_eq!(
-        conversation.turn("Spegnila", 1.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("Spegnila").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         done(Action::TurnOff, &[1])
     );
     assert_eq!(
-        conversation.turn("light Sole", 1.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("light Sole").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Unrecognized
     );
 
@@ -806,7 +873,13 @@ fn a_handler_can_start_with_a_runtime_vocabulary() {
     let mut handler = CommandHandler::new(&LAMPS, vocabulary_from(PAYLOAD).unwrap(), run);
     assert!(format!("{handler:?}").contains("RuntimeVocabulary"));
     assert_eq!(
-        conversation.turn("Accendi Sole", 1.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("Accendi Sole").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         done(Action::TurnOn, &[2])
     );
 }
@@ -836,7 +909,13 @@ fn compiled_vocabularies_need_no_named_actions() {
         .context(2)
         .build();
     assert_eq!(
-        conversation.turn("Spegnila", 1.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("Spegnila").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::NeedTarget
     );
 }
@@ -889,7 +968,13 @@ fn cancel_wins_when_the_active_vocabulary_declares_the_same_command() {
             .build();
         let mut initial = Action::handler(&LAMPS, run);
         assert_eq!(
-            conversation.turn("turn on Luna", 1.0, &mut initial),
+            conversation
+                .turn(
+                    Query::new("turn on Luna").with_ranking(Ranking::word_overlap()),
+                    1.0,
+                    &mut initial
+                )
+                .unwrap(),
             done(Action::TurnOn, &[1])
         );
         let mut handler =
@@ -897,7 +982,13 @@ fn cancel_wins_when_the_active_vocabulary_declares_the_same_command() {
                 panic!("dispatched a cancelled command")
             });
         assert_eq!(
-            conversation.turn("stop", 1.0, &mut handler),
+            conversation
+                .turn(
+                    Query::new("stop").with_ranking(Ranking::word_overlap()),
+                    1.0,
+                    &mut handler
+                )
+                .unwrap(),
             TurnOutcome::Cancelled
         );
     }
@@ -946,15 +1037,62 @@ fn a_runtime_cancel_phrase_drops_the_pending_question() {
     let mut handler = CommandHandler::new(&LAMPS, words, run);
 
     assert_eq!(
-        conversation.turn("accendi lamp", 1.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("accendi lamp").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Clarify(vec![1, 2])
     );
     assert_eq!(
-        conversation.turn("Annulla.", 1.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("Annulla.").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Cancelled
     );
     assert_eq!(
-        conversation.turn("Luna", 1.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("Luna").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Unrecognized
     );
+}
+
+#[test]
+fn semantic_ranking_orders_by_cosine_alone() {
+    let embedder = Embedder::new(TINY);
+    let mut words = RuntimeVocabulary::<Action>::new();
+    words.insert_previous("TurnOn", "hello hello").unwrap();
+    words.insert_previous("TurnOff", "fox").unwrap();
+    let line = "hello fox fox";
+
+    // The phrase that shares the most words is not the phrase closest in meaning.
+    let shared = |phrase: &str| {
+        phrase
+            .split_whitespace()
+            .filter(|word| line.split_whitespace().any(|written| written == *word))
+            .count()
+    };
+    let cosine = |phrase: &str| cosine_similarity(&embedder.embed(line), &embedder.embed(phrase));
+    assert!(shared("hello hello") > shared("fox"));
+    assert!(cosine("fox") > cosine("hello hello"));
+
+    let action = |ranking| {
+        words
+            .parse_turn(line, &embedder, 0.5, &TurnQuery::new(ranking), &LAMPS)
+            .unwrap()
+            .map(|command| command.action)
+    };
+    assert_eq!(action(Ranking::word_overlap()), Some(Action::TurnOn));
+    assert_eq!(action(Ranking::semantic()), Some(Action::TurnOff));
 }

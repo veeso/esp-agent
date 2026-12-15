@@ -3,7 +3,7 @@
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::classifier::ClassifiedResult;
+use crate::classifier::RankedLabel;
 
 /// The thresholds that turn a ranking into a decision.
 ///
@@ -94,7 +94,7 @@ impl Default for MatchPolicy {
     }
 }
 
-/// The reason a [`MatchPolicy`] was refused.
+/// The reason a [`MatchPolicy`] or the query that it decides on was refused.
 ///
 /// A threshold is invalid when it is `NaN`, infinite, or outside `0.0..=1.0`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,6 +106,11 @@ pub enum PolicyError {
     InvalidMinMargin,
     /// The minimum known-token ratio is invalid.
     InvalidMinKnownTokenRatio,
+    /// The query ranks by something other than [`Ranking::semantic`](esp_agent_ranking::Ranking::semantic).
+    ///
+    /// The thresholds of a policy are similarities, so they say nothing about a BM25 or fused
+    /// score.
+    IncompatibleRanking,
 }
 
 impl fmt::Display for PolicyError {
@@ -116,6 +121,7 @@ impl fmt::Display for PolicyError {
             Self::InvalidMinKnownTokenRatio => {
                 "the minimum known-token ratio must be within 0.0 and 1.0"
             }
+            Self::IncompatibleRanking => "a policy decides only on a semantic ranking",
         })
     }
 }
@@ -168,10 +174,10 @@ impl fmt::Display for UnknownReason {
 #[derive(Debug, Clone, PartialEq)]
 pub enum MatchDecision<K> {
     /// The input matches one label.
-    Matched(ClassifiedResult<K>, Evidence),
+    Matched(RankedLabel<K>, Evidence),
     /// Several labels are close: the best one and every viable label within the minimum
     /// margin of it, in rank order.
-    Ambiguous(Vec<ClassifiedResult<K>>, Evidence),
+    Ambiguous(Vec<RankedLabel<K>>, Evidence),
     /// The input matches nothing.
     Unknown(UnknownReason, Evidence),
 }

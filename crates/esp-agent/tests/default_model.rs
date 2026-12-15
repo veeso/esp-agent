@@ -4,7 +4,8 @@ use esp_agent::model::{
     Embedder, EmbedderConfig, Encoding, Model, Scratch, WordPieceTokenizer, cosine_similarity,
     model,
 };
-use esp_agent::search::{Agent, AgentError, Knowledge, SearchError, SearchQuery};
+use esp_agent::ranking::{Query, Ranking};
+use esp_agent::search::{Corpus, LexicalConfig, LexicalIndex, LexicalScratch, SearchError};
 
 #[path = "../../../examples/common/src/corpus.rs"]
 mod corpus;
@@ -52,21 +53,19 @@ fn default_model_embed_with_matches_embed() {
 fn public_types_implement_debug() {
     fn assert_debug<T: core::fmt::Debug>() {}
 
-    assert_debug::<Agent<'static, ()>>();
-    assert_debug::<AgentError>();
+    assert_debug::<Corpus<()>>();
     assert_debug::<Embedder>();
     assert_debug::<EmbedderConfig>();
-    assert_debug::<Knowledge<()>>();
     assert_debug::<Model>();
     assert_debug::<WordPieceTokenizer>();
 }
 
 #[test]
 fn default_model_matches_the_firmware_ranking() {
-    let mut knowledge = Knowledge::new(Embedder::new(USEM));
-    knowledge.extend(CORPUS.map(|text| (text, ())));
-    let agent = Agent::new(USEM, &knowledge).unwrap();
+    let mut corpus = Corpus::new(Embedder::new(USEM));
+    corpus.extend(CORPUS.map(|text| (text, ())));
     let mut scratch = Scratch::new();
+    let mut lexical = LexicalScratch::new();
 
     for (question, expected) in [
         (
@@ -81,11 +80,13 @@ fn default_model_matches_the_firmware_ranking() {
         ),
     ] {
         let mut hits = Vec::with_capacity(TOP_K);
-        agent
-            .search(
-                SearchQuery::new(question, TOP_K)
-                    .scratch(&mut scratch)
-                    .context_hits(&mut hits),
+        corpus
+            .search_into(
+                Query::new(question),
+                TOP_K,
+                &mut scratch,
+                &mut lexical,
+                &mut hits,
             )
             .unwrap();
         let mut lines = Vec::new();
@@ -125,7 +126,7 @@ fn manual_lookup_respects_the_device_revision_and_active_error() {
         error: u16,
     }
 
-    let mut manuals = Knowledge::new(Embedder::new(USEM));
+    let mut manuals = Corpus::new(Embedder::new(USEM));
     manuals.insert(
         "Press Reset.",
         Manual {
@@ -147,10 +148,12 @@ fn manual_lookup_respects_the_device_revision_and_active_error() {
             error: 9,
         },
     );
-    let agent = Agent::new(USEM, &manuals).unwrap();
     let lookup = |revision| {
-        agent
-            .search(SearchQuery::new("Reset", 1).filter(|m: &Manual| m.revision == revision))
+        manuals
+            .search(
+                Query::new("Reset").filter(|m: &Manual| m.revision == revision),
+                1,
+            )
             .unwrap()
     };
     assert_eq!(lookup(2)[0].text, "Hold Reset.");
@@ -159,11 +162,12 @@ fn manual_lookup_respects_the_device_revision_and_active_error() {
 
     // ANCHOR: manual_hint
     let error = 9;
-    let hits = agent
+    let hits = manuals
         .search(
-            SearchQuery::new("Reset", 2)
+            Query::new("Reset")
                 .filter(|m: &Manual| m.revision == 2)
                 .hint(|m: &Manual| m.error == error),
+            2,
         )
         .unwrap();
     // ANCHOR_END: manual_hint
@@ -174,10 +178,34 @@ fn manual_lookup_respects_the_device_revision_and_active_error() {
 #[test]
 fn hybrid_lookup_finds_the_named_error_code() -> Result<(), SearchError> {
     // ANCHOR: hybrid_lookup
-    use esp_agent::search::{FusionConfig, LexicalConfig, SearchStrategy};
+    use esp_agent::search::LexicalConfig;
 
-    let mut manual =
-        Knowledge::new(Embedder::new(USEM)).with_lexical_index(LexicalConfig::default());
+    let mut corpus = Corpus::new(Embedder::new(USEM)).with_lexical_index(LexicalConfig::default());
+    corpus.insert("Error E42: motor overheating", 42_u16);
+    corpus.insert("Error E43: water overheating", 43_u16);
+
+    let query = Query::new("Motor error E42")
+        .with_ranking(Ranking::hybrid(0.7))
+        .filter(|code: &u16| *code != 43)
+        .hint(|code| *code == 42);
+    let hits = corpus.search(query, 3)?;
+    // ANCHOR_END: hybrid_lookup
+    assert_eq!(*hits[0].payload, 42);
+    assert!(hits.iter().all(|hit| *hit.payload != 43));
+    assert!(hits[0].lexical.is_some());
+
+    // ANCHOR: hybrid_size
+    use esp_agent::search::LexicalIndex;
+
+    let bytes = corpus.lexical_index().map(LexicalIndex::heap_size);
+    // ANCHOR_END: hybrid_size
+    assert!(bytes.is_some_and(|size| size > 0));
+    Ok(())
+}
+
+#[test]
+fn hybrid_lookup_ranks_the_named_code_in_a_three_text_manual() -> Result<(), SearchError> {
+    let mut manual = Corpus::new(Embedder::new(USEM)).with_lexical_index(LexicalConfig::default());
     manual.insert(
         "Error E43 indicates excessive water temperature. Check the heating element.",
         43,
@@ -190,23 +218,12 @@ fn hybrid_lookup_finds_the_named_error_code() -> Result<(), SearchError> {
         "Error E41 indicates a motor communication failure. Inspect the wiring.",
         41,
     );
-    let agent = Agent::new(USEM, &manual).unwrap();
-    let hits = agent.search(
-        SearchQuery::new("What should I do when I get error E42?", 3).with_strategy(
-            SearchStrategy::Hybrid(FusionConfig::Weighted {
-                semantic_weight: 0.7,
-            }),
-        ),
+    let hits = manual.search(
+        Query::new("What should I do when I get error E42?").with_ranking(Ranking::hybrid(0.7)),
+        3,
     )?;
-    // ANCHOR_END: hybrid_lookup
     assert_eq!(*hits[0].payload, 42);
     assert!(hits[0].lexical.is_some());
-
-    // ANCHOR: hybrid_size
-    use esp_agent::search::LexicalIndex;
-
-    let bytes = manual.lexical_index().map(LexicalIndex::heap_size);
-    // ANCHOR_END: hybrid_size
-    assert!(bytes.is_some_and(|size| size > 0));
+    assert!(manual.lexical_index().map(LexicalIndex::heap_size) > Some(0));
     Ok(())
 }

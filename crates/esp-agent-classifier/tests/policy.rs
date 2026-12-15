@@ -4,10 +4,11 @@ use core::cell::Cell;
 use core::f32::consts::FRAC_1_SQRT_2;
 
 use esp_agent_classifier::{
-    ClassifiedResult, Evidence, MatchDecision, MatchPolicy, PolicyError, SemanticClassifier,
+    Evidence, MatchDecision, MatchPolicy, PolicyError, RankedLabel, SemanticClassifier,
     UnknownReason,
 };
 use esp_agent_model::{Embedder, Model, model};
+use esp_agent_ranking::{Query, Ranking};
 
 /// `hello` is `[1, 0]`, `world` is `[0, 1]`, `fox` is `[1, 1]`, and `hotdog` is `[0, 0]`.
 static TINY_2D: Model = model!("../esp-agent-model/tests/fixtures/tiny-2d");
@@ -15,7 +16,7 @@ static TINY_2D: Model = model!("../esp-agent-model/tests/fixtures/tiny-2d");
 /// Like `TINY_2D`, but its word limit admits `hotdog`, a known word whose row is `[0, 0]`.
 static ZERO_ROW: Model = model!("tests/fixtures/zero-row");
 
-fn labels<K: Copy>(results: &[ClassifiedResult<K>]) -> Vec<K> {
+fn labels<K: Copy>(results: &[RankedLabel<K>]) -> Vec<K> {
     results.iter().map(|result| result.label).collect()
 }
 
@@ -48,7 +49,11 @@ fn empty_input_is_unknown_whatever_the_policy() {
         .min_margin(0.0)
         .min_known_token_ratio(0.0);
     for input in ["", "   "] {
-        let (reason, evidence) = unknown(greetings(&embedder).decide(input, &loose).unwrap());
+        let (reason, evidence) = unknown(
+            greetings(&embedder)
+                .decide(Query::new(input), &loose)
+                .unwrap(),
+        );
         assert_eq!(reason, UnknownReason::EmptyInput, "{input:?}");
         assert_eq!(
             evidence,
@@ -65,7 +70,11 @@ fn empty_input_is_unknown_whatever_the_policy() {
 fn input_without_known_tokens_is_unknown_whatever_the_policy() {
     let embedder = Embedder::new(TINY_2D);
     let loose = MatchPolicy::default().min_known_token_ratio(0.0);
-    let (reason, evidence) = unknown(greetings(&embedder).decide("xyz qqq", &loose).unwrap());
+    let (reason, evidence) = unknown(
+        greetings(&embedder)
+            .decide(Query::new("xyz qqq"), &loose)
+            .unwrap(),
+    );
     assert_eq!(reason, UnknownReason::NoKnownTokens);
     assert_eq!(evidence.known_token_ratio, 0.0);
     assert_eq!(evidence.best_score, None);
@@ -77,16 +86,20 @@ fn known_token_ratio_is_inclusive() {
     let classifier = greetings(&embedder);
     let policy = MatchPolicy::default();
     // One known token of three is below the default 0.5.
-    let (reason, evidence) = unknown(classifier.decide("hello xyz qqq", &policy).unwrap());
+    let (reason, evidence) = unknown(
+        classifier
+            .decide(Query::new("hello xyz qqq"), &policy)
+            .unwrap(),
+    );
     assert_eq!(reason, UnknownReason::TooFewKnownTokens);
     assert_close(evidence.known_token_ratio, 1.0 / 3.0);
     // One of two meets it exactly.
-    let decision = classifier.decide("hello xyz", &policy).unwrap();
+    let decision = classifier.decide(Query::new("hello xyz"), &policy).unwrap();
     assert_close(decision.evidence().known_token_ratio, 0.5);
     assert!(matches!(
         decision,
         MatchDecision::Matched(
-            ClassifiedResult {
+            RankedLabel {
                 label: "greeting",
                 ..
             },
@@ -101,9 +114,10 @@ fn unknown_tokens_count_toward_the_same_limit_as_raw_ranking() {
     embedder.config_mut().max_length = 2;
     let classifier = greetings(&embedder);
     let query = "xyz hello world";
-    let ranked = classifier.classify(query, 2);
-    let MatchDecision::Matched(result, evidence) =
-        classifier.decide(query, &MatchPolicy::default()).unwrap()
+    let ranked = classifier.classify(Query::new(query), 2).unwrap();
+    let MatchDecision::Matched(result, evidence) = classifier
+        .decide(Query::new(query), &MatchPolicy::default())
+        .unwrap()
     else {
         panic!("expected only hello to contribute to the embedding")
     };
@@ -127,7 +141,7 @@ fn classifier_without_labels_checks_input_before_reporting_no_candidates() {
         ("hello xyz qqq", UnknownReason::TooFewKnownTokens, 1.0 / 3.0),
         ("hello", UnknownReason::NoCandidates, 1.0),
     ] {
-        let (reason, evidence) = unknown(classifier.decide(input, &policy).unwrap());
+        let (reason, evidence) = unknown(classifier.decide(Query::new(input), &policy).unwrap());
         assert_eq!(reason, expected_reason, "{input:?}");
         assert_eq!(
             evidence,
@@ -146,7 +160,11 @@ fn no_label_at_min_similarity_is_unknown_with_its_best_score() {
     let embedder = Embedder::new(TINY_2D);
     let mut classifier = SemanticClassifier::new(&embedder);
     classifier.add_examples("place", &["world"]).unwrap();
-    let (reason, evidence) = unknown(classifier.decide("hello", &MatchPolicy::default()).unwrap());
+    let (reason, evidence) = unknown(
+        classifier
+            .decide(Query::new("hello"), &MatchPolicy::default())
+            .unwrap(),
+    );
     assert_eq!(reason, UnknownReason::BelowMinSimilarity);
     assert_eq!(evidence.best_score, Some(0.0));
     // A single label has no runner-up.
@@ -157,7 +175,11 @@ fn no_label_at_min_similarity_is_unknown_with_its_best_score() {
 fn zero_vector_input_is_below_min_similarity() {
     let embedder = Embedder::new(ZERO_ROW);
     let loose = MatchPolicy::default().min_similarity(0.0).min_margin(0.0);
-    let (reason, evidence) = unknown(greetings(&embedder).decide("hotdog", &loose).unwrap());
+    let (reason, evidence) = unknown(
+        greetings(&embedder)
+            .decide(Query::new("hotdog"), &loose)
+            .unwrap(),
+    );
     assert_eq!(reason, UnknownReason::BelowMinSimilarity);
     assert_eq!(evidence.known_token_ratio, 1.0);
     assert_eq!(evidence.best_score, Some(0.0));
@@ -169,7 +191,7 @@ fn single_viable_label_is_matched_with_the_runner_up_margin() {
     let classifier = greetings(&embedder);
     // Scores are 1.0 and 0.707, so the gap of 0.293 is under the margin of 0.5.
     let strict = MatchPolicy::default().min_similarity(0.75).min_margin(0.5);
-    let decision = classifier.decide("hello", &strict).unwrap();
+    let decision = classifier.decide(Query::new("hello"), &strict).unwrap();
     let MatchDecision::Matched(result, evidence) = decision else {
         panic!("{decision:?}")
     };
@@ -178,7 +200,9 @@ fn single_viable_label_is_matched_with_the_runner_up_margin() {
     assert_close(evidence.best_score.unwrap(), 1.0);
     assert_close(evidence.runner_up_margin.unwrap(), 1.0 - FRAC_1_SQRT_2);
     let lower = strict.min_similarity(0.7);
-    let MatchDecision::Ambiguous(results, _) = classifier.decide("hello", &lower).unwrap() else {
+    let MatchDecision::Ambiguous(results, _) =
+        classifier.decide(Query::new("hello"), &lower).unwrap()
+    else {
         panic!("expected ambiguity once both labels are viable")
     };
     assert_eq!(labels(&results), ["greeting", "animal"]);
@@ -190,20 +214,20 @@ fn margin_equal_to_min_margin_is_matched() {
     let classifier = greetings(&embedder);
     let base = MatchPolicy::default().min_similarity(0.5).min_margin(0.0);
     let margin = classifier
-        .decide("hello", &base)
+        .decide(Query::new("hello"), &base)
         .unwrap()
         .evidence()
         .runner_up_margin
         .unwrap();
     assert!(matches!(
         classifier
-            .decide("hello", &base.min_margin(margin))
+            .decide(Query::new("hello"), &base.min_margin(margin))
             .unwrap(),
         MatchDecision::Matched(..)
     ));
     let wider = base.min_margin(f32::from_bits(margin.to_bits() + 1));
     assert!(matches!(
-        classifier.decide("hello", &wider).unwrap(),
+        classifier.decide(Query::new("hello"), &wider).unwrap(),
         MatchDecision::Ambiguous(..)
     ));
 }
@@ -215,7 +239,8 @@ fn equal_scores_are_ambiguous_even_without_a_margin() {
     classifier.add_examples("zulu", &["hello"]).unwrap();
     classifier.add_examples("alpha", &["hello"]).unwrap();
     let policy = MatchPolicy::default().min_margin(0.0);
-    let MatchDecision::Ambiguous(results, evidence) = classifier.decide("hello", &policy).unwrap()
+    let MatchDecision::Ambiguous(results, evidence) =
+        classifier.decide(Query::new("hello"), &policy).unwrap()
     else {
         panic!("expected ambiguity")
     };
@@ -233,7 +258,9 @@ fn ambiguity_holds_only_the_labels_within_the_margin() {
         .unwrap();
     // All four labels are viable. Only the orthogonal "place" falls outside the margin.
     let policy = MatchPolicy::default().min_similarity(0.0).min_margin(0.5);
-    let MatchDecision::Ambiguous(results, _) = classifier.decide("hello", &policy).unwrap() else {
+    let MatchDecision::Ambiguous(results, _) =
+        classifier.decide(Query::new("hello"), &policy).unwrap()
+    else {
         panic!("expected ambiguity")
     };
     assert_eq!(labels(&results), ["greeting", "near", "animal"]);
@@ -256,14 +283,19 @@ fn invalid_thresholds_fail_before_the_input_is_read() {
                 PolicyError::InvalidMinKnownTokenRatio,
             ),
         ] {
-            assert_eq!(classifier.decide("", &policy), Err(error), "{value}");
+            assert_eq!(
+                classifier.decide(Query::new(""), &policy),
+                Err(error),
+                "{value}"
+            );
         }
     }
     let edges = base
         .min_similarity(1.0)
         .min_margin(1.0)
         .min_known_token_ratio(1.0);
-    let MatchDecision::Matched(result, _) = classifier.decide("hello", &edges).unwrap() else {
+    let MatchDecision::Matched(result, _) = classifier.decide(Query::new("hello"), &edges).unwrap()
+    else {
         panic!("expected an exact match at the upper bound")
     };
     assert_eq!(result.label, "greeting");
@@ -280,7 +312,7 @@ fn negative_prototype_scores_are_below_min_similarity() {
         .add_prototype("diagonal", TINY_2D.fingerprint(), &[-1.0, 1.0])
         .unwrap();
     let loose = MatchPolicy::default().min_similarity(0.0).min_margin(0.0);
-    let (reason, evidence) = unknown(classifier.decide("hello", &loose).unwrap());
+    let (reason, evidence) = unknown(classifier.decide(Query::new("hello"), &loose).unwrap());
     assert_eq!(reason, UnknownReason::BelowMinSimilarity);
     assert_close(evidence.best_score.unwrap(), -FRAC_1_SQRT_2);
     assert_close(evidence.runner_up_margin.unwrap(), 1.0 - FRAC_1_SQRT_2);
@@ -313,7 +345,87 @@ fn decide_clones_only_returned_labels() {
         ("hello fox", MatchPolicy::default().min_similarity(1.0), 0),
     ] {
         clones.set(0);
-        let _decision = classifier.decide(query, &policy).unwrap();
+        let _decision = classifier.decide(Query::new(query), &policy).unwrap();
         assert_eq!(clones.get(), expected, "{query}");
     }
+}
+
+#[test]
+fn decide_refuses_non_semantic_rankings() {
+    let embedder = Embedder::new(TINY_2D);
+    let classifier = greetings(&embedder);
+    for ranking in [
+        Ranking::lexical(),
+        Ranking::hybrid(0.7),
+        Ranking::reciprocal_rank(60),
+        Ranking::word_overlap(),
+    ] {
+        assert_eq!(
+            classifier.decide(
+                Query::new("hello").with_ranking(ranking),
+                &MatchPolicy::DEFAULT
+            ),
+            Err(PolicyError::IncompatibleRanking)
+        );
+    }
+}
+
+#[test]
+fn decide_hint_never_decides() {
+    let embedder = Embedder::new(TINY_2D);
+    let mut classifier = SemanticClassifier::new(&embedder);
+    classifier.add_examples("a", &["hello"]).unwrap();
+    classifier.add_examples("b", &["hello"]).unwrap();
+    let hint_calls = Cell::new(0);
+    let hinted = Query::new("hello")
+        .filter(|label: &&str| *label == "a" || hint_calls.get() == 0)
+        .hint(|label: &&str| {
+            hint_calls.set(hint_calls.get() + 1);
+            *label == "b"
+        });
+
+    // Equal scores stay ambiguous in the order the labels were added.
+    let MatchDecision::Ambiguous(results, _) =
+        classifier.decide(hinted, &MatchPolicy::DEFAULT).unwrap()
+    else {
+        panic!("expected an ambiguous decision")
+    };
+    assert_eq!(labels(&results), ["a", "b"]);
+    assert_eq!(hint_calls.get(), 0);
+
+    // A label below the minimum similarity stays unknown even when hinted.
+    let mut places = SemanticClassifier::new(&embedder);
+    places.add_examples("place", &["world"]).unwrap();
+    let hinted = Query::new("hello").hint(|_: &&str| true);
+    let (reason, evidence) = unknown(places.decide(hinted, &MatchPolicy::DEFAULT).unwrap());
+    assert_eq!(reason, UnknownReason::BelowMinSimilarity);
+    assert_eq!(evidence.best_score, Some(0.0));
+}
+
+#[test]
+fn decide_considers_only_eligible_labels() {
+    let embedder = Embedder::new(TINY_2D);
+    let classifier = greetings(&embedder);
+    let policy = MatchPolicy::DEFAULT;
+
+    let MatchDecision::Matched(best, _) = classifier.decide(Query::new("hello"), &policy).unwrap()
+    else {
+        panic!("expected a match")
+    };
+    assert_eq!(best.label, "greeting");
+
+    let without_best = Query::new("hello").filter(|label: &&str| *label != "greeting");
+    let MatchDecision::Matched(runner_up, evidence) =
+        classifier.decide(without_best, &policy).unwrap()
+    else {
+        panic!("expected the runner-up to match alone")
+    };
+    assert_eq!(runner_up.label, "animal");
+    assert_eq!(evidence.runner_up_margin, None);
+
+    let nothing = Query::new("hello").filter(|_: &&str| false);
+    let (reason, evidence) = unknown(classifier.decide(nothing, &policy).unwrap());
+    assert_eq!(reason, UnknownReason::NoCandidates);
+    assert_eq!(evidence.best_score, None);
+    assert_eq!(evidence.known_token_ratio, 1.0);
 }

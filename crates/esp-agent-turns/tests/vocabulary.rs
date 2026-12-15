@@ -1,10 +1,11 @@
 //! Checks that firmware can switch the command vocabulary during a conversation.
 
 use esp_agent_model::{Model, model};
+use esp_agent_ranking::{Query, Ranking};
 use esp_agent_turns::{
     Command, CommandHandler, Conversation, DynamicTarget, DynamicTargetCatalog, Embedder,
     TargetCatalog, TargetId, TargetLookup, TargetSelector, TurnCommands, TurnHandler, TurnOutcome,
-    Vocabulary, targets, vocabulary,
+    TurnQuery, Vocabulary, targets, vocabulary,
 };
 
 static TINY: Model = model!("../esp-agent-model/tests/fixtures/tiny-2d");
@@ -456,14 +457,26 @@ fn turns_match_the_active_phrases_with_the_firmware_model() {
         ("set Sole to 7% or 75%", TurnOutcome::Unrecognized),
     ] {
         assert_eq!(
-            conversation.turn(input, 0.20, &mut handler),
+            conversation
+                .turn(
+                    Query::new(input).with_ranking(Ranking::word_overlap()),
+                    0.20,
+                    &mut handler
+                )
+                .unwrap(),
             expected,
             "{input}"
         );
     }
     // With the number removed, "set to %" scores between the two thresholds.
     assert_eq!(
-        conversation.turn("set Sole to 75%", 0.16, &mut handler),
+        conversation
+            .turn(
+                Query::new("set Sole to 75%").with_ranking(Ranking::word_overlap()),
+                0.16,
+                &mut handler
+            )
+            .unwrap(),
         done(Action::SetBrightness { level: Level(75) }, &[2])
     );
 }
@@ -480,7 +493,13 @@ fn ranked_turns_keep_the_entire_selector() {
     for verb in ["hello", "fox"] {
         let line = format!("{verb} one two three four five six seven eight lamp");
         assert_eq!(
-            conversation.turn(&line, 0.5, &mut handler),
+            conversation
+                .turn(
+                    Query::new(&line).with_ranking(Ranking::word_overlap()),
+                    0.5,
+                    &mut handler
+                )
+                .unwrap(),
             done(Action::TurnOn, &[2])
         );
     }
@@ -507,7 +526,13 @@ fn ranked_turns_preserve_punctuation_in_device_names() {
         ("fox “(James)”, please", 4),
     ] {
         assert_eq!(
-            conversation.turn(line, 0.5, &mut handler),
+            conversation
+                .turn(
+                    Query::new(line).with_ranking(Ranking::word_overlap()),
+                    0.5,
+                    &mut handler
+                )
+                .unwrap(),
             done(Action::TurnOn, &[id]),
             "{line}"
         );
@@ -525,7 +550,13 @@ fn ranked_turns_reject_an_extra_percentage() {
     let mut handler = CommandHandler::new(&LAMPS, words, run);
     for line in ["fox Luna to 75 percent", "fox Luna to 75%"] {
         assert_eq!(
-            conversation.turn(line, 0.5, &mut handler),
+            conversation
+                .turn(
+                    Query::new(line).with_ranking(Ranking::word_overlap()),
+                    0.5,
+                    &mut handler
+                )
+                .unwrap(),
             done(Action::SetBrightness { level: Level(75) }, &[1]),
             "{line}"
         );
@@ -553,7 +584,13 @@ fn ranked_turns_reject_an_extra_percentage() {
         "fox Luna to (50%) or 75%",
     ] {
         assert_eq!(
-            conversation.turn(line, 0.5, &mut handler),
+            conversation
+                .turn(
+                    Query::new(line).with_ranking(Ranking::word_overlap()),
+                    0.5,
+                    &mut handler
+                )
+                .unwrap(),
             TurnOutcome::Unrecognized,
             "{line}"
         );
@@ -575,7 +612,15 @@ fn ranked_turns_distinguish_unit_suffixes_from_ordinary_words() {
         ("fox Luna 7s or 1e2s", None),
     ] {
         assert_eq!(
-            words.parse_turn(line, &embedder, 0.5, &LAMPS),
+            words
+                .parse_turn(
+                    line,
+                    &embedder,
+                    0.5,
+                    &TurnQuery::new(Ranking::word_overlap()),
+                    &LAMPS
+                )
+                .unwrap(),
             expected,
             "{line}"
         );
@@ -603,7 +648,13 @@ fn ranked_turns_require_the_written_brightness_unit() {
     ] {
         let line = format!("set Luna to 75{unit}");
         assert_eq!(
-            conversation.turn(&line, 0.20, &mut handler),
+            conversation
+                .turn(
+                    Query::new(&line).with_ranking(Ranking::word_overlap()),
+                    0.20,
+                    &mut handler
+                )
+                .unwrap(),
             expected,
             "{line}"
         );
@@ -621,7 +672,13 @@ fn ranked_turns_require_the_written_brightness_unit() {
     ] {
         let line = format!("set 75 {unit} on Luna");
         assert_eq!(
-            conversation.turn(&line, 0.20, &mut handler),
+            conversation
+                .turn(
+                    Query::new(&line).with_ranking(Ranking::word_overlap()),
+                    0.20,
+                    &mut handler
+                )
+                .unwrap(),
             expected,
             "{line}"
         );
@@ -640,17 +697,35 @@ fn ranked_turns_count_previous_references_outside_device_names() {
         .build();
     let mut handler = Action::handler(&catalog, run);
     assert_eq!(
-        conversation.turn("turn on Luna", 1.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("turn on Luna").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         done(Action::TurnOn, &[1])
     );
     for line in ["switch on it and Sole", "switch on Sole and it"] {
         assert_eq!(
-            conversation.turn(line, 0.20, &mut handler),
+            conversation
+                .turn(
+                    Query::new(line).with_ranking(Ranking::word_overlap()),
+                    0.20,
+                    &mut handler
+                )
+                .unwrap(),
             TurnOutcome::Unrecognized
         );
     }
     assert_eq!(
-        conversation.turn("switch on it lamp", 0.20, &mut handler),
+        conversation
+            .turn(
+                Query::new("switch on it lamp").with_ranking(Ranking::word_overlap()),
+                0.20,
+                &mut handler
+            )
+            .unwrap(),
         done(Action::TurnOn, &[3])
     );
 }
@@ -668,7 +743,13 @@ fn ranked_turns_prefer_known_words_in_any_declaration_order() {
         }
         let mut handler = CommandHandler::new(&LAMPS, words, run);
         assert_eq!(
-            conversation.turn("please hello Luna", 0.5, &mut handler),
+            conversation
+                .turn(
+                    Query::new("please hello Luna").with_ranking(Ranking::word_overlap()),
+                    0.5,
+                    &mut handler
+                )
+                .unwrap(),
             done(Action::TurnOn, &[1])
         );
     }
@@ -705,7 +786,15 @@ fn ranked_turns_bound_field_validation_for_unbindable_input() {
     };
     let line = format!("fox Luna{}", " 1".repeat(20));
     assert_eq!(
-        words.parse_turn(&line, &Embedder::new(TINY), 0.5, &LAMPS),
+        words
+            .parse_turn(
+                &line,
+                &Embedder::new(TINY),
+                0.5,
+                &TurnQuery::new(Ranking::word_overlap()),
+                &LAMPS
+            )
+            .unwrap(),
         None
     );
     let calls = PARSES.load(Ordering::Relaxed);
@@ -722,19 +811,43 @@ fn semantic_score_accepts_equality_and_tracks_the_installed_vocabulary() {
     let mut handler = CommandHandler::new(&LAMPS, words, run);
 
     assert_eq!(
-        conversation.turn("fox Luna", cutoff, &mut handler),
+        conversation
+            .turn(
+                Query::new("fox Luna").with_ranking(Ranking::word_overlap()),
+                cutoff,
+                &mut handler
+            )
+            .unwrap(),
         done(Action::TurnOn, &[1])
     );
     assert_eq!(
-        conversation.turn("fox Luna", cutoff.next_up(), &mut handler),
+        conversation
+            .turn(
+                Query::new("fox Luna").with_ranking(Ranking::word_overlap()),
+                cutoff.next_up(),
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Unrecognized
     );
     assert_eq!(
-        conversation.turn("zzzzz Luna", 0.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("zzzzz Luna").with_ranking(Ranking::word_overlap()),
+                0.0,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Unrecognized
     );
     assert_eq!(
-        conversation.turn("Luna", 0.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("Luna").with_ranking(Ranking::word_overlap()),
+                0.0,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Unrecognized
     );
 
@@ -744,11 +857,23 @@ fn semantic_score_accepts_equality_and_tracks_the_installed_vocabulary() {
         .unwrap();
     handler.set_vocabulary(replacement);
     assert_eq!(
-        conversation.turn("fox Luna", cutoff, &mut handler),
+        conversation
+            .turn(
+                Query::new("fox Luna").with_ranking(Ranking::word_overlap()),
+                cutoff,
+                &mut handler
+            )
+            .unwrap(),
         done(Action::TurnOff, &[1])
     );
     assert_eq!(
-        conversation.turn("hello Luna", 0.5, &mut handler),
+        conversation
+            .turn(
+                Query::new("hello Luna").with_ranking(Ranking::word_overlap()),
+                0.5,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Unrecognized
     );
 }
@@ -761,7 +886,13 @@ fn semantic_score_distinguishes_aliases_from_competing_actions() {
     };
     let mut handler = CommandHandler::new(&LAMPS, aliases, run);
     assert_eq!(
-        conversation.turn("fox Luna", 0.5, &mut handler),
+        conversation
+            .turn(
+                Query::new("fox Luna").with_ranking(Ranking::word_overlap()),
+                0.5,
+                &mut handler
+            )
+            .unwrap(),
         done(Action::TurnOn, &[1])
     );
 
@@ -770,7 +901,13 @@ fn semantic_score_distinguishes_aliases_from_competing_actions() {
         Action::TurnOff => explicit ["world {target}"];
     });
     assert_eq!(
-        conversation.turn("fox Luna", 0.5, &mut handler),
+        conversation
+            .turn(
+                Query::new("fox Luna").with_ranking(Ranking::word_overlap()),
+                0.5,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Unrecognized
     );
 }
@@ -789,13 +926,25 @@ fn invalid_winning_phrase_never_falls_back_to_another_action() {
         "hello Luna at -1%",
     ] {
         assert_eq!(
-            conversation.turn(input, 0.5, &mut handler),
+            conversation
+                .turn(
+                    Query::new(input).with_ranking(Ranking::word_overlap()),
+                    0.5,
+                    &mut handler
+                )
+                .unwrap(),
             TurnOutcome::Unrecognized,
             "{input}"
         );
     }
     assert_eq!(
-        conversation.turn("hello Luna at 40%", 0.5, &mut handler),
+        conversation
+            .turn(
+                Query::new("hello Luna at 40%").with_ranking(Ranking::word_overlap()),
+                0.5,
+                &mut handler
+            )
+            .unwrap(),
         done(Action::SetBrightness { level: Level(40) }, &[1])
     );
 }
@@ -825,7 +974,13 @@ fn semantic_turns_read_one_complete_target_from_the_line() {
         ("fox lamp", TurnOutcome::Clarify(vec![1, 2])),
     ] {
         assert_eq!(
-            conversation.turn(input, 0.5, &mut handler),
+            conversation
+                .turn(
+                    Query::new(input).with_ranking(Ranking::word_overlap()),
+                    0.5,
+                    &mut handler
+                )
+                .unwrap(),
             expected,
             "{input}"
         );
@@ -843,19 +998,43 @@ fn semantic_previous_phrase_cannot_discard_a_named_device() {
     };
     let mut handler = CommandHandler::new(&LAMPS, words, run);
     assert_eq!(
-        conversation.turn("fox", 0.5, &mut handler),
+        conversation
+            .turn(
+                Query::new("fox").with_ranking(Ranking::word_overlap()),
+                0.5,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Unrecognized
     );
     assert_eq!(
-        conversation.turn("world Luna", 0.5, &mut handler),
+        conversation
+            .turn(
+                Query::new("world Luna").with_ranking(Ranking::word_overlap()),
+                0.5,
+                &mut handler
+            )
+            .unwrap(),
         done(Action::TurnOn, &[1])
     );
     assert_eq!(
-        conversation.turn("hullo hello", 0.5, &mut handler),
+        conversation
+            .turn(
+                Query::new("hullo hello").with_ranking(Ranking::word_overlap()),
+                0.5,
+                &mut handler
+            )
+            .unwrap(),
         done(Action::TurnOff, &[1])
     );
     assert_eq!(
-        conversation.turn("hello Sole", 0.5, &mut handler),
+        conversation
+            .turn(
+                Query::new("hello Sole").with_ranking(Ranking::word_overlap()),
+                0.5,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Unrecognized
     );
 }
@@ -869,7 +1048,13 @@ fn semantic_turns_decline_a_line_that_two_phrases_spell() {
     };
     let mut handler = CommandHandler::new(&LAMPS, words, run);
     assert_eq!(
-        conversation.turn("hello Luna world", 0.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("hello Luna world").with_ranking(Ranking::word_overlap()),
+                0.0,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Unrecognized
     );
 }
@@ -895,7 +1080,13 @@ fn semantic_turns_correct_only_one_unambiguous_edit_of_a_command_word() {
         ("hexxo Luna", TurnOutcome::Unrecognized),
     ] {
         assert_eq!(
-            conversation.turn(input, 0.99, &mut handler),
+            conversation
+                .turn(
+                    Query::new(input).with_ranking(Ranking::word_overlap()),
+                    0.99,
+                    &mut handler
+                )
+                .unwrap(),
             expected,
             "{input}"
         );
@@ -911,7 +1102,15 @@ fn cancel_words_compete_with_command_words_during_spelling_correction() {
     };
     for line in ["stop Luna", "stip Luna"] {
         assert_eq!(
-            words.parse_turn(line, &embedder, 0.5, &LAMPS),
+            words
+                .parse_turn(
+                    line,
+                    &embedder,
+                    0.5,
+                    &TurnQuery::new(Ranking::word_overlap()),
+                    &LAMPS
+                )
+                .unwrap(),
             None,
             "{line}"
         );
@@ -933,7 +1132,15 @@ fn an_ambiguous_value_rejects_the_turn_in_either_alias_order() {
         },
     ] {
         assert_eq!(
-            words.parse_turn("fox Luna true false now", &Embedder::new(TINY), 0.5, &LAMPS),
+            words
+                .parse_turn(
+                    "fox Luna true false now",
+                    &Embedder::new(TINY),
+                    0.5,
+                    &TurnQuery::new(Ranking::word_overlap()),
+                    &LAMPS
+                )
+                .unwrap(),
             None
         );
     }
@@ -967,13 +1174,29 @@ fn ranked_turns_reject_conflicting_boolean_values_before_a_literal() {
         "fox true then Luna false now",
     ] {
         assert_eq!(
-            words.parse_turn(line, &embedder, 0.5, &LAMPS),
+            words
+                .parse_turn(
+                    line,
+                    &embedder,
+                    0.5,
+                    &TurnQuery::new(Ranking::word_overlap()),
+                    &LAMPS
+                )
+                .unwrap(),
             None,
             "{line}"
         );
     }
     assert_eq!(
-        words.parse_turn("fox Luna false now", &embedder, 0.5, &LAMPS),
+        words
+            .parse_turn(
+                "fox Luna false now",
+                &embedder,
+                0.5,
+                &TurnQuery::new(Ranking::word_overlap()),
+                &LAMPS
+            )
+            .unwrap(),
         Some(Command {
             action: Switch::Set { enabled: false },
             target: TargetSelector::Explicit("Luna"),
@@ -996,13 +1219,29 @@ fn ranked_turns_consume_each_declared_boolean_literal_once() {
         "fox Luna from true to false or true now",
     ] {
         assert_eq!(
-            words.parse_turn(line, &embedder, 0.5, &LAMPS),
+            words
+                .parse_turn(
+                    line,
+                    &embedder,
+                    0.5,
+                    &TurnQuery::new(Ranking::word_overlap()),
+                    &LAMPS
+                )
+                .unwrap(),
             None,
             "{line}"
         );
     }
     assert_eq!(
-        words.parse_turn("fox Luna from true to false now", &embedder, 0.5, &LAMPS),
+        words
+            .parse_turn(
+                "fox Luna from true to false now",
+                &embedder,
+                0.5,
+                &TurnQuery::new(Ranking::word_overlap()),
+                &LAMPS
+            )
+            .unwrap(),
         Some(Command {
             action: Switch::Set { enabled: false },
             target: TargetSelector::Explicit("Luna"),
@@ -1021,7 +1260,15 @@ fn ranked_turns_preserve_numeric_command_literals() {
         ("please hello Luna", None),
     ] {
         assert_eq!(
-            words.parse_turn(line, &embedder, 0.5, &LAMPS),
+            words
+                .parse_turn(
+                    line,
+                    &embedder,
+                    0.5,
+                    &TurnQuery::new(Ranking::word_overlap()),
+                    &LAMPS
+                )
+                .unwrap(),
             expected,
             "{line}"
         );
@@ -1041,7 +1288,15 @@ fn ranked_turns_preserve_names_similar_to_command_words() {
     };
     let embedder = Embedder::new(TINY);
     assert_eq!(
-        words.parse_turn("fox Luna #Bill end", &embedder, 0.5, &LAMPS),
+        words
+            .parse_turn(
+                "fox Luna #Bill end",
+                &embedder,
+                0.5,
+                &TurnQuery::new(Ranking::word_overlap()),
+                &LAMPS
+            )
+            .unwrap(),
         Some(Command {
             action: Change::Rename {
                 name: "Bill".into()
@@ -1050,7 +1305,15 @@ fn ranked_turns_preserve_names_similar_to_command_words() {
         })
     );
     assert_eq!(
-        words.parse_turn("fox bill Luna #Jill end", &embedder, 0.5, &LAMPS),
+        words
+            .parse_turn(
+                "fox bill Luna #Jill end",
+                &embedder,
+                0.5,
+                &TurnQuery::new(Ranking::word_overlap()),
+                &LAMPS
+            )
+            .unwrap(),
         None
     );
 }
@@ -1070,7 +1333,15 @@ fn ranked_turns_require_a_boundary_before_a_field_prefix() {
         ("fox Luna $-75", None),
     ] {
         assert_eq!(
-            words.parse_turn(line, &embedder, 0.5, &LAMPS),
+            words
+                .parse_turn(
+                    line,
+                    &embedder,
+                    0.5,
+                    &TurnQuery::new(Ranking::word_overlap()),
+                    &LAMPS
+                )
+                .unwrap(),
             expected,
             "{line}"
         );
@@ -1087,7 +1358,15 @@ fn ranked_turns_keep_command_words_attached_to_captures() {
         (after_target, "Luna:hello please"),
     ] {
         assert_eq!(
-            words.parse_turn(line, &embedder, 0.5, &LAMPS),
+            words
+                .parse_turn(
+                    line,
+                    &embedder,
+                    0.5,
+                    &TurnQuery::new(Ranking::word_overlap()),
+                    &LAMPS
+                )
+                .unwrap(),
             explicit(Action::TurnOn, "Luna"),
             "{line}"
         );
@@ -1097,7 +1376,15 @@ fn ranked_turns_keep_command_words_attached_to_captures() {
         Action::SetBrightness { level: Level } => explicit ["hello:{level} {target}"];
     };
     assert_eq!(
-        words.parse_turn("please hello:75 Luna", &embedder, 0.5, &LAMPS),
+        words
+            .parse_turn(
+                "please hello:75 Luna",
+                &embedder,
+                0.5,
+                &TurnQuery::new(Ranking::word_overlap()),
+                &LAMPS
+            )
+            .unwrap(),
         explicit(Action::SetBrightness { level: Level(75) }, "Luna")
     );
 }
@@ -1111,7 +1398,15 @@ fn ranked_turns_accept_at_most_sixty_four_target_starts_or_ends() {
         for (separators, expected) in [(60, explicit(Action::TurnOn, "Luna")), (61, None)] {
             let line = format!("fox please Luna x{}y", ":".repeat(separators));
             assert_eq!(
-                words.parse_turn(&line, &embedder, 0.5, &LAMPS),
+                words
+                    .parse_turn(
+                        &line,
+                        &embedder,
+                        0.5,
+                        &TurnQuery::new(Ranking::word_overlap()),
+                        &LAMPS
+                    )
+                    .unwrap(),
                 expected,
                 "{line}"
             );
@@ -1125,7 +1420,18 @@ fn ranked_turns_accept_at_most_thirty_two_input_words() {
     let embedder = Embedder::new(TINY);
     for (padding, expected) in [(30, explicit(Action::TurnOn, "Luna")), (31, None)] {
         let line = format!("fox {}Luna", "please ".repeat(padding));
-        assert_eq!(words.parse_turn(&line, &embedder, 0.5, &LAMPS), expected);
+        assert_eq!(
+            words
+                .parse_turn(
+                    &line,
+                    &embedder,
+                    0.5,
+                    &TurnQuery::new(Ranking::word_overlap()),
+                    &LAMPS
+                )
+                .unwrap(),
+            expected
+        );
     }
 }
 
@@ -1141,19 +1447,30 @@ fn ranked_turns_accept_at_most_six_words_in_a_value() {
     let embedder = Embedder::new(TINY);
     let name = "one two three four five six";
     assert_eq!(
-        words.parse_turn(&format!("fox Luna #{name} end"), &embedder, 0.5, &LAMPS),
+        words
+            .parse_turn(
+                &format!("fox Luna #{name} end"),
+                &embedder,
+                0.5,
+                &TurnQuery::new(Ranking::word_overlap()),
+                &LAMPS
+            )
+            .unwrap(),
         Some(Command {
             action: Change::Rename { name: name.into() },
             target: TargetSelector::Explicit("Luna"),
         })
     );
     assert_eq!(
-        words.parse_turn(
-            &format!("fox Luna #{name} seven end"),
-            &embedder,
-            0.5,
-            &LAMPS
-        ),
+        words
+            .parse_turn(
+                &format!("fox Luna #{name} seven end"),
+                &embedder,
+                0.5,
+                &TurnQuery::new(Ranking::word_overlap()),
+                &LAMPS
+            )
+            .unwrap(),
         None
     );
 }
@@ -1172,18 +1489,42 @@ fn ranked_turns_require_command_evidence_outside_the_name() {
         Change::Rename { name: String } => explicit ["hello {target} #{name}"];
     };
     assert_eq!(
-        named.parse_turn("world Luna #hello", &embedder, 0.65, &LAMPS),
+        named
+            .parse_turn(
+                "world Luna #hello",
+                &embedder,
+                0.65,
+                &TurnQuery::new(Ranking::word_overlap()),
+                &LAMPS
+            )
+            .unwrap(),
         None
     );
     for line in ["hello Luna", "fox Luna"] {
         assert_eq!(
-            words.parse_turn(line, &embedder, 0.5, &LAMPS),
+            words
+                .parse_turn(
+                    line,
+                    &embedder,
+                    0.5,
+                    &TurnQuery::new(Ranking::word_overlap()),
+                    &LAMPS
+                )
+                .unwrap(),
             None,
             "{line}"
         );
     }
     assert_eq!(
-        words.parse_turn("hello Alice Luna", &embedder, 0.5, &LAMPS),
+        words
+            .parse_turn(
+                "hello Alice Luna",
+                &embedder,
+                0.5,
+                &TurnQuery::new(Ranking::word_overlap()),
+                &LAMPS
+            )
+            .unwrap(),
         Some(Command {
             action: Change::Rename {
                 name: "Alice".into()
@@ -1204,11 +1545,27 @@ fn ranked_turns_preserve_units_between_fields() {
     };
     let embedder = Embedder::new(TINY);
     assert_eq!(
-        words.parse_turn("fox Luna 10 20 amps", &embedder, 0.5, &LAMPS),
+        words
+            .parse_turn(
+                "fox Luna 10 20 amps",
+                &embedder,
+                0.5,
+                &TurnQuery::new(Ranking::word_overlap()),
+                &LAMPS
+            )
+            .unwrap(),
         None
     );
     assert_eq!(
-        words.parse_turn("fox Luna 10 watts 20 amps", &embedder, 0.5, &LAMPS),
+        words
+            .parse_turn(
+                "fox Luna 10 watts 20 amps",
+                &embedder,
+                0.5,
+                &TurnQuery::new(Ranking::word_overlap()),
+                &LAMPS
+            )
+            .unwrap(),
         Some(Command {
             action: Meter::Set {
                 watts: 10,
@@ -1239,7 +1596,15 @@ fn ranked_turns_bind_a_target_joined_to_a_value() {
         ("fox 75%:Luna:Desk", "Luna:Desk"),
     ] {
         assert_eq!(
-            words.parse_turn(line, &embedder, 0.5, &catalog),
+            words
+                .parse_turn(
+                    line,
+                    &embedder,
+                    0.5,
+                    &TurnQuery::new(Ranking::word_overlap()),
+                    &catalog
+                )
+                .unwrap(),
             explicit(Action::SetBrightness { level: Level(75) }, name),
             "{line}"
         );
@@ -1253,7 +1618,15 @@ fn ranked_turns_require_the_winner_to_declare_the_target_separator() {
         Action::SetBrightness { level: Level } => explicit ["world {target}:{level}%"];
     };
     assert_eq!(
-        words.parse_turn("please hello Luna:Desk", &Embedder::new(TINY), 0.5, &LAMPS),
+        words
+            .parse_turn(
+                "please hello Luna:Desk",
+                &Embedder::new(TINY),
+                0.5,
+                &TurnQuery::new(Ranking::word_overlap()),
+                &LAMPS
+            )
+            .unwrap(),
         None
     );
 }
@@ -1272,7 +1645,15 @@ fn ranked_turns_bind_fields_joined_by_a_separator() {
     let embedder = Embedder::new(TINY);
     for line in ["hello Luna 10-20", "fox Luna 10-20", "fox Luna 10.20"] {
         assert_eq!(
-            words.parse_turn(line, &embedder, 0.5, &LAMPS),
+            words
+                .parse_turn(
+                    line,
+                    &embedder,
+                    0.5,
+                    &TurnQuery::new(Ranking::word_overlap()),
+                    &LAMPS
+                )
+                .unwrap(),
             Some(Command {
                 action: Window::Between { low: 10, high: 20 },
                 target: TargetSelector::Explicit("Luna"),
@@ -1287,7 +1668,15 @@ fn ranked_turns_bind_fields_joined_by_a_separator() {
         "fox 30-40 Luna 10.20",
     ] {
         assert_eq!(
-            words.parse_turn(line, &embedder, 0.5, &LAMPS),
+            words
+                .parse_turn(
+                    line,
+                    &embedder,
+                    0.5,
+                    &TurnQuery::new(Ranking::word_overlap()),
+                    &LAMPS
+                )
+                .unwrap(),
             None,
             "{line}"
         );
@@ -1318,7 +1707,13 @@ fn semantic_turns_bind_several_typed_values_in_phrase_order() {
         ("fox Luna 10", TurnOutcome::Unrecognized),
     ] {
         assert_eq!(
-            conversation.turn(input, 0.5, &mut handler),
+            conversation
+                .turn(
+                    Query::new(input).with_ranking(Ranking::word_overlap()),
+                    0.5,
+                    &mut handler
+                )
+                .unwrap(),
             expected,
             "{input}"
         );
@@ -1333,22 +1728,46 @@ fn ranked_turns_never_read_a_typo_as_the_opposite_command() {
     let mut handler = Action::handler(&LAMPS, run);
     for input in ["turn of Luna", "turn Luna of", "no, Sole"] {
         assert_eq!(
-            conversation.turn(input, 0.20, &mut handler),
+            conversation
+                .turn(
+                    Query::new(input).with_ranking(Ranking::word_overlap()),
+                    0.20,
+                    &mut handler
+                )
+                .unwrap(),
             TurnOutcome::Unrecognized,
             "{input}"
         );
     }
     assert_eq!(
-        conversation.turn("turn on Luna", 0.20, &mut handler),
+        conversation
+            .turn(
+                Query::new("turn on Luna").with_ranking(Ranking::word_overlap()),
+                0.20,
+                &mut handler
+            )
+            .unwrap(),
         done(Action::TurnOn, &[1])
     );
     // The cancel words compete with the commands, and a cancel never dispatches.
     assert_eq!(
-        conversation.turn("cancel it", 0.20, &mut handler),
+        conversation
+            .turn(
+                Query::new("cancel it").with_ranking(Ranking::word_overlap()),
+                0.20,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Unrecognized
     );
     assert_eq!(
-        conversation.turn("turn off it", 0.20, &mut handler),
+        conversation
+            .turn(
+                Query::new("turn off it").with_ranking(Ranking::word_overlap()),
+                0.20,
+                &mut handler
+            )
+            .unwrap(),
         done(Action::TurnOff, &[1])
     );
 }
@@ -1359,13 +1778,25 @@ fn a_minimum_of_one_accepts_exact_commands_only() {
     let mut handler = Action::handler(&LAMPS, run);
     for input in ["trun on Luna", "on turn Luna", "Luna turn on now"] {
         assert_eq!(
-            conversation.turn(input, 1.0, &mut handler),
+            conversation
+                .turn(
+                    Query::new(input).with_ranking(Ranking::word_overlap()),
+                    1.0,
+                    &mut handler
+                )
+                .unwrap(),
             TurnOutcome::Unrecognized,
             "{input}"
         );
     }
     assert_eq!(
-        conversation.turn("turn on Luna", 1.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("turn on Luna").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         done(Action::TurnOn, &[1])
     );
 }
@@ -1377,20 +1808,44 @@ fn a_pending_question_is_answered_before_a_ranked_command() {
         .build();
     let mut handler = Action::handler(&LAMPS, run);
     assert_eq!(
-        conversation.turn("turn on the lamp", 0.20, &mut handler),
+        conversation
+            .turn(
+                Query::new("turn on the lamp").with_ranking(Ranking::word_overlap()),
+                0.20,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Clarify(vec![1, 2])
     );
     // Not an answer, and not an exact command: the question stays open.
     assert_eq!(
-        conversation.turn("no, the floor lamp", 0.20, &mut handler),
+        conversation
+            .turn(
+                Query::new("no, the floor lamp").with_ranking(Ranking::word_overlap()),
+                0.20,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Clarify(vec![1, 2])
     );
     assert_eq!(
-        conversation.turn("switch off Luna", 0.20, &mut handler),
+        conversation
+            .turn(
+                Query::new("switch off Luna").with_ranking(Ranking::word_overlap()),
+                0.20,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Clarify(vec![1, 2])
     );
     assert_eq!(
-        conversation.turn("turn off Luna", 0.20, &mut handler),
+        conversation
+            .turn(
+                Query::new("turn off Luna").with_ranking(Ranking::word_overlap()),
+                0.20,
+                &mut handler
+            )
+            .unwrap(),
         done(Action::TurnOff, &[1])
     );
 }
@@ -1401,11 +1856,23 @@ fn semantic_turns_ignore_a_comma_after_the_target() {
     let words = vocabulary! { Action::TurnOn => explicit ["hello {target}"]; };
     let mut handler = CommandHandler::new(&LAMPS, words, run);
     assert_eq!(
-        conversation.turn("fox Luna, hello", 0.5, &mut handler),
+        conversation
+            .turn(
+                Query::new("fox Luna, hello").with_ranking(Ranking::word_overlap()),
+                0.5,
+                &mut handler
+            )
+            .unwrap(),
         done(Action::TurnOn, &[1])
     );
     assert_eq!(
-        conversation.turn("fox the living room; now", 0.5, &mut handler),
+        conversation
+            .turn(
+                Query::new("fox the living room; now").with_ranking(Ranking::word_overlap()),
+                0.5,
+                &mut handler
+            )
+            .unwrap(),
         done(Action::TurnOn, &[1, 2])
     );
 }
@@ -1415,12 +1882,24 @@ fn exact_turns_respect_the_threshold_domain() {
     let mut conversation = Conversation::new(Embedder::new(TINY));
     let mut handler = Action::handler(&LAMPS, run);
     assert_eq!(
-        conversation.turn("turn on Luna", 1.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("turn on Luna").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         done(Action::TurnOn, &[1])
     );
     for invalid in [-0.01, 1.01, f32::NAN, f32::INFINITY] {
         assert_eq!(
-            conversation.turn("turn on Luna", invalid, &mut handler),
+            conversation
+                .turn(
+                    Query::new("turn on Luna").with_ranking(Ranking::word_overlap()),
+                    invalid,
+                    &mut handler
+                )
+                .unwrap(),
             TurnOutcome::Unrecognized
         );
     }
@@ -1437,10 +1916,25 @@ fn invalid_thresholds_still_allow_answering_and_cancelling_a_pending_question() 
         ("cancel", TurnOutcome::Cancelled),
     ] {
         assert_eq!(
-            conversation.turn("turn on the lamp", 1.0, &mut handler),
+            conversation
+                .turn(
+                    Query::new("turn on the lamp").with_ranking(Ranking::word_overlap()),
+                    1.0,
+                    &mut handler
+                )
+                .unwrap(),
             TurnOutcome::Clarify(vec![1, 2])
         );
-        assert_eq!(conversation.turn(reply, f32::NAN, &mut handler), expected);
+        assert_eq!(
+            conversation
+                .turn(
+                    Query::new(reply).with_ranking(Ranking::word_overlap()),
+                    f32::NAN,
+                    &mut handler
+                )
+                .unwrap(),
+            expected
+        );
         assert!(!conversation.cancel());
     }
 }
@@ -1453,21 +1947,45 @@ fn italian_follow_ups_act_on_the_lamp_an_english_command_selected() {
         .build();
     let mut handler = CommandHandler::new(&LAMPS, Vocabulary::derived(), run);
     assert_eq!(
-        conversation.turn("Turn on Luna", 0.20, &mut handler),
+        conversation
+            .turn(
+                Query::new("Turn on Luna").with_ranking(Ranking::word_overlap()),
+                0.20,
+                &mut handler
+            )
+            .unwrap(),
         done(Action::TurnOn, &[1])
     );
 
     handler.set_vocabulary(ITALIAN);
     assert_eq!(
-        conversation.turn("Spegnila! ?", 0.20, &mut handler),
+        conversation
+            .turn(
+                Query::new("Spegnila! ?").with_ranking(Ranking::word_overlap()),
+                0.20,
+                &mut handler
+            )
+            .unwrap(),
         done(Action::TurnOff, &[1])
     );
     assert_eq!(
-        conversation.turn("Accendila", 0.20, &mut handler),
+        conversation
+            .turn(
+                Query::new("Accendila").with_ranking(Ranking::word_overlap()),
+                0.20,
+                &mut handler
+            )
+            .unwrap(),
         done(Action::TurnOn, &[1])
     );
     assert_eq!(
-        conversation.turn("Turn off Luna", 0.20, &mut handler),
+        conversation
+            .turn(
+                Query::new("Turn off Luna").with_ranking(Ranking::word_overlap()),
+                0.20,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Unrecognized
     );
 }
@@ -1480,7 +1998,13 @@ fn italian_follow_up_without_memory_needs_a_target() {
         .build();
     let mut handler = CommandHandler::new(&LAMPS, ITALIAN, run);
     assert_eq!(
-        conversation.turn("Spegnila", 1.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("Spegnila").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::NeedTarget
     );
 }
@@ -1492,16 +2016,34 @@ fn italian_follow_up_after_a_group_asks_which_lamp() {
         .build();
     let mut handler = CommandHandler::new(&LAMPS, Vocabulary::derived(), run);
     assert_eq!(
-        conversation.turn("Turn on the living room", 1.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("Turn on the living room").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         done(Action::TurnOn, &[1, 2])
     );
     handler.set_vocabulary(ITALIAN);
     assert_eq!(
-        conversation.turn("Spegnila", 1.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("Spegnila").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Clarify(vec![1, 2])
     );
     assert_eq!(
-        conversation.turn("Luna", 1.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("Luna").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         done(Action::TurnOff, &[1])
     );
 }
@@ -1516,11 +2058,13 @@ fn italian_follow_up_only_offers_available_group_members() {
     lamps.insert(DynamicTarget::new(2, "Sole")).unwrap();
     lamps.insert_group(["living room"], [1, 2]).unwrap();
     assert_eq!(
-        conversation.turn(
-            "Turn on the living room",
-            1.0,
-            &mut CommandHandler::new(&lamps, Vocabulary::derived(), run),
-        ),
+        conversation
+            .turn(
+                Query::new("Turn on the living room").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut CommandHandler::new(&lamps, Vocabulary::derived(), run)
+            )
+            .unwrap(),
         done(Action::TurnOn, &[1, 2])
     );
 
@@ -1529,11 +2073,23 @@ fn italian_follow_up_only_offers_available_group_members() {
     let mut handler = CommandHandler::new(catalog, Vocabulary::derived(), run);
     handler.set_vocabulary(ITALIAN);
     assert_eq!(
-        conversation.turn("Spegnila", 1.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("Spegnila").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Clarify(vec![1])
     );
     assert_eq!(
-        conversation.turn("Luna", 1.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("Luna").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         done(Action::TurnOff, &[1])
     );
 }
@@ -1552,16 +2108,34 @@ fn italian_follow_up_keeps_the_last_successful_target_after_failure() {
             }
         });
     assert_eq!(
-        conversation.turn("Turn on Luna", 1.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("Turn on Luna").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Executed((Action::TurnOn, vec![1]))
     );
     handler.set_vocabulary(ITALIAN);
     assert_eq!(
-        conversation.turn("Accendi Sole", 1.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("Accendi Sole").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Failed("offline")
     );
     assert_eq!(
-        conversation.turn("Spegnila", 1.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("Spegnila").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Executed((Action::TurnOff, vec![1]))
     );
 }
@@ -1574,12 +2148,24 @@ fn italian_follow_up_cannot_reuse_a_group_that_does_not_fit_in_memory() {
             .build();
         let mut handler = CommandHandler::new(&LAMPS, Vocabulary::derived(), run);
         assert_eq!(
-            conversation.turn("Turn on the living room", 1.0, &mut handler),
+            conversation
+                .turn(
+                    Query::new("Turn on the living room").with_ranking(Ranking::word_overlap()),
+                    1.0,
+                    &mut handler
+                )
+                .unwrap(),
             done(Action::TurnOn, &[1, 2])
         );
         handler.set_vocabulary(ITALIAN);
         assert_eq!(
-            conversation.turn("Spegnila", 1.0, &mut handler),
+            conversation
+                .turn(
+                    Query::new("Spegnila").with_ranking(Ranking::word_overlap()),
+                    1.0,
+                    &mut handler
+                )
+                .unwrap(),
             TurnOutcome::NeedTarget,
             "context limit {limit}"
         );
@@ -1593,12 +2179,24 @@ fn pending_question_survives_a_language_switch() {
         .build();
     let mut handler = CommandHandler::new(&LAMPS, Vocabulary::derived(), run);
     assert_eq!(
-        conversation.turn("Turn on the lamp", 1.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("Turn on the lamp").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Clarify(vec![1, 2])
     );
     handler.set_vocabulary(ITALIAN);
     assert_eq!(
-        conversation.turn("Sole", 1.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("Sole").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         done(Action::TurnOn, &[2])
     );
 }
@@ -1610,16 +2208,34 @@ fn switching_back_restores_the_derived_commands() {
         .build();
     let mut handler = CommandHandler::new(&LAMPS, ITALIAN, run);
     assert_eq!(
-        conversation.turn("Accendi Luna", 1.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("Accendi Luna").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         done(Action::TurnOn, &[1])
     );
     handler.set_vocabulary(Vocabulary::derived());
     assert_eq!(
-        conversation.turn("Spegnila", 1.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("Spegnila").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Unrecognized
     );
     assert_eq!(
-        conversation.turn("Turn it off", 1.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("Turn it off").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         done(Action::TurnOff, &[1])
     );
 }
@@ -1644,13 +2260,25 @@ fn a_language_switch_also_switches_the_cancel_phrases() {
     let mut handler = CommandHandler::new(&LAMPS, Vocabulary::derived(), run);
 
     assert_eq!(
-        conversation.turn("Turn on the lamp", 1.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("Turn on the lamp").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Clarify(vec![1, 2])
     );
     handler.set_vocabulary(ITALIAN);
     assert!(!handler.cancels("never mind"));
     assert_eq!(
-        conversation.turn("Lascia stare!", 1.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("Lascia stare!").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Cancelled
     );
     handler.set_vocabulary(Vocabulary::derived());
@@ -1668,15 +2296,33 @@ fn cancel_hook_receives_the_dropped_action() {
         .with_cancel(|pending| cancelled.push(pending));
 
     assert_eq!(
-        conversation.turn("Turn on the lamp", 1.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("Turn on the lamp").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Clarify(vec![1, 2])
     );
     assert_eq!(
-        conversation.turn("never mind", 1.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("never mind").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Cancelled
     );
     assert_eq!(
-        conversation.turn("cancel", 1.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("cancel").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Cancelled
     );
     drop(handler);

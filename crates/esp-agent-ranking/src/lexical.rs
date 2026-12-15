@@ -1,12 +1,13 @@
 //! A bounded BM25 index that keeps codes, numbers, and units whole.
 
 use alloc::boxed::Box;
+use alloc::collections::TryReserveError;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 use core::mem::size_of;
 
-use crate::hybrid::Candidate;
+use crate::fusion::Candidate;
 
 /// Saturation of the term frequency in the BM25 formula.
 const K1: f32 = 1.2;
@@ -19,7 +20,7 @@ pub struct LexicalConfig {
     /// The number of candidates each branch of a lexical or hybrid search keeps.
     ///
     /// A search keeps the larger of this value and its `top_k`, never more than the
-    /// number of stored entries. The default is 32.
+    /// number of indexed entries. The default is 32.
     pub candidates: usize,
 }
 
@@ -34,11 +35,11 @@ impl Default for LexicalConfig {
 /// The index splits a text into tokens that keep identifiers, error codes, numbers, and
 /// units whole. A token is a maximal run of alphanumeric characters, lowercased, and a `.`
 /// or `,` between two ASCII digits joins the run, so `E42` is the token `e42`, `3.3V` is
-/// `3.3v`, and `GPIO-21` is the tokens `gpio` and `21`. It has no public constructor: a
-/// [`Knowledge`](crate::Knowledge) store builds one with
-/// [`with_lexical_index`](crate::Knowledge::with_lexical_index) and feeds it on every
-/// insertion. The index grows with the store and has no hard cap; read its cost with
-/// [`heap_size`](Self::heap_size).
+/// `3.3v`, and `GPIO-21` is the tokens `gpio` and `21`. The index keeps the lowercased terms
+/// and their postings and never the source strings, so a consumer that does not store its
+/// texts can still rank by them. Entries are numbered in the order they were inserted, and
+/// a row of a vector index is the same entry when both are fed in step. The index grows
+/// with the entries and has no hard cap; read its cost with [`heap_size`](Self::heap_size).
 #[derive(Debug, Clone)]
 pub struct LexicalIndex {
     config: LexicalConfig,
@@ -49,18 +50,63 @@ pub struct LexicalIndex {
     /// The number of tokens of each entry.
     lengths: Vec<u32>,
     total_length: u64,
+    fingerprint: LexicalFingerprint,
+}
+
+/// The ordered text fingerprint of a postings list, computed without retaining its source text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LexicalFingerprint(u64);
+
+impl LexicalFingerprint {
+    /// Starts an FNV-1a 64 fingerprint at its offset basis.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+
+    /// Writes a fragment of the current row.
+    pub fn write(&mut self, text: &str) {
+        for &byte in text.as_bytes() {
+            self.write_byte(byte);
+        }
+    }
+
+    /// Ends the current row, including when it was empty.
+    pub fn end_row(&mut self) {
+        // This byte can never occur in UTF-8 text.
+        self.write_byte(0xff);
+    }
+
+    fn write_byte(&mut self, byte: u8) {
+        self.0 = (self.0 ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3);
+    }
+}
+
+impl Default for LexicalFingerprint {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl LexicalIndex {
     /// Creates an empty index.
-    pub(crate) const fn new(config: LexicalConfig) -> Self {
+    #[must_use]
+    pub const fn new(config: LexicalConfig) -> Self {
         Self {
             config,
             terms: Vec::new(),
             postings: Vec::new(),
             lengths: Vec::new(),
             total_length: 0,
+            fingerprint: LexicalFingerprint::new(),
         }
+    }
+
+    /// Returns the ordered fingerprint of the original text rows.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn fingerprint(&self) -> LexicalFingerprint {
+        self.fingerprint
     }
 
     /// Returns the configuration the index was built with.
@@ -105,7 +151,11 @@ impl LexicalIndex {
     }
 
     /// Indexes `text` as the next entry.
-    pub(crate) fn insert(&mut self, text: &str) {
+    ///
+    /// # Panics
+    ///
+    /// Panics when the index already holds 2^32 entries.
+    pub fn insert(&mut self, text: &str) {
         let entry = u32::try_from(self.lengths.len()).expect("fewer than 2^32 entries");
         let mut length = 0_u32;
         let mut lowered = String::new();
@@ -131,6 +181,160 @@ impl LexicalIndex {
         }
         self.lengths.push(length);
         self.total_length += u64::from(length);
+        self.fingerprint.write(text);
+        self.fingerprint.end_row();
+    }
+
+    /// Indexes `text` as the next entry, reporting a failed allocation instead of aborting.
+    ///
+    /// Every buffer the entry needs is reserved before the index changes, so on an error the
+    /// index still holds the same entries and the same terms. Buffers that already existed
+    /// may keep the spare capacity they gained.
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`TryReserveError`] of the first reservation that failed.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the index already holds 2^32 entries.
+    pub fn try_insert(&mut self, text: &str) -> Result<(), TryReserveError> {
+        let entry = u32::try_from(self.lengths.len()).expect("fewer than 2^32 entries");
+        // Pass 1: the distinct terms of the text with their frequencies and, for the terms
+        // the index does not know yet, the posting list they will start.
+        let mut local: Vec<Pending> = Vec::new();
+        let mut length = 0_u32;
+        let mut lowered = String::new();
+        for token in tokens(text) {
+            lowered.clear();
+            // Lowercasing grows a character by at most one and a half times.
+            lowered.try_reserve(token.len().saturating_mul(3))?;
+            lowered.extend(token.chars().flat_map(char::to_lowercase));
+            length = length.saturating_add(1);
+            match local.binary_search_by(|pending| pending.term.as_str().cmp(&lowered)) {
+                Ok(position) => {
+                    local[position].frequency = local[position].frequency.saturating_add(1);
+                }
+                Err(position) => {
+                    let mut term = String::new();
+                    term.try_reserve_exact(lowered.len())?;
+                    term.push_str(&lowered);
+                    local.try_reserve(1)?;
+                    local.insert(
+                        position,
+                        Pending {
+                            term,
+                            frequency: 1,
+                            posting: Vec::new(),
+                        },
+                    );
+                }
+            }
+        }
+        // Pass 2: reserve every buffer the mutation grows.
+        let mut new_terms = 0;
+        for pending in &mut local {
+            match self
+                .terms
+                .binary_search_by(|known| (**known).cmp(pending.term.as_str()))
+            {
+                Ok(position) => self.postings[position].try_reserve(1)?,
+                Err(_) => {
+                    new_terms += 1;
+                    pending.posting.try_reserve(1)?;
+                    pending.posting.push((entry, pending.frequency));
+                }
+            }
+        }
+        self.terms.try_reserve(new_terms)?;
+        self.postings.try_reserve(new_terms)?;
+        self.lengths.try_reserve(1)?;
+        // Pass 3: nothing below allocates.
+        for pending in local {
+            match self
+                .terms
+                .binary_search_by(|known| (**known).cmp(pending.term.as_str()))
+            {
+                Ok(position) => self.postings[position].push((entry, pending.frequency)),
+                Err(position) => {
+                    self.terms.insert(position, pending.term.into_boxed_str());
+                    self.postings.insert(position, pending.posting);
+                }
+            }
+        }
+        self.lengths.push(length);
+        self.total_length += u64::from(length);
+        self.fingerprint.write(text);
+        self.fingerprint.end_row();
+        Ok(())
+    }
+
+    /// Indexes a batch of texts in order, committing all rows together.
+    ///
+    /// On failure the entries, terms, and document statistics stay the same. Existing
+    /// buffers can retain additional capacity from successful reservations.
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`TryReserveError`] of the first reservation that fails.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the batch would take the index past 2^32 entries.
+    #[doc(hidden)]
+    pub fn try_insert_batch(&mut self, texts: &[&str]) -> Result<(), TryReserveError> {
+        match texts {
+            [] => return Ok(()),
+            [text] => return self.try_insert(text),
+            _ => {}
+        }
+        let first = u32::try_from(self.len()).expect("fewer than 2^32 entries");
+        assert!(
+            texts.len() - 1 <= (u32::MAX - first) as usize,
+            "batch fits in 2^32 entries"
+        );
+
+        let mut batch = Self::new(self.config);
+        batch.fingerprint = self.fingerprint;
+        for text in texts {
+            batch.try_insert(text)?;
+        }
+
+        let mut new_terms = 0;
+        for (term, posting) in batch.terms.iter().zip(&batch.postings) {
+            match self.terms.binary_search(term) {
+                Ok(position) => self.postings[position].try_reserve(posting.len())?,
+                Err(_) => new_terms += 1,
+            }
+        }
+        self.terms.try_reserve(new_terms)?;
+        self.postings.try_reserve(new_terms)?;
+        self.lengths.try_reserve(batch.len())?;
+
+        // Move new posting lists into the index and append to existing lists after all
+        // reservations have succeeded. Each staged entry is relative to the batch.
+        for (term, mut posting) in batch.terms.into_iter().zip(batch.postings) {
+            for (entry, _) in &mut posting {
+                *entry += first;
+            }
+            match self.terms.binary_search(&term) {
+                Ok(position) => {
+                    for entry in posting {
+                        self.postings[position].push(entry);
+                    }
+                }
+                Err(position) => {
+                    self.terms.insert(position, term);
+                    self.postings.insert(position, posting);
+                }
+            }
+        }
+        for length in batch.lengths {
+            self.lengths.push(length);
+        }
+        self.total_length += batch.total_length;
+        self.fingerprint = batch.fingerprint;
+        Ok(())
     }
 
     /// Fills `scratch.scores` with the BM25 score of `query` for every entry.
@@ -177,11 +381,20 @@ impl LexicalIndex {
     }
 }
 
-/// Buffers a lexical or hybrid search works in.
+/// A term of a text that [`LexicalIndex::try_insert`] has prepared but not yet added.
+#[derive(Debug)]
+struct Pending {
+    term: String,
+    frequency: u16,
+    /// The posting list of a term the index does not know yet, empty otherwise.
+    posting: Vec<(u32, u16)>,
+}
+
+/// Buffers a lexical or hybrid ranking works in.
 ///
-/// Pass one to [`SearchQuery::lexical_scratch`](crate::SearchQuery::lexical_scratch) and
-/// reuse it across searches. Warm it with the largest candidate pool you need. On the
-/// same store, changing the query terms, filter, hint or fusion no longer grows the buffers.
+/// Pass one to a search that takes it and reuse it across searches. Warm it with the largest
+/// candidate pool you need. On the same index, changing the query terms, filter, hint or
+/// fusion no longer grows the buffers.
 #[derive(Debug, Default)]
 pub struct LexicalScratch {
     pub(crate) scores: Vec<f32>,

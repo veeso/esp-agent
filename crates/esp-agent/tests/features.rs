@@ -15,10 +15,15 @@ pub use esp_agent::model::{
 pub fn embed(model: Model, text: &str) -> Vec<f32> { Embedder::new(model).embed(text) }
 "#;
 
+const RANKING: &str = r#"
+pub use esp_agent::ranking::{FusionConfig, Predicate, Query, QueryParts, Ranking, SearchError, SearchStrategy, Unset};
+pub fn query(text: &str) -> Query<'_, u16> { Query::new(text).with_ranking(Ranking::hybrid(0.7)) }
+"#;
+
 const SEARCH: &str = r#"
-pub use esp_agent::search::{Agent, AgentError, Hit, Index, Knowledge, SearchQuery, TextHit};
-pub fn store(model: Model) -> Knowledge<u32> { Knowledge::new(Embedder::new(model)) }
-pub fn best(agent: &Agent<'_, u32>, query: &str) -> usize { agent.search(SearchQuery::new(query, 1)).unwrap().len() }
+pub use esp_agent::search::{Corpus, Hit, Index, TextHit};
+pub fn store(model: Model) -> Corpus<u32> { Corpus::new(Embedder::new(model)) }
+pub fn best(corpus: &Corpus<u32>, query: &str) -> usize { corpus.search(esp_agent::ranking::Query::new(query), 1).unwrap().len() }
 "#;
 
 const TURNS: &str = r#"
@@ -48,23 +53,24 @@ pub fn passages(embedder: &Embedder, text: &str) -> usize {
 
 const CLASSIFIER: &str = r#"
 pub use esp_agent::classifier::{
-    ClassifiedResult, ClassifierError, ClassifierLimits, Evidence, MatchDecision, MatchPolicy,
+    ClassifierError, ClassifierLimits, Evidence, MatchDecision, MatchPolicy,
     PolicyError, SemanticClassifier, UnknownReason,
 };
-pub fn route(embedder: &Embedder, query: &str) -> Vec<ClassifiedResult<u8>> {
+pub fn route(embedder: &Embedder, query: &str) -> Vec<esp_agent::classifier::RankedLabel<u8>> {
     let mut classifier = SemanticClassifier::new(embedder);
     classifier.add_examples(1, &["motor noise"]).unwrap();
-    classifier.classify(query, 1)
+    classifier.classify(esp_agent::ranking::Query::new(query), 1).unwrap()
 }
 pub fn decide(embedder: &Embedder, query: &str) -> Result<MatchDecision<u8>, PolicyError> {
     let mut classifier = SemanticClassifier::new(embedder);
     classifier.add_examples(1, &["motor noise"]).unwrap();
-    classifier.decide(query, &MatchPolicy::default())
+    classifier.decide(esp_agent::ranking::Query::new(query), &MatchPolicy::default())
 }
 "#;
 
 const MINIMAL: &str = ", default-features = false";
 const DEFAULT: &str = "";
+const RANKING_ONLY: &str = r#", default-features = false, features = ["ranking"]"#;
 const TURNS_ONLY: &str = r#", default-features = false, features = ["turns"]"#;
 const CLASSIFIER_ONLY: &str = r#", default-features = false, features = ["classifier"]"#;
 const SEARCH_AND_TURNS: &str = r#", features = ["turns"]"#;
@@ -80,13 +86,14 @@ struct Case {
     absent: &'static [&'static str],
 }
 
-const CASES: [Case; 7] = [
+const CASES: [Case; 8] = [
     Case {
         name: "minimal",
         attributes: MINIMAL,
         sources: &[MODEL],
         present: &["esp-agent-model"],
         absent: &[
+            "esp-agent-ranking",
             "esp-agent-chunker",
             "esp-agent-classifier",
             "esp-agent-retrieval",
@@ -98,8 +105,12 @@ const CASES: [Case; 7] = [
     Case {
         name: "default",
         attributes: DEFAULT,
-        sources: &[MODEL, SEARCH],
-        present: &["esp-agent-model", "esp-agent-retrieval"],
+        sources: &[MODEL, RANKING, SEARCH],
+        present: &[
+            "esp-agent-model",
+            "esp-agent-ranking",
+            "esp-agent-retrieval",
+        ],
         absent: &[
             "esp-agent-chunker",
             "esp-agent-classifier",
@@ -109,10 +120,29 @@ const CASES: [Case; 7] = [
         ],
     },
     Case {
+        name: "ranking-only",
+        attributes: RANKING_ONLY,
+        sources: &[MODEL, RANKING],
+        present: &["esp-agent-model", "esp-agent-ranking"],
+        absent: &[
+            "esp-agent-chunker",
+            "esp-agent-classifier",
+            "esp-agent-retrieval",
+            "esp-agent-turns",
+            "esp-agent-patterns",
+            "esp-agent-pack",
+        ],
+    },
+    Case {
         name: "turns-only",
         attributes: TURNS_ONLY,
-        sources: &[MODEL, TURNS],
-        present: &["esp-agent-model", "esp-agent-turns", "esp-agent-patterns"],
+        sources: &[MODEL, RANKING, TURNS],
+        present: &[
+            "esp-agent-model",
+            "esp-agent-ranking",
+            "esp-agent-turns",
+            "esp-agent-patterns",
+        ],
         absent: &[
             "esp-agent-chunker",
             "esp-agent-classifier",
@@ -123,8 +153,12 @@ const CASES: [Case; 7] = [
     Case {
         name: "classifier-only",
         attributes: CLASSIFIER_ONLY,
-        sources: &[MODEL, CLASSIFIER],
-        present: &["esp-agent-model", "esp-agent-classifier"],
+        sources: &[MODEL, RANKING, CLASSIFIER],
+        present: &[
+            "esp-agent-model",
+            "esp-agent-ranking",
+            "esp-agent-classifier",
+        ],
         absent: &[
             "esp-agent-chunker",
             "esp-agent-retrieval",
@@ -139,6 +173,7 @@ const CASES: [Case; 7] = [
         sources: &[MODEL, CHUNKER],
         present: &["esp-agent-model", "esp-agent-chunker"],
         absent: &[
+            "esp-agent-ranking",
             "esp-agent-classifier",
             "esp-agent-retrieval",
             "esp-agent-turns",
@@ -149,8 +184,13 @@ const CASES: [Case; 7] = [
     Case {
         name: "search-and-turns",
         attributes: SEARCH_AND_TURNS,
-        sources: &[MODEL, SEARCH, TURNS],
-        present: &["esp-agent-model", "esp-agent-retrieval", "esp-agent-turns"],
+        sources: &[MODEL, RANKING, SEARCH, TURNS],
+        present: &[
+            "esp-agent-model",
+            "esp-agent-ranking",
+            "esp-agent-retrieval",
+            "esp-agent-turns",
+        ],
         absent: &[
             "esp-agent-chunker",
             "esp-agent-classifier",
@@ -160,9 +200,10 @@ const CASES: [Case; 7] = [
     Case {
         name: "all-features",
         attributes: ALL_FEATURES,
-        sources: &[MODEL, SEARCH, TURNS, CLASSIFIER, CHUNKER],
+        sources: &[MODEL, RANKING, SEARCH, TURNS, CLASSIFIER, CHUNKER],
         present: &[
             "esp-agent-model",
+            "esp-agent-ranking",
             "esp-agent-chunker",
             "esp-agent-retrieval",
             "esp-agent-turns",
@@ -300,19 +341,17 @@ fn items_are_not_exported_at_the_top_level() {
     const ROOT_ITEMS: &[&str] = &[
         "ActionSpec",
         "ActiveVocabulary",
-        "Agent",
-        "AgentError",
         "CatalogError",
         "ChunkConfig",
         "ChunkError",
         "Chunker",
-        "ClassifiedResult",
         "ClassifierError",
         "ClassifierLimits",
         "Command",
         "CommandHandler",
         "Conversation",
         "ConversationBuilder",
+        "Corpus",
         "DynamicTarget",
         "DynamicTargetCatalog",
         "Embedder",
@@ -321,7 +360,6 @@ fn items_are_not_exported_at_the_top_level() {
         "Evidence",
         "Hit",
         "Index",
-        "Knowledge",
         "MatchDecision",
         "MatchPolicy",
         "Metadata",
@@ -330,6 +368,8 @@ fn items_are_not_exported_at_the_top_level() {
         "NamedActions",
         "Passage",
         "PolicyError",
+        "Query",
+        "Ranking",
         "RuntimeVocabulary",
         "Scratch",
         "Section",

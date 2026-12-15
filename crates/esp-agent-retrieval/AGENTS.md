@@ -6,27 +6,21 @@ Guidance for coding agents working in `crates/esp-agent-retrieval`.
 
 The retrieval layer: storing texts by meaning and searching them.
 
-- `src/index.rs`: `Index` and `Hit`, the brute-force vector index searched by
-  cosine similarity.
-- `src/knowledge.rs`: `Knowledge`, the store that pairs an `Embedder` with an
-  `Index` and keeps the original texts.
-- `src/lexical.rs`: `LexicalIndex`, its tokenizer and BM25 scoring, `LexicalConfig`,
-  and `LexicalScratch`.
-- `src/hybrid.rs`: the lexical and hybrid search, which builds the candidate pools
-  and fuses them.
-- `src/retriever.rs`: the internal search behind `Knowledge` and `TextHit`.
-- `src/agent.rs`: `Agent` and `AgentError`, which search a borrowed
-  store after checking that it was embedded with the same model.
+- `src/corpus.rs`: `Corpus` and `TextHit`, the store that pairs an `Embedder` with an
+  `Index`, keeps the original texts, and searches them with the shared `Query` of
+  `esp-agent-ranking`.
 
 ## Not here
 
 - Tokenizing, model loading, and embedding: `esp-agent-model`.
+- Rankings, queries, and the vector and BM25 indexes: `esp-agent-ranking`.
 - Conversation turns, catalogs, vocabularies, and spelling: `esp-agent-turns`.
 - Re-exports and the crate-level guide of the whole stack: `esp-agent`.
 
 ## Dependencies
 
-- Allowed: `esp-agent-model` and `no_std` helpers such as `libm`.
+- Allowed: `esp-agent-model`, `esp-agent-ranking` (the vector and BM25 indexes it re-exports
+  live there), and `no_std` helpers.
 - Never: `esp-agent-turns`, `esp-agent`, `esp-hal`, or any chip crate.
 
 ## `no_std`
@@ -39,11 +33,9 @@ supported chip.
 - Every public item has canonical rustdoc.
 - Embed through the public `esp-agent-model` API, such as
   `Embedder::embed_scratch`; never reach into `Scratch` fields.
-- `Agent` holds a model and a reference only, so it stays `Copy` for every
-  payload type.
-- Keep `Agent::search` with a warm `scratch` and `context_hits`, and
-  `Index::search_into`, allocation-free. A lexical or hybrid search is allocation-free
-  too with a warm `lexical_scratch`.
+- `Corpus::search_into` validates the ranking before it embeds or scores anything, so a
+  configuration error never depends on the input.
+- Keep `Corpus::search_into` with warm buffers allocation-free for every ranking.
 
 ## Tests
 

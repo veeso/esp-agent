@@ -1,10 +1,11 @@
 //! A brute-force in-memory vector index with a payload per entry.
 
+use alloc::collections::TryReserveError;
 use alloc::vec::Vec;
 use core::cell::Cell;
 use core::cmp::Ordering;
 
-/// The rank and score one branch of a lexical or hybrid search gave an entry.
+/// The rank and score one branch of a lexical or hybrid ranking gave an entry.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Component {
     /// Position of the entry among the candidates of the branch, starting at one.
@@ -114,6 +115,19 @@ impl<T> Index<T> {
     #[must_use]
     pub const fn is_empty(&self) -> bool {
         self.payloads.is_empty()
+    }
+
+    /// Reserves space for `additional` entries before an atomic batch insertion.
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`TryReserveError`] of the first reservation that fails. The entries
+    /// remain unchanged.
+    #[doc(hidden)]
+    pub fn try_reserve(&mut self, additional: usize) -> Result<(), TryReserveError> {
+        self.vectors
+            .try_reserve(self.dim.saturating_mul(additional))?;
+        self.payloads.try_reserve(additional)
     }
 
     /// Appends `vector` with its `payload`.
@@ -240,6 +254,18 @@ impl<T> Index<T> {
         hits[..ordinary].sort_unstable_by(rank);
         hits[ordinary..].sort_unstable_by(rank);
         hits.rotate_left(ordinary);
+    }
+
+    /// Returns the vector and the payload of entry `row`, or `None` when it is out of bounds.
+    #[must_use]
+    pub fn get(&self, row: usize) -> Option<(&[f32], &T)> {
+        let payload = self.payloads.get(row)?;
+        Some((self.row(row), payload))
+    }
+
+    /// Returns every entry as a vector and its payload, in insertion order.
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = (&[f32], &T)> {
+        (0..self.len()).map(|row| (self.row(row), &self.payloads[row]))
     }
 
     /// Returns the payload of entry `index`.

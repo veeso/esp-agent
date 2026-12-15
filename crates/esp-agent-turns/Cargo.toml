@@ -24,7 +24,9 @@ description = "Conversation turns for esp-agent: command recognition, target cat
 [dependencies]
 esp-agent-model = { workspace = true }
 esp-agent-patterns = { workspace = true }
+esp-agent-ranking = { workspace = true }
 esp-agent-turns-macros = { workspace = true }
+unicase = { workspace = true }
 
 [dev-dependencies]
 esp-agent-model = { workspace = true, features = ["int8"] }
