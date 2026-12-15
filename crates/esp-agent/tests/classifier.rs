@@ -2,8 +2,9 @@
 
 use std::error::Error;
 
-use esp_agent::classifier::{MatchDecision, SemanticClassifier, UnknownReason};
-use esp_agent::model::{Embedder, Model, model};
+use esp_agent::Agent;
+use esp_agent::classifier::{MatchDecision, UnknownReason};
+use esp_agent::model::{Model, model};
 use esp_agent::ranking::{LexicalConfig, Query, Ranking};
 
 static USEM: Model = model!("../../examples/common/model", encoding = "int8-row");
@@ -18,8 +19,8 @@ use routes::{POLICY, Route, route_classifier};
 
 #[test]
 fn fault_paraphrases_rank_their_label_first() -> Result<(), Box<dyn Error>> {
-    let embedder = Embedder::new(USEM);
-    let classifier = fault_classifier(&embedder)?;
+    let agent = Agent::new(USEM);
+    let classifier = fault_classifier(&agent)?;
     let ranked = classifier.classify(Query::new("The bearing is making a strange noise"), 2)?;
     assert_eq!(ranked.len(), 2);
     assert_eq!(ranked[0].label, Fault::Mechanical);
@@ -35,8 +36,8 @@ fn fault_paraphrases_rank_their_label_first() -> Result<(), Box<dyn Error>> {
 
 #[test]
 fn requests_route_to_their_destination() -> Result<(), Box<dyn Error>> {
-    let embedder = Embedder::new(USEM);
-    let router = route_classifier(&embedder)?;
+    let agent = Agent::new(USEM);
+    let router = route_classifier(&agent)?;
     let route = router.classify(Query::new("switch the pump off"), 1)?;
     assert_eq!(route[0].label, Route::DeviceControl);
     for (request, expected) in [
@@ -62,8 +63,8 @@ const BETWEEN_ROUTES: &str = "show the pump instructions";
 
 #[test]
 fn example_routes_match_clarify_or_reject() -> Result<(), Box<dyn Error>> {
-    let embedder = Embedder::new(USEM);
-    let classifier = route_classifier(&embedder).expect("route examples fit the default limits");
+    let agent = Agent::new(USEM);
+    let classifier = route_classifier(&agent).expect("route examples fit the default limits");
     let MatchDecision::Matched(result, _) =
         classifier.decide(Query::new("turn on the pump"), &POLICY)?
     else {
@@ -86,10 +87,11 @@ fn example_routes_match_clarify_or_reject() -> Result<(), Box<dyn Error>> {
 
 #[test]
 fn hybrid_ranking_favors_the_named_error_code() -> Result<(), Box<dyn Error>> {
-    let embedder = Embedder::new(USEM);
     // ANCHOR: classify_hybrid
-    let mut classifier =
-        SemanticClassifier::new(&embedder).with_lexical_index(LexicalConfig::default())?;
+    let agent = Agent::new(USEM);
+    let mut classifier = agent
+        .classifier()
+        .with_lexical_index(LexicalConfig::default())?;
     classifier.add_examples(42_u16, &["water error E42"])?;
     classifier.add_examples(43_u16, &["motor error E43"])?;
     classifier.add_examples(0_u16, &["motor service manual"])?;

@@ -7,8 +7,8 @@
 )]
 #![deny(clippy::large_stack_frames)]
 
-use esp_agent::model::{Embedder, Model};
-use esp_agent::turns::Conversation;
+use esp_agent::Agent;
+use esp_agent::model::Model;
 use esp_backtrace as _;
 use esp_hal::main;
 use example_common::board::{self, PROMPT};
@@ -46,7 +46,8 @@ fn main() -> ! {
 
     // ANCHOR: agent_setup
     // Commands come from the vocabulary of the action, ranked by the embedder.
-    let mut conversation = Conversation::builder(Embedder::new(USEM))
+    let mut conversation = Agent::new(USEM)
+        .conversation_builder()
         .context(CONTEXT_TARGETS)
         .build();
     // ANCHOR_END: agent_setup

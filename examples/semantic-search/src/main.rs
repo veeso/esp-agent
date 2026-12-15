@@ -9,7 +9,8 @@
 
 use alloc::vec::Vec;
 
-use esp_agent::model::{Embedder, Model, Scratch};
+use esp_agent::Agent;
+use esp_agent::model::{Model, Scratch};
 use esp_agent::ranking::Query;
 #[cfg(feature = "hybrid")]
 use esp_agent::ranking::Ranking;
@@ -32,6 +33,9 @@ esp_bootloader_esp_idf::esp_app_desc!();
 /// The usem-500k-en static embedding model, embedded in the firmware image and read in place
 /// from flash. The path is relative to this crate.
 static USEM: Model = esp_agent::model::model!("../common/model", encoding = "int8-row");
+/// Creates the components of the firmware from the model. The agent copies nothing: the model
+/// stays in flash.
+static AGENT: Agent = Agent::new(USEM);
 
 #[allow(
     clippy::large_stack_frames,
@@ -44,8 +48,6 @@ fn main() -> ! {
 
     let mut input = board::init_serial();
 
-    // Building the embedder copies nothing: the model stays in flash.
-    let embedder = Embedder::new(USEM);
     info!(
         "model ready: {vocab_size} tokens x {dim} dims, {encoding} table in flash",
         vocab_size = USEM.vocab_size(),
@@ -55,13 +57,12 @@ fn main() -> ! {
 
     // The `hybrid` feature keeps a lexical index next to the vectors, so the search also
     // matches exact terms such as error codes.
-    #[cfg(not(feature = "hybrid"))]
     // ANCHOR: search_store
-    let mut corpus = Corpus::with_capacity(embedder, CORPUS.len());
+    let corpus = Corpus::with_capacity(*AGENT.embedder(), CORPUS.len());
     // ANCHOR_END: search_store
     #[cfg(feature = "hybrid")]
-    let mut corpus = Corpus::with_capacity(embedder, CORPUS.len())
-        .with_lexical_index(esp_agent::search::LexicalConfig::default());
+    let corpus = corpus.with_lexical_index(esp_agent::search::LexicalConfig::default());
+    let mut corpus = corpus;
     // ANCHOR: search_setup
     corpus.extend(CORPUS.map(|text| (text, ())));
     // ANCHOR_END: search_setup

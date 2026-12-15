@@ -112,14 +112,14 @@ fn reply(
 }
 // ANCHOR_END: replies
 
-// ANCHOR: walkthrough
 #[test]
 fn a_discovered_lamp_keeps_its_place_across_a_language_change() {
-    let catalog = catalog_from(DISCOVERED).unwrap();
-    let languages = languages().unwrap();
     let mut conversation = Conversation::builder(Embedder::new(TINY))
         .context(1)
         .build();
+    // ANCHOR: walkthrough
+    let catalog = catalog_from(DISCOVERED).unwrap();
+    let languages = languages().unwrap();
     let mut handler = CommandHandler::new(&catalog, Vocabulary::new(english), switch);
 
     let outcome = conversation
@@ -143,8 +143,8 @@ fn a_discovered_lamp_keeps_its_place_across_a_language_change() {
         .unwrap();
     assert_eq!(outcome, TurnOutcome::Executed((Action::TurnOff, vec![42])));
     assert_eq!(reply("it", &catalog, &outcome), "Luna è spenta.");
+    // ANCHOR_END: walkthrough
 }
-// ANCHOR_END: walkthrough
 
 #[test]
 fn a_custom_phrase_acts_on_the_previous_target() {

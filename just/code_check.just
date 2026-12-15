@@ -200,6 +200,11 @@ doc_h2 args="":
 [group('code-check')]
 doc args="": (doc_s3 args) (doc_s31 args) (doc_c5 args) (doc_c6 args) (doc_p4 args) (doc_esp32 args) (doc_s2 args) (doc_c2 args) (doc_c3 args) (doc_c61 args) (doc_h2 args)
 
+# Build the facade documentation as docs.rs does, with the feature that each item needs.
+[group('code-check')]
+doc_docsrs args="":
+  RUSTDOCFLAGS="--cfg docsrs -D warnings" cargo doc --locked --no-deps --package esp-agent --all-features --target-dir target/docsrs {{ args }}
+
 # Run the model tests without the `f16` and `int8` features, which cover the rejection of those tables.
 [group('code-check')]
 test_minimal args="":

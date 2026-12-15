@@ -26,12 +26,14 @@
 //! # Crates
 //!
 //! `esp-agent` exposes each layer crate as a module named after its capability, so firmware
-//! needs only this dependency. The crate root holds only these modules:
+//! needs only this dependency. The crate root holds these capability modules, [`Agent`],
+//! [`Model`], [`EmbedderConfig`], [`model!`], and, with the `ranking` feature, `Query` and
+//! `Ranking`. Specialized types stay in their modules:
 //!
-//! * [`model`] re-exports [`esp-agent-model`](esp_agent_model), which opens a model and embeds
-//!   text: [`Model`](model::Model), [`Encoding`](model::Encoding), [`Embedder`](model::Embedder),
+//! * [`model`](mod@model) re-exports [`esp-agent-model`](esp_agent_model), which opens a model and embeds
+//!   text: [`Model`], [`Encoding`](model::Encoding), [`Embedder`](model::Embedder),
 //!   [`WordPieceTokenizer`](model::WordPieceTokenizer), [`Scratch`](model::Scratch), and
-//!   [`model!`](model::model!).
+//!   [`model!`].
 //! * `search` re-exports [`esp-agent-retrieval`](esp_agent_retrieval), which searches stored
 //!   texts: [`Corpus`](search::Corpus) and [`Index`](search::Index). It exists with the `search`
 //!   feature, which is on by default.
@@ -83,9 +85,42 @@
 //! A layer whose feature is off is not compiled. `f16` and `int8` add no layer, only the
 //! pooling of their [encodings](model::Encoding), and combine with any configuration.
 //!
+//! # Creating components
+//!
+//! An [`Agent`] holds one configured model and creates independent components from it. It is a
+//! small `Copy` value, so firmware can keep it in a `static` next to the model. Each factory
+//! method exists with the feature of its capability:
+//!
+//! ```rust,ignore
+//! use esp_agent::{Agent, Model, Query, model};
+//!
+//! static MODEL: Model = model!("model", encoding = "int8-row");
+//! static AGENT: Agent = Agent::new(MODEL);
+//!
+//! let mut manual = AGENT.corpus();
+//! manual.insert("The motor stops above 90 degrees.", 42_u16);
+//! let hits = manual.search(Query::new("Why did the motor stop?"), 3)?;
+//! ```
+//!
+//! | Factory method                 | Feature      | Direct constructor                                           |
+//! | ------------------------------ | ------------ | ------------------------------------------------------------ |
+//! | `agent.corpus()`               | `search`     | `Corpus::new`, `Corpus::with_capacity`                       |
+//! | `agent.classifier()`           | `classifier` | `SemanticClassifier::new`, `SemanticClassifier::with_limits` |
+//! | `agent.conversation()`         | `turns`      | `Conversation::new`                                          |
+//! | `agent.conversation_builder()` | `turns`      | `Conversation::builder`                                      |
+//! | `agent.chunker(config)`        | `chunker`    | `Chunker::new`                                               |
+//!
+//! Both paths return the same type: the factory calls the direct constructor over the embedder
+//! of the agent, and the direct constructors stay public for firmware that wants one component
+//! with its own settings. A component copies the settings of the agent and never borrows it, so
+//! it outlives the agent, and all of them refer to the same static model data. The `ranking`
+//! module has no factory method, because it holds only types that the components and the queries
+//! use. The agent does not route requests or keep memory: firmware decides how to combine the
+//! components and when to run them.
+//!
 //! # Embedding a model
 //!
-//! The library ships no model. The firmware embeds its own with [`model!`](model::model!), which takes
+//! The library ships no model. The firmware embeds its own with [`model!`], which takes
 //! a folder that holds `tokenizer.json` (a WordPiece tokenizer with the `##` continuation
 //! prefix) and `model.safetensors` (one `f32` matrix with a row for every token). A
 //! relative path is resolved against the crate that calls the macro, which is the firmware.
@@ -96,7 +131,7 @@
 //! `f32` weights. With the `int8` feature, `model!("model", encoding = "int8-row")` stores
 //! one-byte weights with a scale per row. The `f16` feature enables the `"f16"` encoding.
 //! The vocabulary is compiled into a sorted binary blob that is also read in place.
-//! [`model!`](model::model!) embeds the model in the app image, so the application partition must be
+//! [`model!`] embeds the model in the app image, so the application partition must be
 //! large enough for both the firmware and its model. The compiled model data takes about
 //! 0.64 MiB for usem-500k-en and 7.64 MiB for potion-2M in F32.
 //! [`Model::from_bytes`](model::Model::from_bytes) loads a packed image from elsewhere, such as a flash partition of its own, as the
@@ -105,18 +140,23 @@
 //!
 //! # Embedding text
 //!
-//! An [`Embedder`](model::Embedder) pairs a [`Model`](model::Model) with an [`EmbedderConfig`](model::EmbedderConfig) that can change at run
-//! time:
+//! An [`Agent`] holds an [`Embedder`](model::Embedder), which pairs a [`Model`] with an
+//! [`EmbedderConfig`]. [`Agent::new`] uses the default settings, and [`Agent::with_config`] takes
+//! your own. `Embedder::config_mut` changes the settings of an embedder at run time:
 //!
 //! ```rust,ignore
-//! use esp_agent::model::{Embedder, Model, model};
+//! use esp_agent::{Agent, EmbedderConfig, Model, model};
 //!
 //! static USEM: Model = model!("model", encoding = "int8-row");
 //!
-//! let mut embedder = Embedder::new(USEM);
-//! embedder.config_mut().max_length = 128;
-//! let vector = embedder.embed("Replace the pump bearing when vibration rises above 7 millimeters per second.");
+//! let mut config = EmbedderConfig::default();
+//! config.max_length = 128;
+//! let agent = Agent::with_config(USEM, config);
+//! let vector = agent.embed("Replace the pump bearing when vibration rises above 7 millimeters per second.");
 //! ```
+//!
+//! [`Agent::embedder`] gives the [`Embedder`](model::Embedder) for scratch buffers,
+//! tokenization, and pooling, and `Embedder::similarity` compares two texts.
 //!
 //! # Searching stored texts
 //!
@@ -124,17 +164,17 @@
 //!
 //! A [`Corpus`](search::Corpus) pairs an [`Embedder`](model::Embedder) with an [`Index`](search::Index). It holds
 //! arbitrary texts with a payload each and embeds both its texts and its queries with that
-//! embedder, so the model is supplied once. A [`Query`](ranking::Query) borrows the text of one
+//! embedder, so the model is supplied once. `agent.corpus()` creates it, as do the direct
+//! constructors `Corpus::new` and `Corpus::with_capacity`. A [`Query`] borrows the text of one
 //! request, and the corpus returns the stored texts closest in meaning to it:
 //!
 //! ```rust,ignore
-//! use esp_agent::model::{Embedder, Model, model};
-//! use esp_agent::ranking::Query;
-//! use esp_agent::search::Corpus;
+//! use esp_agent::{Agent, Model, Query, model};
 //!
 //! static USEM: Model = model!("model", encoding = "int8-row");
 //!
-//! let mut corpus = Corpus::new(Embedder::new(USEM));
+//! let agent = Agent::new(USEM);
+//! let mut corpus = agent.corpus();
 //! corpus.insert("The thermostat lowers the heating to 17 degrees at night.", 1);
 //! corpus.insert("A watchdog reset in the log means the main task stopped responding.", 2);
 //! let best = corpus.search(Query::new("What does a watchdog reset mean?"), 1).expect("a semantic search cannot fail");
@@ -153,7 +193,7 @@
 //! The filter excludes passages for other revisions before ranking. A missing
 //! revision returns no hits. A hint puts preferred eligible passages first.
 //! Within each group, hits rank by descending cosine similarity and ties keep
-//! insertion order. Using the same `USEM` model as above, look up the reset
+//! insertion order. Using the same agent as above, look up the reset
 //! instructions for revision 2 and check what happens for revision 3.
 //!
 //! ```rust,ignore
@@ -162,7 +202,7 @@
 //!     error: u16,
 //! }
 //!
-//! let mut manuals = Corpus::new(Embedder::new(USEM));
+//! let mut manuals = agent.corpus();
 //! manuals.insert("Press Reset.", Manual { revision: 1, error: 7 });
 //! manuals.insert("Hold Reset.", Manual { revision: 2, error: 7 });
 //! manuals.insert("Check the cable.", Manual { revision: 2, error: 9 });
@@ -183,10 +223,10 @@
 //! stays the default.
 //!
 //! ```rust,ignore
-//! use esp_agent::ranking::{Query, Ranking};
 //! use esp_agent::search::LexicalConfig;
+//! use esp_agent::{Query, Ranking};
 //!
-//! let mut corpus = Corpus::new(Embedder::new(USEM)).with_lexical_index(LexicalConfig::default());
+//! let mut corpus = agent.corpus().with_lexical_index(LexicalConfig::default());
 //! corpus.insert("Error E42: motor overheating", 42_u16);
 //! corpus.insert("Error E43: water overheating", 43_u16);
 //!
@@ -207,20 +247,19 @@
 //! A `Chunker` cuts a document into passages that fit a token budget. Each passage is an exact
 //! slice of the source, with its document ID, its position, its byte range, and an optional
 //! section tag. Tokens are counted on the original slice with the tokenizer of the embedder
-//! you give, unknown words included:
+//! of the agent, unknown words included. `agent.chunker(config)` creates it and validates the
+//! configuration, as the direct constructor `Chunker::new` does:
 //!
 //! ```rust,ignore
-//! use esp_agent::chunker::{ChunkConfig, Chunker};
-//! use esp_agent::model::Embedder;
+//! use esp_agent::chunker::ChunkConfig;
 //!
-//! let embedder = Embedder::new(USEM);
 //! let config = ChunkConfig::Recursive {
 //!     min_tokens: 16,
 //!     max_tokens: 96,
 //!     overlap_tokens: 8,
 //!     separators: &["\n\n", "\n", " "],
 //! };
-//! let chunker = Chunker::new(&embedder, config)?;
+//! let chunker = agent.chunker(config)?;
 //! let text = "Device log\nTemperature sensor connected.\n";
 //! for passage in chunker.split(1, text)? {
 //!     assert_eq!(passage.text, &text[passage.metadata.range]);
@@ -243,12 +282,12 @@
 //! A `SemanticClassifier` ranks labels you define by how close their example phrases are
 //! in meaning to a query. It needs no document store and no conversation. The same
 //! classifier sorts a message into a category or routes a request to diagnostics, a manual
-//! lookup, or device control:
+//! lookup, or device control. `agent.classifier()` creates it, as do the direct constructors
+//! `SemanticClassifier::new` and `SemanticClassifier::with_limits`. The classifier keeps its own
+//! copy of the embedder, so it outlives the agent:
 //!
 //! ```rust,ignore
-//! use esp_agent::classifier::SemanticClassifier;
-//! use esp_agent::model::Embedder;
-//! use esp_agent::ranking::Query;
+//! use esp_agent::Query;
 //!
 //! #[derive(Clone, PartialEq, Eq)]
 //! enum Fault {
@@ -256,8 +295,7 @@
 //!     Electrical,
 //! }
 //!
-//! let embedder = Embedder::new(USEM);
-//! let mut classifier = SemanticClassifier::new(&embedder);
+//! let mut classifier = agent.classifier();
 //! classifier.add_examples(Fault::Mechanical, &["motor noise", "bearing vibration"])?;
 //! classifier.add_examples(Fault::Electrical, &["short circuit", "voltage drop"])?;
 //! let ranked = classifier.classify(Query::new("The bearing is making a strange noise"), 2)?;
@@ -272,17 +310,16 @@
 //! `SemanticClassifier::add_prototype` stores a vector you computed elsewhere and refuses
 //! one that another model embedded.
 //!
-//! The [`Query`](ranking::Query) of a classification carries the same [`Ranking`](ranking::Ranking),
+//! The [`Query`] of a classification carries the same [`Ranking`],
 //! filter, and hint as a corpus search. A filter excludes labels, and a hint ranks the labels
 //! it prefers first. `SemanticClassifier::with_lexical_index` keeps BM25 postings of the
 //! example texts, so a lexical or hybrid ranking can tell `E42` from `E43`:
 //!
 //! ```rust,ignore
-//! use esp_agent::classifier::SemanticClassifier;
-//! use esp_agent::ranking::{LexicalConfig, Query, Ranking};
+//! use esp_agent::ranking::LexicalConfig;
+//! use esp_agent::{Query, Ranking};
 //!
-//! let mut classifier =
-//!     SemanticClassifier::new(&embedder).with_lexical_index(LexicalConfig::default())?;
+//! let mut classifier = agent.classifier().with_lexical_index(LexicalConfig::default())?;
 //! classifier.add_examples(42_u16, &["water error E42"])?;
 //! classifier.add_examples(43_u16, &["motor error E43"])?;
 //! classifier.add_examples(0_u16, &["motor service manual"])?;
@@ -307,8 +344,8 @@
 //! applies a `MatchPolicy` to the same ranking:
 //!
 //! ```rust,ignore
+//! use esp_agent::Query;
 //! use esp_agent::classifier::{MatchDecision, MatchPolicy};
-//! use esp_agent::ranking::Query;
 //!
 //! match classifier.decide(Query::new("turn on the pump"), &MatchPolicy::default())? {
 //!     MatchDecision::Matched(route, evidence) => { /* act on route.label */ }
@@ -337,9 +374,11 @@
 //! This section and the next one need the `turns` feature.
 //!
 //! A [`Conversation`](turns::Conversation) dispatches recognized commands to a firmware-provided
-//! [`TurnHandler`](turns::TurnHandler). It owns an [`Embedder`](model::Embedder) for ranking paraphrases of the commands.
-//! [`Conversation::builder`](turns::Conversation::builder) with [`context`](turns::ConversationBuilder::context) gives it a
-//! bounded memory. The handler parses commands and resolves targets in its catalog.
+//! [`TurnHandler`](turns::TurnHandler). It keeps its own copy of the embedder for ranking paraphrases of
+//! the commands. `agent.conversation()` creates one without memory, and
+//! `agent.conversation_builder()` with [`context`](turns::ConversationBuilder::context) gives it a
+//! bounded memory, as the direct constructors `Conversation::new` and
+//! [`Conversation::builder`](turns::Conversation::builder) do. The handler parses commands and resolves targets in its catalog.
 //! The firmware must validate and authorize the action before carrying it out. The
 //! conversation can ask which target the user means, resolve the answer, and let a later
 //! command refer to a single remembered target. The second argument of
@@ -347,11 +386,10 @@
 //! An exact command scores `1.0`.
 //!
 //! ```rust,ignore
-//! use esp_agent::model::Embedder;
-//! use esp_agent::turns::{Conversation, TurnOutcome};
-//! use esp_agent::ranking::Query;
+//! use esp_agent::Query;
+//! use esp_agent::turns::TurnOutcome;
 //!
-//! let mut conversation = Conversation::builder(Embedder::new(USEM)).context(2).build();
+//! let mut conversation = agent.conversation_builder().context(2).build();
 //! match conversation.turn(Query::new("Turn on the lamp"), 0.20, &mut home)? {
 //!     TurnOutcome::Clarify(choices) => ask_which(&choices),
 //!     TurnOutcome::Executed(done) => report(done),
@@ -439,7 +477,7 @@
 //! handler.set_vocabulary(german);
 //! ```
 //!
-//! A turn ranks the command phrases with the [`Query`](ranking::Query) it receives. The default
+//! A turn ranks the command phrases with the [`Query`] it receives. The default
 //! ranks by meaning. `CommandHandler::with_lexical_index` keeps BM25 postings of the
 //! phrases, so a turn can also rank by exact words, and the filter and the hint of the
 //! query see each phrase as a [`CommandCandidate`](turns::CommandCandidate) with its cleaned `intent` and its
@@ -514,6 +552,10 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://esp-agent.veeso.dev/logo-200.png")]
 
+extern crate alloc;
+
+mod agent;
+
 #[cfg(feature = "chunker")]
 #[cfg_attr(docsrs, doc(cfg(feature = "chunker")))]
 pub mod chunker;
@@ -530,3 +572,12 @@ pub mod search;
 #[cfg(feature = "turns")]
 #[cfg_attr(docsrs, doc(cfg(feature = "turns")))]
 pub mod turns;
+
+#[doc(inline)]
+pub use agent::Agent;
+#[doc(inline)]
+pub use esp_agent_model::{EmbedderConfig, Model, model};
+#[cfg(feature = "ranking")]
+#[cfg_attr(docsrs, doc(cfg(feature = "ranking")))]
+#[doc(inline)]
+pub use esp_agent_ranking::{Query, Ranking};

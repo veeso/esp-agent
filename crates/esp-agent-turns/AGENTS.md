@@ -28,7 +28,7 @@ The turn layer: everything a conversation needs to recognize and run commands.
 - Stored-text search: `esp-agent-retrieval`.
 - The proc macros themselves: `esp-agent-turns-macros`. Pattern rules shared
   with them: `esp-agent-patterns`.
-- Re-exports and the crate-level guide of the whole stack: `esp-agent`.
+- Re-exports, the `Agent` factory, and the crate-level guide of the whole stack: `esp-agent`.
 
 ## Dependencies
 

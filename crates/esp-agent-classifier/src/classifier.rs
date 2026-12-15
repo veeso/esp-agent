@@ -141,12 +141,13 @@ pub struct RankedLabel<K> {
 /// its hint ranks preferred labels first. [`with_lexical_index`](Self::with_lexical_index)
 /// keeps BM25 postings of the example texts, which the lexical and hybrid rankings read.
 ///
-/// The classifier borrows its [`Embedder`], so it stays valid for as long as the embedder
-/// does. Its [`ClassifierLimits`] bound the labels and examples it stores, and the results of
+/// The classifier keeps its own copy of the [`Embedder`], so it outlives the one it was built
+/// from and later changes to that embedder do not affect it. The model data stays shared. Its
+/// [`ClassifierLimits`] bound the labels and examples it stores, and the results of
 /// [`classify`](Self::classify) by the labels.
 #[derive(Debug, Clone)]
-pub struct SemanticClassifier<'a, K> {
-    embedder: &'a Embedder,
+pub struct SemanticClassifier<K> {
+    embedder: Embedder,
     limits: ClassifierLimits,
     /// The labels in the order they were first added.
     labels: Vec<Label<K>>,
@@ -181,19 +182,19 @@ fn example_score(query: &[f32], example: &[f32]) -> f32 {
     cosine_similarity(query, example) + 0.0
 }
 
-impl<'a, K: Eq> SemanticClassifier<'a, K> {
+impl<K: Eq> SemanticClassifier<K> {
     /// Creates a classifier with no labels over `embedder` and the default
     /// [`ClassifierLimits`].
     #[must_use]
-    pub const fn new(embedder: &'a Embedder) -> Self {
+    pub const fn new(embedder: &Embedder) -> Self {
         Self::with_limits(embedder, ClassifierLimits::DEFAULT)
     }
 
     /// Creates a classifier with no labels over `embedder` and the given `limits`.
     #[must_use]
-    pub const fn with_limits(embedder: &'a Embedder, limits: ClassifierLimits) -> Self {
+    pub const fn with_limits(embedder: &Embedder, limits: ClassifierLimits) -> Self {
         Self {
-            embedder,
+            embedder: *embedder,
             limits,
             labels: Vec::new(),
             rows: Index::new(embedder.dim()),
@@ -319,7 +320,7 @@ impl<'a, K: Eq> SemanticClassifier<'a, K> {
     /// no part, so any classifier over the embedder compares texts the same way.
     #[must_use]
     pub fn similarity(&self, a: &str, b: &str) -> f32 {
-        cosine_similarity(&self.embedder.embed(a), &self.embedder.embed(b))
+        self.embedder.similarity(a, b)
     }
 
     /// Checks limits, reserves storage, and returns the position of the existing or new label.

@@ -18,7 +18,7 @@ The model layer: opening a static embedding model and querying it.
 - Conversation turns, catalogs, vocabularies, and spelling: `esp-agent-turns`.
 - Model compilation that runs at build time: `esp-agent-pack` (shared with the
   `esp-agent-pack` command) and `esp-agent-model-macros` (the proc macro).
-- Re-exports and the crate-level guide of the whole stack: `esp-agent`.
+- Re-exports, the `Agent` factory, and the crate-level guide of the whole stack: `esp-agent`.
 
 ## Dependencies
 
@@ -40,6 +40,8 @@ supported chip.
 - The image format written by `esp-agent-pack` and read by `Model::from_bytes`
   must stay in step: change both together.
 - Keep `Scratch` reuse allocation-free once the buffers are warm.
+- Upper layers delegate convenience methods that compare two texts to
+  `Embedder::similarity`. They may score precomputed vectors with `cosine_similarity`.
 
 ## Tests
 

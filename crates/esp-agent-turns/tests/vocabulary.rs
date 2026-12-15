@@ -1939,12 +1939,12 @@ fn invalid_thresholds_still_allow_answering_and_cancelling_a_pending_question() 
     }
 }
 
-// ANCHOR: switch
 #[test]
 fn italian_follow_ups_act_on_the_lamp_an_english_command_selected() {
     let mut conversation = Conversation::builder(Embedder::new(TINY))
         .context(2)
         .build();
+    // ANCHOR: switch
     let mut handler = CommandHandler::new(&LAMPS, Vocabulary::derived(), run);
     assert_eq!(
         conversation
@@ -1988,8 +1988,8 @@ fn italian_follow_ups_act_on_the_lamp_an_english_command_selected() {
             .unwrap(),
         TurnOutcome::Unrecognized
     );
+    // ANCHOR_END: switch
 }
-// ANCHOR_END: switch
 
 #[test]
 fn italian_follow_up_without_memory_needs_a_target() {

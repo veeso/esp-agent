@@ -51,7 +51,7 @@ required-features = ["classifier"]
 
 [[test]]
 name = "cross_layer"
-required-features = ["search", "turns"]
+required-features = ["chunker", "classifier", "search", "turns"]
 
 [[test]]
 name = "default_model"

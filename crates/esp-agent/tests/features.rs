@@ -13,17 +13,25 @@ pub use esp_agent::model::{
     cosine_similarity, model, normalize,
 };
 pub fn embed(model: Model, text: &str) -> Vec<f32> { Embedder::new(model).embed(text) }
+pub use esp_agent::{Agent, EmbedderConfig as RootConfig, Model as RootModel};
+pub const fn agent(model: RootModel) -> Agent { Agent::new(model) }
+pub const fn custom(model: RootModel, config: RootConfig) -> Agent { Agent::with_config(model, config) }
+pub fn agent_traits(agent: Agent) -> impl Copy + core::fmt::Debug { agent }
+pub fn agent_embed(agent: &Agent, text: &str) -> Vec<f32> { agent.embed(text) }
+pub fn agent_similarity(agent: &Agent, a: &str, b: &str) -> f32 { agent.similarity(a, b) }
 "#;
 
 const RANKING: &str = r#"
 pub use esp_agent::ranking::{FusionConfig, Predicate, Query, QueryParts, Ranking, SearchError, SearchStrategy, Unset};
 pub fn query(text: &str) -> Query<'_, u16> { Query::new(text).with_ranking(Ranking::hybrid(0.7)) }
+pub fn root_query(text: &str) -> esp_agent::Query<'_, u16> { esp_agent::Query::new(text).with_ranking(esp_agent::Ranking::lexical()) }
 "#;
 
 const SEARCH: &str = r#"
 pub use esp_agent::search::{Corpus, Hit, Index, TextHit};
 pub fn store(model: Model) -> Corpus<u32> { Corpus::new(Embedder::new(model)) }
 pub fn best(corpus: &Corpus<u32>, query: &str) -> usize { corpus.search(esp_agent::ranking::Query::new(query), 1).unwrap().len() }
+pub fn factory_corpus(agent: &Agent) -> Corpus<u32> { agent.corpus() }
 "#;
 
 const TURNS: &str = r#"
@@ -36,6 +44,8 @@ pub use esp_agent::turns::{
 #[derive(Clone, Debug, PartialEq, Eq, TurnCommands)]
 pub enum Action { #[command("turn on {target}")] TurnOn }
 pub fn conversation(model: Model) -> Conversation<Action> { Conversation::new(Embedder::new(model)) }
+pub fn factory_conversation(agent: &Agent) -> Conversation<Action> { agent.conversation() }
+pub fn factory_memory(agent: &Agent) -> Conversation<Action> { agent.conversation_builder().context(4).build() }
 "#;
 
 const CHUNKER: &str = r#"
@@ -49,6 +59,7 @@ pub fn passages(embedder: &Embedder, text: &str) -> usize {
     };
     Chunker::new(embedder, config).unwrap().split(1, text).unwrap().len()
 }
+pub fn factory_chunker<'cfg>(agent: &Agent, config: ChunkConfig<'cfg>) -> Result<Chunker<'cfg>, ChunkError> { agent.chunker(config) }
 "#;
 
 const CLASSIFIER: &str = r#"
@@ -66,6 +77,7 @@ pub fn decide(embedder: &Embedder, query: &str) -> Result<MatchDecision<u8>, Pol
     classifier.add_examples(1, &["motor noise"]).unwrap();
     classifier.decide(esp_agent::ranking::Query::new(query), &MatchPolicy::default())
 }
+pub fn factory_classifier(agent: &Agent) -> SemanticClassifier<u8> { agent.classifier() }
 "#;
 
 const MINIMAL: &str = ", default-features = false";
@@ -249,6 +261,31 @@ fn feature_sets_compile_only_their_layers() {
 }
 
 #[test]
+fn root_vocabulary_initializes_a_static_agent() {
+    let suite = tempfile::tempdir().unwrap();
+    let target = suite.path().join("target");
+    let root = suite.path().join("static-agent");
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../esp-agent-model/tests/fixtures/tiny-2d");
+    // `use esp_agent::model` imports both the module and the macro.
+    let source = format!(
+        "#![no_std]
+         use esp_agent::{{Agent, Model, model}};
+         static MODEL: Model = model!({fixture:?});
+         pub static AGENT: Agent = Agent::new(MODEL);
+         pub static EMBEDDER: model::Embedder = *Agent::new(model!({fixture:?})).embedder();"
+    );
+    write_consumer(&root, MINIMAL, &source);
+    let output = check(&root, &target, false);
+    assert!(
+        output.status.success(),
+        "{stderr}",
+        stderr = String::from_utf8_lossy(&output.stderr)
+    );
+    suite.close().expect("remove feature test directory");
+}
+
+#[test]
 fn search_module_is_absent_without_the_search_feature() {
     let suite = tempfile::tempdir().unwrap();
     let target = suite.path().join("target");
@@ -274,6 +311,126 @@ fn search_module_is_absent_without_the_search_feature() {
             unresolved,
             "{name}: missing the unresolved import error for the search module\n{stdout}\n{stderr}"
         );
+    }
+    suite.close().expect("remove feature test directory");
+}
+
+/// Every factory method with a call that needs no argument types.
+const FACTORY_METHODS: [(&str, &str); 5] = [
+    ("chunker", "agent.chunker(());"),
+    ("classifier", "agent.classifier::<u8>();"),
+    ("conversation", "agent.conversation::<u8>();"),
+    ("conversation_builder", "agent.conversation_builder();"),
+    ("corpus", "agent.corpus::<u8>();"),
+];
+
+#[test]
+fn unselected_capabilities_leave_the_factory_and_the_root() {
+    let suite = tempfile::tempdir().unwrap();
+    let target = suite.path().join("target");
+    // Each feature set with the factory methods it must not have, and whether it has ranking.
+    let cases: [(&str, &str, &[&str], bool); 6] = [
+        (
+            "minimal",
+            MINIMAL,
+            &[
+                "chunker",
+                "classifier",
+                "conversation",
+                "conversation_builder",
+                "corpus",
+            ],
+            false,
+        ),
+        (
+            "default",
+            DEFAULT,
+            &[
+                "chunker",
+                "classifier",
+                "conversation",
+                "conversation_builder",
+            ],
+            true,
+        ),
+        (
+            "ranking-only",
+            RANKING_ONLY,
+            &[
+                "chunker",
+                "classifier",
+                "conversation",
+                "conversation_builder",
+                "corpus",
+            ],
+            true,
+        ),
+        (
+            "turns-only",
+            TURNS_ONLY,
+            &["chunker", "classifier", "corpus"],
+            true,
+        ),
+        (
+            "classifier-only",
+            CLASSIFIER_ONLY,
+            &["chunker", "conversation", "conversation_builder", "corpus"],
+            true,
+        ),
+        (
+            "chunker-only",
+            CHUNKER_ONLY,
+            &[
+                "classifier",
+                "conversation",
+                "conversation_builder",
+                "corpus",
+            ],
+            false,
+        ),
+    ];
+    for (name, attributes, missing, ranking) in cases {
+        let root = suite.path().join(name);
+        let mut source = String::new();
+        if !ranking {
+            source.push_str("pub use esp_agent::Query;\npub use esp_agent::Ranking;\n");
+        }
+        source.push_str("pub fn probe(agent: &esp_agent::Agent) {\n");
+        for (method, call) in FACTORY_METHODS {
+            if missing.contains(&method) {
+                source.push_str(call);
+            }
+        }
+        source.push_str("}\n");
+        write_consumer(&root, attributes, &source);
+        let output = check(&root, &target, true);
+        assert!(
+            !output.status.success(),
+            "{name}: the probe must not compile"
+        );
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let errors: Vec<String> = stdout
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|event| event["message"]["level"] == "error")
+            .filter_map(|event| event["message"]["message"].as_str().map(str::to_owned))
+            .collect();
+        for method in missing {
+            let expected = format!("no method named `{method}` found");
+            assert!(
+                errors.iter().any(|error| error.starts_with(&expected)),
+                "{name}: missing {expected}\n{errors:?}"
+            );
+        }
+        if !ranking {
+            for item in ["Query", "Ranking"] {
+                let expected = format!("unresolved import `esp_agent::{item}`");
+                assert!(
+                    errors.contains(&expected),
+                    "{name}: missing {expected}\n{errors:?}"
+                );
+            }
+        }
     }
     suite.close().expect("remove feature test directory");
 }
@@ -337,10 +494,11 @@ fn single_encoding_features_enable_only_the_selected_decoder() {
 }
 
 #[test]
-fn items_are_not_exported_at_the_top_level() {
+fn specialized_items_stay_in_their_modules() {
     const ROOT_ITEMS: &[&str] = &[
         "ActionSpec",
         "ActiveVocabulary",
+        "CandidateFamily",
         "CatalogError",
         "ChunkConfig",
         "ChunkError",
@@ -348,30 +506,38 @@ fn items_are_not_exported_at_the_top_level() {
         "ClassifierError",
         "ClassifierLimits",
         "Command",
+        "CommandCandidate",
         "CommandHandler",
+        "Component",
         "Conversation",
         "ConversationBuilder",
         "Corpus",
         "DynamicTarget",
         "DynamicTargetCatalog",
         "Embedder",
-        "EmbedderConfig",
         "Encoding",
         "Evidence",
+        "FusionConfig",
         "Hit",
+        "HybridIndex",
         "Index",
+        "LexicalConfig",
+        "LexicalIndex",
+        "LexicalScratch",
         "MatchDecision",
         "MatchPolicy",
         "Metadata",
-        "Model",
         "ModelError",
         "NamedActions",
         "Passage",
         "PolicyError",
-        "Query",
-        "Ranking",
+        "Predicate",
+        "QueryParts",
+        "RankedLabel",
         "RuntimeVocabulary",
         "Scratch",
+        "SearchError",
+        "SearchStrategy",
         "Section",
         "SemanticClassifier",
         "TargetCatalog",
@@ -383,7 +549,9 @@ fn items_are_not_exported_at_the_top_level() {
         "TurnCommands",
         "TurnHandler",
         "TurnOutcome",
+        "TurnQuery",
         "UnknownReason",
+        "Unset",
         "Vocabulary",
         "VocabularyError",
         "VocabularyLimits",
@@ -392,7 +560,7 @@ fn items_are_not_exported_at_the_top_level() {
         "cosine_similarity",
         "normalize",
     ];
-    const ROOT_MACROS: &[&str] = &["model", "target", "targets", "vocabulary"];
+    const ROOT_MACROS: &[&str] = &["target", "targets", "vocabulary"];
     let suite = tempfile::tempdir().unwrap();
     let target = suite.path().join("target");
     let root = suite.path().join("root-items");

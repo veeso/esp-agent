@@ -1,5 +1,6 @@
 //! Checks the usem-500k-en model of the example firmware end to end.
 
+use esp_agent::Agent;
 use esp_agent::model::{
     Embedder, EmbedderConfig, Encoding, Model, Scratch, WordPieceTokenizer, cosine_similarity,
     model,
@@ -62,7 +63,8 @@ fn public_types_implement_debug() {
 
 #[test]
 fn default_model_matches_the_firmware_ranking() {
-    let mut corpus = Corpus::new(Embedder::new(USEM));
+    let agent = Agent::new(USEM);
+    let mut corpus = Corpus::with_capacity(*agent.embedder(), CORPUS.len());
     corpus.extend(CORPUS.map(|text| (text, ())));
     let mut scratch = Scratch::new();
     let mut lexical = LexicalScratch::new();
@@ -120,13 +122,14 @@ fn packed_default_model_answers_like_the_embedded_one() {
 
 #[test]
 fn manual_lookup_respects_the_device_revision_and_active_error() {
+    let agent = Agent::new(USEM);
     // ANCHOR: manual_lookup
     struct Manual {
         revision: u8,
         error: u16,
     }
 
-    let mut manuals = Corpus::new(Embedder::new(USEM));
+    let mut manuals = agent.corpus();
     manuals.insert(
         "Press Reset.",
         Manual {
@@ -177,10 +180,11 @@ fn manual_lookup_respects_the_device_revision_and_active_error() {
 
 #[test]
 fn hybrid_lookup_finds_the_named_error_code() -> Result<(), SearchError> {
+    let agent = Agent::new(USEM);
     // ANCHOR: hybrid_lookup
     use esp_agent::search::LexicalConfig;
 
-    let mut corpus = Corpus::new(Embedder::new(USEM)).with_lexical_index(LexicalConfig::default());
+    let mut corpus = agent.corpus().with_lexical_index(LexicalConfig::default());
     corpus.insert("Error E42: motor overheating", 42_u16);
     corpus.insert("Error E43: water overheating", 43_u16);
 

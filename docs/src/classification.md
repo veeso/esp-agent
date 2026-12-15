@@ -30,8 +30,13 @@ and score.
 {{#include ../../examples/classification/src/faults.rs:faults}}
 ```
 
-At startup, the firmware creates an embedder from its embedded model
-(`USEM`) and passes it to the `faults` module to build the classifier.
+The firmware keeps an `Agent` over its embedded model (`USEM`) in a `static`.
+
+```rust
+{{#include ../../examples/classification/src/main.rs:agent}}
+```
+
+At startup, it passes the agent to the `faults` module to build the classifier.
 
 ```rust
 {{#include ../../examples/classification/src/main.rs:classifier_setup}}
@@ -79,8 +84,13 @@ firmware applies.
 {{#include ../../examples/matcher/src/routes.rs:routes}}
 ```
 
-At startup, the firmware creates an embedder from its embedded model
-(`USEM`) and passes it to the `routes` module to build the classifier.
+The firmware keeps an `Agent` over its embedded model (`USEM`) in a `static`.
+
+```rust
+{{#include ../../examples/matcher/src/main.rs:agent}}
+```
+
+At startup, it passes the agent to the `routes` module to build the classifier.
 
 ```rust
 {{#include ../../examples/matcher/src/main.rs:classifier_setup}}
@@ -131,6 +141,9 @@ first `add_examples`: a classifier that already holds examples returns
 `ClassifierError::LateLexicalIndex`.
 
 ```rust
+use esp_agent::ranking::{LexicalConfig, Query, Ranking};
+use esp_agent::Agent;
+
 {{#include ../../crates/esp-agent/tests/classifier.rs:classify_hybrid}}
 ```
 
@@ -170,8 +183,8 @@ A ranking that cannot run returns a `SearchError` before the query is embedded.
 - With semantic ranking, a query with no known words scores every eligible label
   `0.0`. Without a hint, ties follow the order in which the labels were added.
 
-`similarity(a, b)` compares two texts with the same embedder and returns their
-cosine similarity, for example to check how close a phrase is to a known one.
+`similarity(a, b)` compares two texts with the embedder of the classifier and returns
+their cosine similarity, for example to check how close a phrase is to a known one.
 
 ## How a decision is made
 
@@ -280,8 +293,10 @@ refuses a vector that cannot be compared:
 
 ## Limits and memory
 
-`ClassifierLimits` bound a classifier. `SemanticClassifier::new` uses the
-default of 16 labels and 64 examples in total, and `with_limits` takes your own:
+`ClassifierLimits` bound a classifier. `agent.classifier()` uses the default of 16
+labels and 64 examples in total. `SemanticClassifier::with_limits` takes
+`agent.embedder()` and your own limits, and `SemanticClassifier::new` is the
+direct constructor with the default limits:
 
 | Error             | Cause                                                  |
 | ----------------- | ------------------------------------------------------ |
@@ -295,11 +310,15 @@ labels.
 The cached payload of each example consists of its embedding and two `usize`
 values: the label that owns it and its position among the examples of that label.
 
-| Item                            | Payload on 32-bit chips      |
-| ------------------------------- | ---------------------------- |
-| One example                     | `dim * 4 + 8` bytes          |
-| One example with a 64-dim model | 264 bytes                    |
-| The 64 default examples         | 16,896 bytes, about 16.5 KiB |
+| Item                            | Payload on 32-bit chips                        |
+| ------------------------------- | ---------------------------------------------- |
+| One empty classifier            | 184 bytes, 64 of them its copy of the embedder |
+| One example                     | `dim * 4 + 8` bytes                            |
+| One example with a 64-dim model | 264 bytes                                      |
+| The 64 default examples         | 16,896 bytes, about 16.5 KiB                   |
+
+The copy of the embedder holds settings and references, and every classifier of
+one model shares the same table in flash.
 
 Budget separately for the labels, each with a `usize` example count (4 bytes on
 these chips) and any alignment padding, as well as spare vector capacity and

@@ -32,7 +32,8 @@ crates:
   `crates/esp-agent-turns-macros` for the turn macros;
 - `crates/esp-agent` is the facade that other ESP firmware projects depend on:
   it re-exports the layers as the `model`, `ranking`, `chunker`, `classifier`, `search`, and
-  `turns` modules and holds the crate-level guide;
+  `turns` modules, its `Agent` creates their components from one configured model, and it
+  holds the crate-level guide;
 - `crates/esp-agent-pack` is the `std` model compiler that the model macros
   share with the `esp-agent-pack` command, which writes model images;
 - `crates/esp-agent-patterns` holds the `no_std` command pattern rules that the
@@ -87,11 +88,12 @@ keep building for the host target as well as for every supported chip.
 
 ## Source layout
 
-- `crates/esp-agent/src/lib.rs` is the facade: the crate-level guide and the module
-  declarations, with no logic of its own. `src/model.rs`, `src/ranking.rs`, `src/classifier.rs`,
-  `src/search.rs`, and `src/turns.rs` re-export their layer. Its `tests/` hold the tests
-  that span layers or include example code (`classifier.rs`, `cross_layer.rs`,
-  `home_assistant.rs`, `typos.rs`, `default_model.rs`, `diagnostic.rs`, and
+- `crates/esp-agent/src/lib.rs` is the facade: the crate-level guide, the module
+  declarations, and the curated root exports. `src/agent.rs` is the `Agent` factory.
+  `src/model.rs`, `src/ranking.rs`, `src/chunker.rs`, `src/classifier.rs`, `src/search.rs`, and
+  `src/turns.rs` re-export their layer. Its `tests/` hold the tests
+  that span layers or include example code (`agent.rs`, `chunker.rs`, `classifier.rs`,
+  `cross_layer.rs`, `home_assistant.rs`, `typos.rs`, `default_model.rs`, `diagnostic.rs`, and
   `features.rs`).
 - `crates/esp-agent-model/` is the model layer: `src/model.rs` is the `Model`
   value and the image loader, `src/tokenizer.rs` is the tokenizer,
@@ -111,8 +113,8 @@ keep building for the host target as well as for every supported chip.
   `Metadata`, and `Section`, `src/ranges.rs` counts tokens and cuts oversized pieces,
   `src/recursive.rs` cuts at separators, and `src/semantic.rs` cuts where the topic changes.
 - `crates/esp-agent-classifier/` is the classification layer:
-  `src/classifier.rs` is `SemanticClassifier`, which embeds the examples of each
-  label once and ranks labels for a `Query` by their best example, with
+  `src/classifier.rs` is `SemanticClassifier`, which owns a copy of its `Embedder`,
+  embeds the examples of each label once and ranks labels for a `Query` by their best example, with
   `RankedLabel`, `ClassifierLimits`, and `ClassifierError`.
   `src/policy.rs` holds `MatchPolicy`, `PolicyError`, `Evidence`, `UnknownReason`,
   and `MatchDecision`, which `SemanticClassifier::decide` returns.
@@ -194,27 +196,55 @@ crate of its layer:
 - the corpus of stored texts and its search: `esp-agent-retrieval`;
 - turns, memory, catalogs, vocabularies, command parsing, and spelling:
   `esp-agent-turns`, with `esp-agent-turns-macros` and `esp-agent-patterns`;
-- re-exports, grouped by capability into modules, and the crate-level guide only:
-  `esp-agent`;
-- a new capability that fits no layer, such as generative text: a new
-  `no_std` crate, never the facade. Give it an opt-in facade feature of the
-  same name over an optional dependency, like `search` and `turns`, that
-  enables only the crates it needs. Add the crate to the publish order and
-  `host_packages`, and the feature to the `_clippy_features` feature sets, the
-  doc recipes, `crates/esp-agent/tests/features.rs`, and the feature tables of
-  the facade guide and `docs/src/crates.md`. The facade exposes the new crate as a
-  module with the same name as the feature, in its own `src/<feature>.rs`.
+- re-exports, the `Agent` and its delegating methods, and the crate-level guide:
+  `esp-agent`.
 
-The facade exports only capability modules at its top level. Each module
-re-exports its layer's items and takes its feature's name where one exists.
-Never add a `pub use` to the facade's crate root.
-Every module file opens with a `//!` guide that mirrors the matching sections of the
-crate-level guide, with a `rust,ignore` example of the capabilities the module exposes.
+The facade root exports the capability modules plus exactly `Agent`, `Model`,
+`EmbedderConfig`, `model!`, and, with `ranking`, `Query` and `Ranking`. Specialized types
+stay in their modules. A change to this list is deliberate, documented, and tested in
+`crates/esp-agent/tests/features.rs`. Each module re-exports its layer's items and takes its
+feature's name where one exists. Every module file opens with a `//!` guide that mirrors the
+matching sections of the crate-level guide, with a `rust,ignore` example of the capabilities
+the module exposes.
 
 Lower layers never depend on higher ones, and `esp-agent-retrieval`,
 `esp-agent-classifier`, and `esp-agent-turns` depend on `esp-agent-ranking` but never on
-each other. The facade only re-exports and
-documents.
+each other. The facade constructs and delegates, the lower crates own the algorithms and
+never depend on the facade, and firmware owns orchestration.
+
+### Adding a public capability module
+
+Every new public module extends this inventory and follows this checklist in the change that
+introduces it.
+
+| Module       | Owning crate           | Feature      | Allowed dependencies                                                                   | Construction path                                      |
+| ------------ | ---------------------- | ------------ | -------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `model`      | `esp-agent-model`      | none         | `esp-agent-model-macros`                                                               | `Agent::new` and `Agent::embedder`                     |
+| `ranking`    | `esp-agent-ranking`    | `ranking`    | `esp-agent-model`                                                                      | none: it holds types that components and queries use   |
+| `search`     | `esp-agent-retrieval`  | `search`     | `esp-agent-model`, `esp-agent-ranking`                                                 | `agent.corpus()`                                       |
+| `classifier` | `esp-agent-classifier` | `classifier` | `esp-agent-model`, `esp-agent-ranking`                                                 | `agent.classifier()`                                   |
+| `turns`      | `esp-agent-turns`      | `turns`      | `esp-agent-model`, `esp-agent-ranking`, `esp-agent-patterns`, `esp-agent-turns-macros` | `agent.conversation()`, `agent.conversation_builder()` |
+| `chunker`    | `esp-agent-chunker`    | `chunker`    | `esp-agent-model`                                                                      | `agent.chunker(config)`                                |
+
+1. Record the module, owning crate, feature, allowed dependencies and construction path. Add or
+   update the owning crate's `AGENTS.md` to define its responsibilities. A capability that fits
+   no layer, such as generative text, is a new `no_std` crate, never the facade, behind an
+   opt-in facade feature of the same name over an optional dependency that enables only the
+   crates it needs. The facade exposes it as a module of the same name in its own
+   `src/<feature>.rs`.
+2. Add a feature-gated factory method when construction uses the model or embedder. Delegate to
+   the direct constructor, preserve validation and return the concrete type without borrowing
+   the factory. Explain when no factory method applies, as with `ranking`. Gate the method with
+   `#[cfg(feature = "x")]` and `#[cfg_attr(docsrs, doc(cfg(feature = "x")))]` for the same
+   feature, and check the page with `just doc_docsrs`.
+3. Keep constructors and module paths public. Keep specialized types in their modules. Document
+   and test deliberate changes to the curated root exports.
+4. Extend feature and dependency tests, host packages, publish order, Clippy and documentation
+   recipes as applicable. Test the module enabled alone, disabled and combined. Verify factory
+   and direct construction agree.
+5. Extend the README, facade and module guides, feature tables and mdBook. Create every
+   component in their code examples through `Agent`. Where a factory method applies, follow
+   its example with a concrete direct constructor call in prose for advanced configuration.
 
 ## ESP notes
 
@@ -352,6 +382,7 @@ just fmt_check
 just clippy "-- -D warnings"
 just clippy_features "-- -D warnings"
 just doc
+just doc_docsrs
 just book
 just book_serve
 just test
@@ -415,6 +446,18 @@ passed or silently replace the repository command with a weaker check.
   public API or the firmware examples. Add a new page, and list it in
   `docs/src/SUMMARY.md`, when a feature has no page yet.
 - Run `just book` after editing `docs/` to confirm the website still builds.
+- Every code example in `docs/`, `README.md`, and the rustdoc of `esp-agent`
+  creates components through `Agent`, including excerpts included from tests and
+  examples. Keep layer constructors out of code blocks. After the factory example, show an
+  advanced constructor call in prose with its arguments, such as
+  `Corpus::<u16>::with_capacity(*agent.embedder(), n)`.
+- The only exception is documentation for firmware without the facade: "Depending on layers
+  directly" in `docs/src/crates.md`, and the READMEs and rustdoc of the layer crates.
+- Tests of a layer crate cannot use `Agent`. Keep the construction outside the anchor and show
+  the `Agent` setup on the page.
+- Every feature-gated item of the facade, including `Agent` methods and root exports, pairs
+  `#[cfg(feature = "x")]` with `#[cfg_attr(docsrs, doc(cfg(feature = "x")))]` for the same
+  feature.
 - Never show `path` dependencies on `esp-agent` crates in documentation: the
   READMEs, the `docs/` website, and rustdoc. Every dependency snippet imports
   the crates from crates.io with the current workspace version, such as

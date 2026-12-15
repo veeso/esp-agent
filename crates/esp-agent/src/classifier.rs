@@ -8,12 +8,12 @@
 //! A [`SemanticClassifier`] ranks labels you define by how close their example phrases are in
 //! meaning to a query. It needs no document store and no conversation. The same classifier
 //! sorts a message into a category or routes a request to diagnostics, a manual lookup, or
-//! device control:
+//! device control. [`Agent::classifier`](crate::Agent::classifier) creates it, as do the direct
+//! constructors [`SemanticClassifier::new`] and [`SemanticClassifier::with_limits`]. The
+//! classifier keeps its own copy of the embedder, so it outlives the agent:
 //!
 //! ```rust,ignore
-//! use esp_agent::classifier::SemanticClassifier;
-//! use esp_agent::model::Embedder;
-//! use esp_agent::ranking::Query;
+//! use esp_agent::{Agent, Query};
 //!
 //! #[derive(Clone, PartialEq, Eq)]
 //! enum Fault {
@@ -21,8 +21,8 @@
 //!     Electrical,
 //! }
 //!
-//! let embedder = Embedder::new(USEM);
-//! let mut classifier = SemanticClassifier::new(&embedder);
+//! let agent = Agent::new(USEM);
+//! let mut classifier = agent.classifier();
 //! classifier.add_examples(Fault::Mechanical, &["motor noise", "bearing vibration"])?;
 //! classifier.add_examples(Fault::Electrical, &["short circuit", "voltage drop"])?;
 //! let ranked = classifier.classify(Query::new("The bearing is making a strange noise"), 2)?;
@@ -43,11 +43,10 @@
 //! lexical or hybrid ranking can tell `E42` from `E43`:
 //!
 //! ```rust,ignore
-//! use esp_agent::classifier::SemanticClassifier;
-//! use esp_agent::ranking::{LexicalConfig, Query, Ranking};
+//! use esp_agent::ranking::LexicalConfig;
+//! use esp_agent::{Query, Ranking};
 //!
-//! let mut classifier =
-//!     SemanticClassifier::new(&embedder).with_lexical_index(LexicalConfig::default())?;
+//! let mut classifier = agent.classifier().with_lexical_index(LexicalConfig::default())?;
 //! classifier.add_examples(42_u16, &["water error E42"])?;
 //! classifier.add_examples(43_u16, &["motor error E43"])?;
 //! classifier.add_examples(0_u16, &["motor service manual"])?;

@@ -220,7 +220,7 @@ pub struct ClassifierReport {
 ///
 /// Panics when the examples do not fit the default limits of the classifier.
 #[must_use]
-pub fn fixture_classifier(embedder: &Embedder, ranking: Ranking) -> SemanticClassifier<'_, u16> {
+pub fn fixture_classifier(embedder: &Embedder, ranking: Ranking) -> SemanticClassifier<u16> {
     let mut classifier = SemanticClassifier::new(embedder);
     if ranking.needs_lexical_index() {
         classifier = classifier

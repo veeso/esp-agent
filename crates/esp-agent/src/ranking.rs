@@ -5,6 +5,10 @@
 //! [`Query`] that those features take, so enabling `ranking` alone gives firmware the query
 //! and the [`Ranking`] to rank its own candidates.
 //!
+//! The [`Query`] and the [`Ranking`] are also exported at the crate root. This module has no
+//! factory method on the [`Agent`](crate::Agent), because it holds only types that the
+//! components and the queries use.
+//!
 //! # One query per request
 //!
 //! A [`Query`] borrows the text of one request and carries a [`Ranking`], a filter, and a hint.

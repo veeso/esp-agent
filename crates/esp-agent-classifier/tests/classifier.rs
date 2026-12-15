@@ -20,8 +20,8 @@ static TINY_2D: Model = model!("../esp-agent-model/tests/fixtures/tiny-2d");
 #[test]
 fn constructors_can_build_classifiers_in_constants() {
     static EMBEDDER: Embedder = Embedder::new(TINY_2D);
-    const DEFAULT: SemanticClassifier<'static, u16> = SemanticClassifier::new(&EMBEDDER);
-    const LIMITED: SemanticClassifier<'static, u16> =
+    const DEFAULT: SemanticClassifier<u16> = SemanticClassifier::new(&EMBEDDER);
+    const LIMITED: SemanticClassifier<u16> =
         SemanticClassifier::with_limits(&EMBEDDER, ClassifierLimits::DEFAULT);
     assert!(DEFAULT.classify(Query::new("hello"), 1).unwrap().is_empty());
     assert!(LIMITED.classify(Query::new("hello"), 1).unwrap().is_empty());
@@ -92,7 +92,7 @@ fn semantic_query_heap_does_not_grow_with_examples_per_label() {
         semantic: None,
         lexical: None,
     };
-    let peaks = |classifier: &SemanticClassifier<'_, &str>| {
+    let peaks = |classifier: &SemanticClassifier<&str>| {
         let classify = peak_heap_during(|| {
             let results = classifier.classify(Query::new("hello"), 1).unwrap();
             assert_eq!(results, [expected]);
@@ -313,14 +313,17 @@ fn empty_label_sets_and_zero_k_return_no_results() {
 }
 
 #[test]
-fn similarity_compares_two_texts_through_the_model() {
-    let embedder = Embedder::new(TINY_2D);
-    let classifier = SemanticClassifier::<&str>::new(&embedder);
+fn classifier_keeps_the_settings_it_was_built_with() {
+    let mut embedder = Embedder::new(TINY_2D);
+    embedder.config_mut().max_length = 1;
+    let mut classifier = SemanticClassifier::new(&embedder);
+    embedder.config_mut().max_length = 0;
+    classifier.add_examples("greeting", &["hello fox"]).unwrap();
 
-    assert_eq!(classifier.similarity("fox", "fox"), 1.0);
-    assert_close(classifier.similarity("hello", "fox"), FRAC_1_SQRT_2);
-    assert_close(classifier.similarity("hello", "world"), 0.0);
-    assert_eq!(classifier.similarity("hotdog", "hello"), 0.0);
+    assert_eq!(classifier.similarity("hello fox", "hello"), 1.0);
+    assert_eq!(classifier.similarity("hello fox", "world"), 0.0);
+    let ranked = classifier.classify(Query::new("hello"), 1).unwrap();
+    assert_eq!(ranked[0].score, 1.0);
 }
 
 #[test]
@@ -480,7 +483,7 @@ fn example_index_counts_the_examples_of_the_label_in_the_order_they_were_added()
     assert_eq!((ranked[0].semantic, ranked[0].lexical), (None, None));
 }
 
-fn three_labels(embedder: &Embedder) -> SemanticClassifier<'_, char> {
+fn three_labels(embedder: &Embedder) -> SemanticClassifier<char> {
     let mut classifier = SemanticClassifier::new(embedder);
     classifier.add_examples('A', &["hello"]).unwrap();
     classifier.add_examples('B', &["world"]).unwrap();
@@ -517,7 +520,7 @@ fn hinted_labels_rank_first_without_widening_the_filter() {
     assert_eq!(labels(&classifier.classify(query, 1).unwrap()), ['B']);
 }
 
-fn lexical_classifier(embedder: &Embedder) -> SemanticClassifier<'_, char> {
+fn lexical_classifier(embedder: &Embedder) -> SemanticClassifier<char> {
     let mut classifier = SemanticClassifier::new(embedder)
         .with_lexical_index(LexicalConfig::default())
         .unwrap();
