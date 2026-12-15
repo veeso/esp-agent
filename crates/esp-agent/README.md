@@ -60,28 +60,28 @@ other setting. Add `"turns"` to `features` to also hold conversations.
 
 ```toml
 [dependencies]
-esp-agent = { version = "0.8", features = ["int8"] }
+esp-agent = { version = "0.9", features = ["int8"] }
 ```
 
 To embed text only with µSEM, leave search out and keep the `int8` feature.
 
 ```toml
 [dependencies]
-esp-agent = { version = "0.8", default-features = false, features = ["int8"] }
+esp-agent = { version = "0.9", default-features = false, features = ["int8"] }
 ```
 
 To classify text or route requests without search, add the `classifier` feature.
 
 ```toml
 [dependencies]
-esp-agent = { version = "0.8", default-features = false, features = ["classifier", "int8"] }
+esp-agent = { version = "0.9", default-features = false, features = ["classifier", "int8"] }
 ```
 
 To recognize commands without search, add the `turns` feature.
 
 ```toml
 [dependencies]
-esp-agent = { version = "0.8", default-features = false, features = ["int8", "turns"] }
+esp-agent = { version = "0.9", default-features = false, features = ["int8", "turns"] }
 ```
 
 The `f16` and `int8` features store a model's table in fewer bytes. Name the
@@ -89,7 +89,7 @@ The `f16` and `int8` features store a model's table in fewer bytes. Name the
 
 ```toml
 [dependencies]
-esp-agent = { version = "0.8", features = ["f16", "int8"] }
+esp-agent = { version = "0.9", features = ["f16", "int8"] }
 ```
 
 The [configuration guide](https://esp-agent.veeso.dev/crates.html#choosing-a-configuration)

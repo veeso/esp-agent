@@ -50,7 +50,7 @@ lists the other settings.
 
 ```toml
 [dependencies]
-esp-agent = { version = "0.8", features = ["int8"] }
+esp-agent = { version = "0.9", features = ["int8"] }
 ```
 
 [Download a model](models.md#download-a-model) into `model/` in your firmware

@@ -87,7 +87,7 @@ static USEM: Model = model!("model", encoding = "int8-row");
 ```
 
 The µSEM models need that encoding and the `int8` feature of the crate:
-`esp-agent = { version = "0.8", features = ["int8"] }`. Without the encoding the
+`esp-agent = { version = "0.9", features = ["int8"] }`. Without the encoding the
 table takes four times the flash. The general-purpose and medical models use
 plain `model!("model")`.
 

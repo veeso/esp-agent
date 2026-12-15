@@ -2,6 +2,65 @@
 
 All notable changes to this project are documented in this file.
 
+## 0.9.0
+
+Released on 2026-12-15
+
+### Breaking changes
+
+- **search:** combine exact technical terms with semantic search (#126)
+
+> Agent::search returns Result<Vec<TextHit>, SearchError>. Hit and TextHit gain the semantic and lexical component fields.
+
+- **ranking:** share one ranking query across search, classification, and turns (#129)
+
+> Knowledge<T> is renamed Corpus<T>, which searches its own
+> texts with Corpus::search(query, top_k) and Corpus::search_into; Agent,
+> AgentError, and SearchQuery are removed, and context_hits is replaced by
+> search_into. Index, Hit, Component, LexicalIndex, LexicalConfig,
+> LexicalScratch, SearchStrategy, FusionConfig, and SearchError move to
+> esp-agent-ranking (esp-agent-retrieval and esp_agent::search still re-export
+> them); SearchError gains UnsupportedRanking and MismatchedLexicalIndex.
+
+- **esp-agent:** add the Agent factory for independent components (#130)
+
+> SemanticClassifier no longer has a lifetime parameter. Write
+> SemanticClassifier<K> instead of SemanticClassifier<'_, K>.
+
+### Added
+
+- Breaking: **search:** combine exact technical terms with semantic search (#126)
+
+> A knowledge store can now keep an optional BM25 lexical index that keeps error codes, numbers, and units whole. Search queries choose a semantic, lexical, or hybrid strategy; hybrid search fuses bounded candidate pools by weighted score or reciprocal rank, applies strict filters to both branches, breaks ties by insertion order, and reports each branch's rank and score on every hit. Semantic search stays the default, and the baseline report compares quality, heap, flash, and latency of every strategy.
+
+- Breaking: **ranking:** share one ranking query across search, classification, and turns (#129)
+
+> A new esp-agent-ranking crate holds the vector and BM25 indexes, candidate
+> selection, fusion, filters, and hints. Corpus search, label classification,
+> and command turns each take the same Query, which borrows the input, ranks by
+> meaning unless firmware picks another Ranking, excludes candidates with a
+> strict filter, and orders equal evidence with a soft hint. Configuration
+> errors are reported before any scoring or state change. Classifiers and
+> command handlers can keep optional BM25 postings, and indexed handlers swap
+> vocabulary and postings together or keep the previous pair. The facade exposes
+> the crate as esp_agent::ranking behind a ranking feature that search,
+> classifier, and turns enable. The baseline report compares accuracy, wrong
+> actions against abstentions, memory, latency, and flash for each ranking.
+
+- Breaking: **esp-agent:** add the Agent factory for independent components (#130)
+
+> Agent holds one configured model and creates corpora, classifiers,
+> conversations, and chunkers through the constructors of their layers. Each
+> method exists only with the feature of its capability, and embedding needs no
+> feature. Direct constructors stay public and return the same types.
+>
+> The crate root now exports Agent, Model, EmbedderConfig, and model!, plus Query
+> and Ranking with the ranking feature. Embedder gains similarity, which the
+> classifier delegates to.
+>
+> A classifier now owns a copy of its embedder. An empty one takes 184 bytes on
+> 32-bit chips instead of 120. The model data stays shared.
+
 ## 0.8.0
 
 Released on 2026-12-14

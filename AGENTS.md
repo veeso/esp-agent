@@ -461,7 +461,7 @@ passed or silently replace the repository command with a weaker check.
 - Never show `path` dependencies on `esp-agent` crates in documentation: the
   READMEs, the `docs/` website, and rustdoc. Every dependency snippet imports
   the crates from crates.io with the current workspace version, such as
-  `esp-agent = "0.8"` or `esp-agent = { version = "0.8", default-features =
+  `esp-agent = "0.9"` or `esp-agent = { version = "0.9", default-features =
   false }`, and keep it equal to `workspace.package.version` when that changes.
   Never write prose that assumes a checkout next to the firmware crate.
 - Write task-oriented documentation with runnable examples.
