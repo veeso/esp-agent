@@ -8,7 +8,7 @@ Turns are behind the `turns` [feature flag](crates.md#feature-flags) of
 
 ```toml
 [dependencies]
-esp-agent = { version = "0.8", features = ["int8", "turns"] }
+esp-agent = { version = "0.9", features = ["int8", "turns"] }
 ```
 
 A firmware that only recognizes commands, like the
@@ -16,7 +16,7 @@ A firmware that only recognizes commands, like the
 
 ```toml
 [dependencies]
-esp-agent = { version = "0.8", default-features = false, features = ["int8", "turns"] }
+esp-agent = { version = "0.9", default-features = false, features = ["int8", "turns"] }
 ```
 
 ## What it is good for

@@ -16,7 +16,7 @@ of `esp-agent`. Enable `int8` for the µSEM model used below.
 
 ```toml
 [dependencies]
-esp-agent = { version = "0.8", default-features = false, features = ["classifier", "int8"] }
+esp-agent = { version = "0.9", default-features = false, features = ["classifier", "int8"] }
 ```
 
 ## Classify a technical fault

@@ -19,8 +19,8 @@ flags are required.
 
 ```toml
 [dependencies]
-esp-agent-model = "0.8"
-esp-agent-chunker = "0.8"
+esp-agent-model = "0.9"
+esp-agent-chunker = "0.9"
 ```
 
 ```rust

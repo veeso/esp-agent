@@ -15,7 +15,7 @@ Enable `int8` for the µSEM model used below.
 
 ```toml
 [dependencies]
-esp-agent = { version = "0.8", features = ["int8"] }
+esp-agent = { version = "0.9", features = ["int8"] }
 ```
 
 ## One query for every request

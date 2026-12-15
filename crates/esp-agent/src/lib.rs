@@ -69,7 +69,7 @@
 //! `[dependencies]`.
 //!
 //! ```toml
-//! esp-agent = { version = "0.8", default-features = false, features = ["classifier", "int8"] }
+//! esp-agent = { version = "0.9", default-features = false, features = ["classifier", "int8"] }
 //! ```
 //!
 //! | Configuration   | Default features | Additional features                      | Exposes                                                |

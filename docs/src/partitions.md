@@ -46,7 +46,7 @@ It only needs the matching [feature](crates.md#table-encodings):
 
 ```toml
 [dependencies]
-esp-agent = { version = "0.8", features = ["int8"] }
+esp-agent = { version = "0.9", features = ["int8"] }
 ```
 
 ## Add a partition

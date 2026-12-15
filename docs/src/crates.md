@@ -92,20 +92,20 @@ feature is off is not compiled, and neither is its factory method. Pick the sett
 
 | Configuration   | Cargo setting                                                                          | Exposes                        |
 | --------------- | -------------------------------------------------------------------------------------- | ------------------------------ |
-| default         | `esp-agent = "0.8"`                                                                    | model, ranking, and search     |
-| minimal         | `esp-agent = { version = "0.8", default-features = false }`                            | model                          |
-| ranking only    | `esp-agent = { version = "0.8", default-features = false, features = ["ranking"] }`    | model and ranking              |
-| turns only      | `esp-agent = { version = "0.8", default-features = false, features = ["turns"] }`      | model, ranking, and turns      |
-| chunker only    | `esp-agent = { version = "0.8", default-features = false, features = ["chunker"] }`    | model and chunker              |
-| classifier only | `esp-agent = { version = "0.8", default-features = false, features = ["classifier"] }` | model, ranking, and classifier |
-| combined        | `esp-agent = { version = "0.8", features = ["chunker", "classifier", "turns"] }`       | every module                   |
+| default         | `esp-agent = "0.9"`                                                                    | model, ranking, and search     |
+| minimal         | `esp-agent = { version = "0.9", default-features = false }`                            | model                          |
+| ranking only    | `esp-agent = { version = "0.9", default-features = false, features = ["ranking"] }`    | model and ranking              |
+| turns only      | `esp-agent = { version = "0.9", default-features = false, features = ["turns"] }`      | model, ranking, and turns      |
+| chunker only    | `esp-agent = { version = "0.9", default-features = false, features = ["chunker"] }`    | model and chunker              |
+| classifier only | `esp-agent = { version = "0.9", default-features = false, features = ["classifier"] }` | model, ranking, and classifier |
+| combined        | `esp-agent = { version = "0.9", features = ["chunker", "classifier", "turns"] }`       | every module                   |
 
 The [home assistant](turns.md#example-with-the-home-assistant) leaves search out
 and enables `int8` for its µSEM model.
 
 ```toml
 [dependencies]
-esp-agent = { version = "0.8", default-features = false, features = ["int8", "turns"] }
+esp-agent = { version = "0.9", default-features = false, features = ["int8", "turns"] }
 ```
 
 ## Table encodings
@@ -117,7 +117,7 @@ table of 8-bit codes:
 
 ```toml
 [dependencies]
-esp-agent = { version = "0.8", default-features = false, features = ["int8"] }
+esp-agent = { version = "0.9", default-features = false, features = ["int8"] }
 ```
 
 `model!` quantizes the table while the firmware compiles:
@@ -166,8 +166,8 @@ instead for an F16 table.
 
 ```toml
 [dependencies]
-esp-agent-model = { version = "0.8", features = ["int8"] }
-esp-agent-turns = "0.8"
+esp-agent-model = { version = "0.9", features = ["int8"] }
+esp-agent-turns = "0.9"
 ```
 
 ```rust

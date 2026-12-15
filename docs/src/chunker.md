@@ -15,7 +15,7 @@ Chunking is behind the `chunker` [feature flag](crates.md#feature-flags) of
 
 ```toml
 [dependencies]
-esp-agent = { version = "0.8", default-features = false, features = ["chunker", "int8"] }
+esp-agent = { version = "0.9", default-features = false, features = ["chunker", "int8"] }
 ```
 
 The example below also indexes the passages, so it adds `search`.
