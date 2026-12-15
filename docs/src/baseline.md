@@ -596,6 +596,103 @@ Compiler: rustc 1.100.1 (20ddd0171 2026-11-25)
 | tokenize/normalize/ascii          |   2.12 µs |     2.10 µs to 2.14 µs |
 | tokenize/normalize/cjk            |   1.49 µs |     1.47 µs to 1.50 µs |
 
+## Hybrid search
+
+Hybrid search combines the BM25 lexical index with semantic ranking. The
+lexical index is optional and `Semantic` stays the default strategy. The quality,
+RAM and latency results below come from an Apple M4 Max running macOS
+(arm64) with Rust 1.100. Measure latency on your chip for firmware budgets.
+
+### Quality
+
+Each strategy runs the twelve baseline search cases and four exact-term cases
+from `crates/esp-agent-bench/src/exact_terms.rs`. The exact-term corpus holds
+three error codes with conflicting causes, two pins that differ by one digit, and
+a vibration limit in mm/s. Its cases query by code, by pin, and by a paraphrase
+("The engine is getting too hot").
+
+For `NoMatch`, lexical search passes only when it returns no hits. Both hybrid
+strategies pass when there are no hits or the leading hit's cosine similarity
+is below 0.20. A missing semantic component counts as zero. The threshold
+applies to cosine similarity because even the highest possible reciprocal
+rank score with `k = 60` is only 2/61.
+
+| Model                           | Strategy            | Baseline passed | Exact terms passed |
+| ------------------------------- | ------------------- | --------------: | -----------------: |
+| `usem-500k-en`                  | semantic            |        10 of 12 |             3 of 4 |
+| `usem-500k-en`                  | lexical             |         9 of 12 |             3 of 4 |
+| `usem-500k-en`                  | hybrid-weighted-0.7 |        11 of 12 |             4 of 4 |
+| `usem-500k-en`                  | hybrid-rrf-60       |         8 of 12 |             3 of 4 |
+| `usem-1m-en`                    | semantic            |        11 of 12 |             3 of 4 |
+| `usem-1m-en`                    | lexical             |         9 of 12 |             3 of 4 |
+| `usem-1m-en`                    | hybrid-weighted-0.7 |        12 of 12 |             4 of 4 |
+| `usem-1m-en`                    | hybrid-rrf-60       |         9 of 12 |             3 of 4 |
+| `potion-base-2M`                | semantic            |        10 of 12 |             3 of 4 |
+| `potion-base-2M`                | lexical             |         9 of 12 |             3 of 4 |
+| `potion-base-2M`                | hybrid-weighted-0.7 |        11 of 12 |             4 of 4 |
+| `potion-base-2M`                | hybrid-rrf-60       |         9 of 12 |             3 of 4 |
+| `pubmedbert-base-embeddings-2M` | semantic            |         7 of 12 |             0 of 4 |
+| `pubmedbert-base-embeddings-2M` | lexical             |         9 of 12 |             3 of 4 |
+| `pubmedbert-base-embeddings-2M` | hybrid-weighted-0.7 |         8 of 12 |             3 of 4 |
+| `pubmedbert-base-embeddings-2M` | hybrid-rrf-60       |         7 of 12 |             2 of 4 |
+| `potion-base-4M`                | semantic            |        12 of 12 |             3 of 4 |
+| `potion-base-4M`                | lexical             |         9 of 12 |             3 of 4 |
+| `potion-base-4M`                | hybrid-weighted-0.7 |        12 of 12 |             4 of 4 |
+| `potion-base-4M`                | hybrid-rrf-60       |         9 of 12 |             2 of 4 |
+
+Weighted fusion with a semantic weight of 0.7 passes every exact-term case with
+four of the five models. Reciprocal rank fusion with `k = 60` passes fewer cases
+than semantic search on the baseline, because the ranks of a small corpus
+carry little information. Lexical search alone misses the paraphrase, as expected.
+The pubmedbert model, which ranks the exact-term cases worst on its own,
+gains from 0 to 3 of 4 with weighted fusion.
+
+### Flash
+
+On the ESP32-S3, the `hybrid` feature adds **13,248 bytes** to the
+`semantic-search` image, increasing its size from 858,640 to 871,888 bytes.
+Reproduce it with `just size_hybrid_s3`.
+
+### RAM
+
+The lexical index lives on the heap next to the vectors and grows with the store.
+`LexicalIndex::heap_size` reports it, here for `usem-500k-en` (64 dimensions):
+
+| Texts | Terms | Lexical index (bytes) | Vectors (bytes) | Lexical scratch (bytes) |
+| ----: | ----: | --------------------: | --------------: | ----------------------: |
+|     8 |    73 |                  7897 |            2048 |                     490 |
+|  1024 |  1092 |                220282 |          262144 |                    6025 |
+|  4096 |  4164 |                883834 |         1048576 |                   18697 |
+
+The corpus builder reuses most words. Manuals with more distinct terms cost
+more per text. The last column estimates [lexical scratch](search.md#size-the-lexical-index)
+for the default 32 candidates and top 3 hits. It counts four bytes per entry,
+one bit per term rounded up to whole bytes, and two pools of 28 bytes per slot
+with at most one slot per entry in each pool. It excludes spare capacity,
+allocator overhead, embedding scratch and the hit list.
+
+### Latency
+
+Each column shows the mean time per search with warm buffers, top 3 hits,
+`usem-500k-en` and the default candidate limit. Weighted fusion uses a semantic
+weight of 0.7 and reciprocal rank fusion (RRF) uses `k = 60`.
+
+| Texts |  Semantic |  Lexical |  Weighted |       RRF |
+| ----: | --------: | -------: | --------: | --------: |
+|     8 |   5.38 µs |  1.01 µs |   6.50 µs |   6.49 µs |
+|  1024 |  87.24 µs |  7.11 µs |  97.82 µs |  97.66 µs |
+|  4096 | 331.45 µs | 22.37 µs | 351.21 µs | 348.75 µs |
+
+Lexical search skips embedding. Both hybrid strategies took about 6% longer
+than semantic search at 4096 texts on this host. To reproduce the results, run
+the benchmarks and read the means for `agent_search_reused`,
+`agent_search_lexical`, `agent_search_hybrid` and `agent_search_rrf` in order.
+
+```sh
+just bench search
+just baseline_report
+```
+
 ## Board measurements
 
 The `baseline` firmware runs the same cases once at boot and prints a Markdown

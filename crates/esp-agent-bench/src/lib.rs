@@ -17,6 +17,7 @@ pub mod baseline;
 pub mod console;
 #[path = "../../../examples/common/src/corpus.rs"]
 pub mod corpus;
+pub mod exact_terms;
 #[doc(hidden)]
 #[expect(
     clippy::new_without_default,

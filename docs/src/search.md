@@ -40,13 +40,15 @@ for hit in knowledge.index().search(&query, 3) {
 ```
 
 `Agent::search` does that lookup for you. It takes a `SearchQuery` with the
-text and the number of hits, embeds the text using the store's embedder, and
-returns `TextHit` values with the `score`, `index`, `text`, and `payload`.
+text and the number of hits. It returns `TextHit` values with the `score`,
+`index`, `text`, and `payload`.
+Semantic and hybrid searches use the store's embedder for the query. Lexical
+search skips query embedding.
 
 ```rust
 use esp_agent::search::SearchQuery;
 
-for hit in agent.search(SearchQuery::new("What does a watchdog reset mean?", 3)) {
+for hit in agent.search(SearchQuery::new("What does a watchdog reset mean?", 3)).expect("a semantic search cannot fail") {
     // hit.score, hit.text, hit.payload
 }
 ```
@@ -66,8 +68,9 @@ constraints and buffers, and each one is optional.
 
 ### Reuse buffers
 
-Keep a `Scratch` for the embedding buffers and a `Vec::with_capacity(k)` for
-the hits, and pass them as `scratch` and `context_hits`. The search reserves
+Pass a `Vec::with_capacity(k)` as `context_hits` for the hits. For semantic
+and hybrid searches, pass a warm `Scratch` as `scratch`. For lexical and hybrid
+searches, pass a warm `LexicalScratch` as `lexical_scratch`. Semantic search reserves
 `k.min(knowledge.len())` slots before filtering, even if fewer entries qualify.
 It fills the hits vector and returns an empty one. `Index::search_into` fills
 the hits vector when you already have a query vector. Calls reuse the buffers and allocate only
@@ -87,7 +90,7 @@ agent.search(
     SearchQuery::new("What does a watchdog reset mean?", 3)
         .scratch(&mut scratch)
         .context_hits(&mut hits),
-);
+).expect("a semantic search cannot fail");
 ```
 
 ### Strict filters
@@ -128,6 +131,85 @@ a chapter with no passages returns no hits.
 {{#include ../../crates/esp-agent/tests/chunker.rs:chapter_filter}}
 ```
 
+### Hybrid search
+
+An embedding model can rank error `E43` above `E42` for a question about
+`E42`, because it represents codes poorly. A lexical index finds the exact
+terms instead: it keeps codes, numbers, and units whole, so `E42`, `3.3V`, and
+`7mm` are single terms, and it scores them with BM25 after lowercasing. Hybrid
+search combines both rankings. The lexical index is optional. Build the store
+with `with_lexical_index`, then choose a strategy on the query.
+
+Start with `Agent`, `Knowledge`, `SearchQuery`, `Embedder`, and the `USEM` model
+from the [quick start](index.md). Add the strategy imports below to look up
+`E42` and rank the E42 passage first.
+
+```rust
+{{#include ../../crates/esp-agent/tests/default_model.rs:hybrid_lookup}}
+```
+
+`with_strategy` takes one of three strategies:
+
+- `Semantic` is the default. It ranks by cosine similarity exactly as in
+  [Ranking rules](#ranking-rules), and needs no lexical index.
+- `Lexical` ranks by the BM25 score of the terms the query shares with the
+  texts. It never embeds the query, so a paraphrase with no shared words finds
+  nothing.
+- `Hybrid` fuses both rankings with a `FusionConfig`. `Weighted { semantic_weight }`
+  adds the cosine similarity, weighted by `semantic_weight`, to the BM25 score divided by the
+  best BM25 score among the lexical candidates, weighted by the rest. The weight must be finite and between 0
+  and 1, or the search returns `SearchError::InvalidWeight`. Start with `0.7`.
+  `ReciprocalRank { k }` adds `1 / (k + rank)` for each branch that kept the entry. It needs no
+  common scale for the scores, so use it when they are not comparable, and start with `k = 60`.
+
+A `Lexical` or `Hybrid` search on a store without a lexical index returns
+`SearchError::MissingLexicalIndex`.
+
+Each branch keeps a bounded pool of candidates: the best `max(top_k, candidates)`
+entries, never more than the store holds, where `candidates` is the field of
+`LexicalConfig` and defaults to 32. The semantic pool holds entries with a cosine
+similarity above zero, and the lexical pool holds entries with a BM25 score above
+zero. An entry that is in neither pool is never a hit, and a paraphrase with few
+shared words stays eligible through the semantic pool. The filter runs once per
+entry before either pool is built, so neither branch can return an entry it
+rejects. The hint orders the fused result and never changes the pools. Hits come
+back hinted first, then by descending score, then by insertion order, so repeated
+searches return the same order and evidence.
+
+Each hit carries `semantic` and `lexical` fields. A field is `Some(Component { rank, score })`
+when the entry was in that branch's pool, with the rank starting at one, and `None`
+otherwise. The `score` of a hit is the fused score for `Hybrid` and the BM25 score for
+`Lexical`. A `Semantic` search leaves both fields empty.
+
+Keep a `LexicalScratch` and pass it as `lexical_scratch`
+to reuse its buffers. Warm it with the largest pool you need. With warm buffers and a
+`context_hits` that has room for `top_k` hits, a lexical or hybrid search does
+not allocate.
+
+#### Size the lexical index
+
+The index has no hard cap. It grows with the store, like the vector index, and
+every `insert` feeds it. Load the corpus, then read the heap it holds:
+
+```rust
+{{#include ../../crates/esp-agent/tests/default_model.rs:hybrid_size}}
+```
+
+`heap_size` adds up the term strings, the posting lists, and the lengths of the
+entries. `LexicalIndex::terms` counts the distinct terms. Budget the following
+buffers in `LexicalScratch` for lexical and hybrid searches.
+
+- Four bytes per entry for BM25 scores.
+- One bit per distinct indexed term, rounded up to whole bytes, to ignore
+  repeated query terms.
+- Two pools of 28 bytes per candidate slot, each sized to
+  `min(entry_count, max(top_k, candidates))`. With the default limit and
+  `top_k` at most 32, the pools together need at most 1,792 bytes.
+
+These figures exclude spare capacity and allocator overhead. The
+[baseline](baseline.md#hybrid-search) reports the measured heap, flash,
+latency, and quality for the reference corpora.
+
 ## Example with the semantic search console
 
 The example embeds `usem-500k-en` and searches this corpus.
@@ -139,6 +221,7 @@ The example embeds `usem-500k-en` and searches this corpus.
 At startup it embeds each sentence once and builds the agent.
 
 ```rust
+{{#include ../../examples/semantic-search/src/main.rs:search_store}}
 {{#include ../../examples/semantic-search/src/main.rs:search_setup}}
 ```
 

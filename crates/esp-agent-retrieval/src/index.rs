@@ -1,17 +1,61 @@
 //! A brute-force in-memory vector index with a payload per entry.
 
 use alloc::vec::Vec;
+use core::cell::Cell;
 use core::cmp::Ordering;
+
+/// The rank and score one branch of a lexical or hybrid search gave an entry.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Component {
+    /// Position of the entry among the candidates of the branch, starting at one.
+    pub rank: usize,
+    /// The score of the branch: cosine similarity for the semantic branch and BM25 for the
+    /// lexical branch.
+    pub score: f32,
+}
 
 /// A stored vector with its payload, found by [`Index::search`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Hit<'a, T> {
     /// Cosine similarity between the query and the stored vector.
+    ///
+    /// A hybrid search reports the fused score and a lexical search the BM25 score.
     pub score: f32,
     /// Insertion position of the entry, starting at zero.
     pub index: usize,
     /// The payload stored with the vector.
     pub payload: &'a T,
+    /// The semantic branch of a hybrid search, when the entry was among its candidates.
+    ///
+    /// `None` for [`Index::search`] and for semantic and lexical queries.
+    pub semantic: Option<Component>,
+    /// The lexical branch of a lexical or hybrid search, when the entry was among its
+    /// candidates.
+    ///
+    /// `None` for [`Index::search`] and for semantic queries.
+    pub lexical: Option<Component>,
+}
+
+/// A query vector with the norms that scoring every entry needs.
+#[derive(Debug)]
+pub(crate) struct CosineQuery<'q> {
+    vector: &'q [f32],
+    squared_norm: f32,
+    norm: f32,
+    /// The norm in `f64`, computed the first time a squared norm under- or overflows.
+    wide_norm: Cell<Option<f64>>,
+}
+
+impl<'q> CosineQuery<'q> {
+    pub(crate) fn new(vector: &'q [f32]) -> Self {
+        let squared_norm = dot(vector, vector);
+        Self {
+            vector,
+            squared_norm,
+            norm: libm::sqrtf(squared_norm),
+            wide_norm: Cell::new(None),
+        }
+    }
 }
 
 /// Stores vectors with a payload each and returns the ones closest to a query.
@@ -144,35 +188,18 @@ impl<T> Index<T> {
         // hint decision without extra storage or calling the predicate during sorting.
         let mut ordinary = 0;
 
-        let query_squared_norm = dot(query, query);
-        let query_norm = libm::sqrtf(query_squared_norm);
-        let mut wide_query_norm = None;
+        let query = CosineQuery::new(query);
         let mut heapified = false;
         for (index, payload) in self.payloads.iter().enumerate() {
             if !eligible(payload) {
                 continue;
             }
-            let row = self.row(index);
-            let row_squared_norm = dot(row, row);
-            let score = if query_squared_norm.is_normal() && row_squared_norm.is_normal() {
-                normalized_dot(query, row, query_norm * libm::sqrtf(row_squared_norm))
-            } else {
-                // Squared norms can underflow or overflow in f32.
-                let query_norm =
-                    *wide_query_norm.get_or_insert_with(|| libm::sqrt(wide_dot(query, query)));
-                let denominator = query_norm * libm::sqrt(wide_dot(row, row));
-                if denominator == 0.0 {
-                    0.0
-                } else {
-                    (wide_dot(query, row) / denominator) as f32
-                }
-            };
-            // Canonicalize signed zero so equally close candidates tie.
-            let score = score + 0.0;
             let hit = Hit {
-                score,
+                score: self.cosine(&query, index),
                 index,
                 payload,
+                semantic: None,
+                lexical: None,
             };
             let hinted = preferred(payload);
             if hits.len() < limit {
@@ -193,7 +220,7 @@ impl<T> Index<T> {
             let heap = &mut hits[..heap_len];
             if !heapified {
                 for root in (0..heap_len / 2).rev() {
-                    sift_down(heap, root);
+                    sift_down(heap, root, rank);
                 }
                 heapified = true;
             }
@@ -202,17 +229,54 @@ impl<T> Index<T> {
                 ordinary -= 1;
                 heap.swap(0, ordinary);
                 heap[ordinary] = hit;
-                sift_down(&mut heap[..ordinary], 0);
+                sift_down(&mut heap[..ordinary], 0, rank);
                 // Once the last ordinary hit leaves, the preferred group takes over.
                 heapified = ordinary > 0;
             } else if rank(&hit, &heap[0]).is_lt() {
                 heap[0] = hit;
-                sift_down(heap, 0);
+                sift_down(heap, 0, rank);
             }
         }
         hits[..ordinary].sort_unstable_by(rank);
         hits[ordinary..].sort_unstable_by(rank);
         hits.rotate_left(ordinary);
+    }
+
+    /// Returns the payload of entry `index`.
+    pub(crate) fn payload(&self, index: usize) -> &T {
+        &self.payloads[index]
+    }
+
+    /// Returns the cosine similarity between `query` and entry `index`.
+    pub(crate) fn cosine(&self, query: &CosineQuery<'_>, index: usize) -> f32 {
+        debug_assert_eq!(query.vector.len(), self.dim);
+        let row = self.row(index);
+        let row_squared_norm = dot(row, row);
+        let score = if query.squared_norm.is_normal() && row_squared_norm.is_normal() {
+            normalized_dot(
+                query.vector,
+                row,
+                query.norm * libm::sqrtf(row_squared_norm),
+            )
+        } else {
+            // Squared norms can underflow or overflow in f32.
+            let query_norm = match query.wide_norm.get() {
+                Some(norm) => norm,
+                None => {
+                    let norm = libm::sqrt(wide_dot(query.vector, query.vector));
+                    query.wide_norm.set(Some(norm));
+                    norm
+                }
+            };
+            let denominator = query_norm * libm::sqrt(wide_dot(row, row));
+            if denominator == 0.0 {
+                0.0
+            } else {
+                (wide_dot(query.vector, row) / denominator) as f32
+            }
+        };
+        // Canonicalize signed zero so equally close candidates tie.
+        score + 0.0
     }
 
     /// Returns the vector of entry `index`.
@@ -229,7 +293,7 @@ fn rank<T>(a: &Hit<'_, T>, b: &Hit<'_, T>) -> Ordering {
 }
 
 /// Restores a worst-first heap after replacing its root.
-fn sift_down<T>(hits: &mut [Hit<'_, T>], mut root: usize) {
+pub(crate) fn sift_down<T>(hits: &mut [T], mut root: usize, rank: impl Fn(&T, &T) -> Ordering) {
     while root < hits.len() / 2 {
         let mut child = 2 * root + 1;
         if child + 1 < hits.len() && rank(&hits[child + 1], &hits[child]).is_gt() {

@@ -122,11 +122,13 @@ fn answer<'a>(
     hits: &mut Vec<Hit<'a, ()>>,
 ) {
     let start = Instant::now();
-    agent.search(
-        SearchQuery::new(query, TOP_K)
-            .scratch(scratch)
-            .context_hits(hits),
-    );
+    agent
+        .search(
+            SearchQuery::new(query, TOP_K)
+                .scratch(scratch)
+                .context_hits(hits),
+        )
+        .expect("a semantic search cannot fail");
     let total_us = start.elapsed().as_micros();
 
     println!("{total_us} us");

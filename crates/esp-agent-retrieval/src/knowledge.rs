@@ -3,6 +3,7 @@
 use esp_agent_model::Embedder;
 
 use crate::index::Index;
+use crate::lexical::{LexicalConfig, LexicalIndex};
 use crate::retriever::Retriever;
 
 /// Stores texts with a payload each, to be shared by any number of agents.
@@ -14,6 +15,11 @@ use crate::retriever::Retriever;
 ///
 /// The embedder is read-only: changing its configuration after inserting texts would mix
 /// vectors built with different settings.
+///
+/// A store can also keep a [`LexicalIndex`], enabled with
+/// [`with_lexical_index`](Self::with_lexical_index), so queries can match exact terms such as
+/// error codes. The index is optional because it costs heap: it grows with the store and
+/// [`LexicalIndex::heap_size`] reports how much it holds.
 #[derive(Debug, Clone)]
 pub struct Knowledge<T> {
     retriever: Retriever<T>,
@@ -34,6 +40,22 @@ impl<T> Knowledge<T> {
         Self {
             retriever: Retriever::with_capacity(embedder, capacity),
         }
+    }
+
+    /// Keeps a lexical index next to the vectors, so lexical and hybrid searches work.
+    ///
+    /// The index covers the texts already stored, in insertion order, and every text
+    /// inserted later.
+    #[must_use]
+    pub fn with_lexical_index(mut self, config: LexicalConfig) -> Self {
+        self.retriever = self.retriever.with_lexical_index(config);
+        self
+    }
+
+    /// Returns the lexical index, or `None` when the store was built without one.
+    #[must_use]
+    pub const fn lexical_index(&self) -> Option<&LexicalIndex> {
+        self.retriever.lexical_index()
     }
 
     /// Returns the embedder that turns texts and queries into vectors.

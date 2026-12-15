@@ -63,7 +63,7 @@ fn search_hit_traces_back_to_its_section() {
     }
 
     let agent = Agent::new(TINY_2D, &knowledge).unwrap();
-    let hit = &agent.search(SearchQuery::new("world", 1))[0];
+    let hit = &agent.search(SearchQuery::new("world", 1)).unwrap()[0];
 
     let Payload { metadata, page } = hit.payload;
     assert_eq!(
@@ -81,7 +81,7 @@ mod manual;
 fn sqlite_export_query_traces_to_the_procedure_within_its_chapter() {
     let knowledge = manual::index(USEM);
     let agent = Agent::new(USEM, &knowledge).unwrap();
-    let hits = agent.search(SearchQuery::new(manual::QUERY, 1));
+    let hits = agent.search(SearchQuery::new(manual::QUERY, 1)).unwrap();
     let hit = &hits[0];
     assert_eq!(hit.payload.metadata.tag, Some("Export a CSV report"));
     assert!(hit.text.contains(".once report.csv"), "{hit:?}");
@@ -97,13 +97,18 @@ fn chapter_filter_keeps_the_sqlite_lookup_inside_one_chapter() {
     // ANCHOR: chapter_filter
     let backup = Some("Make and check a backup");
 
-    let hits = agent.search(
-        SearchQuery::new(manual::QUERY, 3).filter(|p: &manual::Payload| p.metadata.tag == backup),
-    );
-    let missing = agent.search(
-        SearchQuery::new(manual::QUERY, 3)
-            .filter(|p: &manual::Payload| p.metadata.tag == Some("Calibrate the sensor")),
-    );
+    let hits = agent
+        .search(
+            SearchQuery::new(manual::QUERY, 3)
+                .filter(|p: &manual::Payload| p.metadata.tag == backup),
+        )
+        .unwrap();
+    let missing = agent
+        .search(
+            SearchQuery::new(manual::QUERY, 3)
+                .filter(|p: &manual::Payload| p.metadata.tag == Some("Calibrate the sensor")),
+        )
+        .unwrap();
 
     assert!(missing.is_empty());
     // ANCHOR_END: chapter_filter

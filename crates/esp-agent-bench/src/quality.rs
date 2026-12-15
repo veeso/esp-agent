@@ -6,10 +6,14 @@
 use std::fmt::Write as _;
 
 use esp_agent::model::{Embedder, Model, Scratch};
-use esp_agent::search::{Agent, Knowledge, SearchQuery};
+use esp_agent::search::{
+    Agent, FusionConfig, Knowledge, LexicalConfig, LexicalScratch, SearchQuery, SearchStrategy,
+};
 use esp_agent::turns::Conversation;
 
-use crate::baseline::{CaseKind, SEARCH_CASES, TURN_CASES, search_passes, turn_passes};
+use crate::baseline::{
+    CaseKind, SEARCH_CASES, SearchCase, SearchExpect, TURN_CASES, search_passes, turn_passes,
+};
 use crate::console::SubmittedLine;
 use crate::corpus::TOP_K;
 use crate::home::Home;
@@ -34,29 +38,100 @@ pub fn run_search(model: Model) -> Vec<CaseResult> {
     run_search_workload(model, &ENGLISH_SEARCH)
 }
 
+/// The strategies the report compares, with the names it prints.
+pub const STRATEGIES: [(&str, SearchStrategy); 4] = [
+    ("semantic", SearchStrategy::Semantic),
+    ("lexical", SearchStrategy::Lexical),
+    (
+        "hybrid-weighted-0.7",
+        SearchStrategy::Hybrid(FusionConfig::Weighted {
+            semantic_weight: 0.7,
+        }),
+    ),
+    (
+        "hybrid-rrf-60",
+        SearchStrategy::Hybrid(FusionConfig::ReciprocalRank { k: 60 }),
+    ),
+];
+
 /// Runs the supplied passages and queries using the baseline search expectations.
 #[must_use]
 pub fn run_search_workload(model: Model, workload: &SearchWorkload<'_>) -> Vec<CaseResult> {
-    let mut knowledge = Knowledge::with_capacity(Embedder::new(model), workload.corpus.len());
-    knowledge.extend(workload.corpus.map(|text| (text, ())));
+    run_cases(
+        model,
+        &workload.corpus,
+        &SEARCH_CASES,
+        &workload.queries,
+        SearchStrategy::Semantic,
+    )
+}
+
+/// Runs `cases` against `corpus` embedded with `model`, ranked by `strategy`, in case order.
+///
+/// A lexical or hybrid strategy builds the store with a lexical index. A hit of a
+/// [`SearchExpect::NoMatch`] case counts by its cosine similarity, so the minimum score keeps
+/// its meaning, and a lexical search passes such a case when it returns no hit.
+#[must_use]
+pub fn run_search_strategy(
+    model: Model,
+    corpus: &[&str],
+    cases: &[SearchCase],
+    strategy: SearchStrategy,
+) -> Vec<CaseResult> {
+    let queries: Vec<&str> = cases.iter().map(|case| case.query).collect();
+    run_cases(model, corpus, cases, &queries, strategy)
+}
+
+fn run_cases(
+    model: Model,
+    corpus: &[&str],
+    cases: &[SearchCase],
+    queries: &[&str],
+    strategy: SearchStrategy,
+) -> Vec<CaseResult> {
+    let mut knowledge = Knowledge::with_capacity(Embedder::new(model), corpus.len());
+    if strategy != SearchStrategy::Semantic {
+        knowledge = knowledge.with_lexical_index(LexicalConfig::default());
+    }
+    knowledge.extend(corpus.iter().map(|&text| (text, ())));
     let agent = Agent::new(model, &knowledge).expect("the corpus is embedded with the model");
     let mut scratch = Scratch::new();
+    let mut lexical = LexicalScratch::new();
     let mut hits = Vec::with_capacity(TOP_K);
-    SEARCH_CASES
+    cases
         .iter()
-        .zip(workload.queries)
+        .zip(queries)
         .map(|(case, query)| {
-            agent.search(
-                SearchQuery::new(query, TOP_K)
-                    .scratch(&mut scratch)
-                    .context_hits(&mut hits),
-            );
-            let ranked: Vec<(usize, f32)> = hits.iter().map(|hit| (hit.index, hit.score)).collect();
+            agent
+                .search(
+                    SearchQuery::new(query, TOP_K)
+                        .with_strategy(strategy)
+                        .scratch(&mut scratch)
+                        .lexical_scratch(&mut lexical)
+                        .context_hits(&mut hits),
+                )
+                .expect("the store has a lexical index when the strategy needs one");
+            let shown: Vec<(usize, f32)> = hits.iter().map(|hit| (hit.index, hit.score)).collect();
+            let cosine: Vec<(usize, f32)> = hits
+                .iter()
+                .map(|hit| {
+                    let score = if strategy == SearchStrategy::Semantic {
+                        hit.score
+                    } else {
+                        hit.semantic.map_or(0.0, |component| component.score)
+                    };
+                    (hit.index, score)
+                })
+                .collect();
+            let passed = match (strategy, case.expect) {
+                (SearchStrategy::Lexical, SearchExpect::NoMatch) => hits.is_empty(),
+                _ => search_passes(case.expect, &cosine),
+            };
             CaseResult {
                 label: case.label,
                 kind: case.kind,
-                passed: search_passes(case.expect, &ranked),
-                detail: format_hits(&ranked),
+                passed,
+                detail: format_hits(&shown),
             }
         })
         .collect()
@@ -138,6 +213,7 @@ mod tests {
     use super::*;
     use crate::baseline::*;
     use crate::corpus::CORPUS;
+    use crate::exact_terms::{EXACT_CASES, EXACT_CORPUS};
 
     #[test]
     fn search_translation_selects_text_and_preserves_case_order() {
@@ -186,6 +262,23 @@ mod tests {
     }
 
     #[test]
+    fn no_match_uses_cosine_for_hybrid_and_requires_no_lexical_hits() {
+        // A perfect cosine match with both BM25 and reciprocal rank below 0.20.
+        let corpus = ["pump"; 3];
+        let cases = ["pump", ""].map(|query| SearchCase {
+            label: query,
+            kind: CaseKind::Unsupported,
+            query,
+            expect: SearchExpect::NoMatch,
+        });
+        for (name, strategy) in STRATEGIES {
+            let results = run_search_strategy(crate::MODELS[0].model, &corpus, &cases, strategy);
+            assert!(!results[0].passed, "{name}");
+            assert!(results[1].passed, "{name}");
+        }
+    }
+
+    #[test]
     fn tie_passes_when_both_texts_lead_in_either_order() {
         assert!(search_passes(
             SearchExpect::Tie(0, 1),
@@ -224,11 +317,37 @@ mod tests {
             .iter()
             .map(|case| case.label)
             .chain(TURN_CASES.iter().map(|case| case.label))
+            .chain(EXACT_CASES.iter().map(|case| case.label))
             .collect();
         let total = labels.len();
         labels.sort_unstable();
         labels.dedup();
         assert_eq!(labels.len(), total);
+    }
+
+    #[test]
+    fn strategies_keep_the_semantic_report_and_cover_exact_terms() {
+        let model = crate::MODELS[0].model;
+        let semantic = run_search_strategy(model, &CORPUS, &SEARCH_CASES, SearchStrategy::Semantic);
+        assert_eq!(semantic, run_search(model));
+        for (name, strategy) in STRATEGIES {
+            let results = run_search_strategy(model, &EXACT_CORPUS, &EXACT_CASES, strategy);
+            assert!(
+                results
+                    .iter()
+                    .map(|r| r.label)
+                    .eq(EXACT_CASES.map(|c| c.label)),
+                "{name}"
+            );
+        }
+        let hybrid = run_search_strategy(model, &EXACT_CORPUS, &EXACT_CASES, STRATEGIES[2].1);
+        assert!(
+            hybrid
+                .iter()
+                .find(|r| r.label == "error-e42")
+                .unwrap()
+                .passed
+        );
     }
 
     fn cells(markdown: &str, first: &str) -> Vec<String> {

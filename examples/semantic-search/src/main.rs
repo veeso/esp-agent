@@ -50,8 +50,16 @@ fn main() -> ! {
         encoding = USEM.encoding()
     );
 
-    // ANCHOR: search_setup
+    // The `hybrid` feature keeps a lexical index next to the vectors, so the search also
+    // matches exact terms such as error codes.
+    #[cfg(not(feature = "hybrid"))]
+    // ANCHOR: search_store
     let mut knowledge = Knowledge::with_capacity(embedder, CORPUS.len());
+    // ANCHOR_END: search_store
+    #[cfg(feature = "hybrid")]
+    let mut knowledge = Knowledge::with_capacity(embedder, CORPUS.len())
+        .with_lexical_index(esp_agent::search::LexicalConfig::default());
+    // ANCHOR: search_setup
     knowledge.extend(CORPUS.map(|text| (text, ())));
     let agent = Agent::new(USEM, &knowledge).expect("the corpus is embedded with usem-500k-en");
     // ANCHOR_END: search_setup
@@ -69,6 +77,8 @@ fn main() -> ! {
     // Reused by every query, so searching does not touch the heap once they are warm.
     let mut scratch = Scratch::new();
     let mut hits = Vec::with_capacity(TOP_K);
+    #[cfg(feature = "hybrid")]
+    let mut lexical = esp_agent::search::LexicalScratch::new();
     loop {
         print!("{PROMPT}");
         let line = board::read_line(&mut input, &mut editor);
@@ -76,10 +86,14 @@ fn main() -> ! {
         if query.is_empty() {
             continue;
         }
+        #[cfg(not(feature = "hybrid"))]
         answer(&agent, query, &mut scratch, &mut hits);
+        #[cfg(feature = "hybrid")]
+        answer(&agent, query, &mut scratch, &mut hits, &mut lexical);
     }
 }
 
+#[cfg(not(feature = "hybrid"))]
 // ANCHOR: search_answer
 /// Searches `agent` for `query` and prints the [`TOP_K`] closest indexed sentences.
 fn answer<'a>(
@@ -89,11 +103,13 @@ fn answer<'a>(
     hits: &mut Vec<Hit<'a, ()>>,
 ) {
     let start = Instant::now();
-    agent.search(
-        SearchQuery::new(query, TOP_K)
-            .scratch(scratch)
-            .context_hits(hits),
-    );
+    agent
+        .search(
+            SearchQuery::new(query, TOP_K)
+                .scratch(scratch)
+                .context_hits(hits),
+        )
+        .expect("a semantic search cannot fail");
     let total_us = start.elapsed().as_micros();
 
     println!("{total_us} us");
@@ -101,3 +117,34 @@ fn answer<'a>(
     println!();
 }
 // ANCHOR_END: search_answer
+
+/// Searches `agent` for `query` with hybrid ranking and prints the [`TOP_K`] closest indexed
+/// sentences.
+#[cfg(feature = "hybrid")]
+fn answer<'a>(
+    agent: &Agent<'a, ()>,
+    query: &str,
+    scratch: &mut Scratch,
+    hits: &mut Vec<Hit<'a, ()>>,
+    lexical: &mut esp_agent::search::LexicalScratch,
+) {
+    use esp_agent::search::{FusionConfig, SearchStrategy};
+
+    let start = Instant::now();
+    agent
+        .search(
+            SearchQuery::new(query, TOP_K)
+                .with_strategy(SearchStrategy::Hybrid(FusionConfig::Weighted {
+                    semantic_weight: 0.7,
+                }))
+                .scratch(scratch)
+                .lexical_scratch(lexical)
+                .context_hits(hits),
+        )
+        .expect("the store has a lexical index");
+    let total_us = start.elapsed().as_micros();
+
+    println!("{total_us} us");
+    results::render_hits(hits, &CORPUS, |line| println!("{line}"));
+    println!();
+}

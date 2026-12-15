@@ -10,6 +10,10 @@ The retrieval layer: storing texts by meaning and searching them.
   cosine similarity.
 - `src/knowledge.rs`: `Knowledge`, the store that pairs an `Embedder` with an
   `Index` and keeps the original texts.
+- `src/lexical.rs`: `LexicalIndex`, its tokenizer and BM25 scoring, `LexicalConfig`,
+  and `LexicalScratch`.
+- `src/hybrid.rs`: the lexical and hybrid search, which builds the candidate pools
+  and fuses them.
 - `src/retriever.rs`: the internal search behind `Knowledge` and `TextHit`.
 - `src/agent.rs`: `Agent` and `AgentError`, which search a borrowed
   store after checking that it was embedded with the same model.
@@ -38,7 +42,8 @@ supported chip.
 - `Agent` holds a model and a reference only, so it stays `Copy` for every
   payload type.
 - Keep `Agent::search` with a warm `scratch` and `context_hits`, and
-  `Index::search_into`, allocation-free.
+  `Index::search_into`, allocation-free. A lexical or hybrid search is allocation-free
+  too with a warm `lexical_scratch`.
 
 ## Tests
 

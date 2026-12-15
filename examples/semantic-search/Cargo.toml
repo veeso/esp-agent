@@ -78,6 +78,7 @@ esp32s31 = [
   "esp-hal/esp32s31",
   "example-common/esp32s31",
 ]
+hybrid = []
 
 [dependencies]
 esp-agent = { workspace = true, features = ["int8", "search"] }
