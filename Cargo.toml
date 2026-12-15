@@ -21,6 +21,7 @@ esp-agent-model = { path = "crates/esp-agent-model", version = "0.8" }
 esp-agent-model-macros = { path = "crates/esp-agent-model-macros", version = "0.8" }
 esp-agent-pack = { path = "crates/esp-agent-pack", version = "0.8" }
 esp-agent-patterns = { path = "crates/esp-agent-patterns", version = "0.8" }
+esp-agent-ranking = { path = "crates/esp-agent-ranking", version = "0.8" }
 esp-agent-retrieval = { path = "crates/esp-agent-retrieval", version = "0.8" }
 esp-agent-turns = { path = "crates/esp-agent-turns", version = "0.8" }
 esp-agent-turns-macros = { path = "crates/esp-agent-turns-macros", version = "0.8" }
@@ -40,6 +41,7 @@ serde = "1"
 serde_json = "1"
 syn = "3"
 tempfile = { version = "3", default-features = false }
+unicase = "2.9"
 unicode-normalization = { version = "0.1", default-features = false }
 unicode-properties = { version = "0.1", default-features = false }
 

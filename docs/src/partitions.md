@@ -91,8 +91,8 @@ with `map_flash` from the `src/flash_map.rs` of the `partition-model` example,
 so reading the model copies nothing to RAM. Another way is to read the partition into a buffer in PSRAM and leak it
 for the rest of the program. The buffer can sit at any address.
 
-The result is a normal `Model`. Use it with `Embedder`, `Knowledge`, and `Agent`
-as you would a model from `model!`.
+The result is a normal `Model`. Use it with `Embedder` and `Corpus` as you
+would a model from `model!`.
 
 ## Errors
 
@@ -115,9 +115,8 @@ The demo prints how to flash the model when it gets one of these errors.
 
 ## Things to know
 
-- A model loaded with `from_bytes` and a `model!` model of the same folder are
-  different models for `Agent::new`. A `Knowledge` store embedded with one is
-  refused by an agent built with the other, with `AgentError::ModelMismatch`.
+- A `Corpus` embeds its texts and its queries with one `Embedder`. Build it from
+  the model you loaded, and embed the texts again when you change the model.
 - The loader hashes the model content, excluding alignment padding and reserved
   header bytes. Loading takes longer for a larger model. See the
   [model image format](reference/model-image.md#fingerprint) for what the hash covers.

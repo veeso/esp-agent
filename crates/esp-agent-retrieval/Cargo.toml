@@ -21,14 +21,14 @@ license.workspace = true
 readme = "README.md"
 repository.workspace = true
 rust-version.workspace = true
-description = "On-device semantic search for esp-agent: vector index, knowledge store, and search agent for bare-metal ESP32 chips"
+description = "On-device semantic search for esp-agent: a corpus of texts that answers queries for bare-metal ESP32 chips"
 
 [dependencies]
 esp-agent-model = { workspace = true }
-# Cosine similarity in the index (no_std).
-libm = { workspace = true }
+esp-agent-ranking = { workspace = true }
 
 [dev-dependencies]
+esp-agent-model = { workspace = true, features = ["int8"] }
 esp-agent-pack = { workspace = true }
 
 [lints.clippy]

@@ -6,10 +6,23 @@ thread_local! {
     static LARGEST: Cell<usize> = const { Cell::new(0) };
     /// Heap allocations made by the current thread, so parallel tests do not disturb each other.
     static ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
+    /// Heap bytes in use right now on the current thread, relative to the thread's start.
+    static LIVE: Cell<isize> = const { Cell::new(0) };
+    /// The highest value `LIVE` reached since the last reset.
+    static PEAK: Cell<isize> = const { Cell::new(0) };
 }
 
 /// The system allocator, counting every allocation made through it on the calling thread.
 struct CountingAllocator;
+
+/// Moves the live byte count by `delta` and raises the peak when it passes it.
+fn track_live(delta: isize) {
+    let _ = LIVE.try_with(|live| {
+        let now = live.get() + delta;
+        live.set(now);
+        let _ = PEAK.try_with(|peak| peak.set(peak.get().max(now)));
+    });
+}
 
 fn count_allocation(_size: usize) {
     #[cfg(test)]
@@ -23,24 +36,28 @@ fn count_allocation(_size: usize) {
 unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         count_allocation(layout.size());
+        track_live(layout.size() as isize);
         // SAFETY: the caller upholds the `GlobalAlloc::alloc` contract for `layout`.
         unsafe { System.alloc(layout) }
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         count_allocation(layout.size());
+        track_live(layout.size() as isize);
         // SAFETY: the caller upholds the `GlobalAlloc::alloc_zeroed` contract for `layout`.
         unsafe { System.alloc_zeroed(layout) }
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         count_allocation(new_size);
+        track_live(new_size as isize - layout.size() as isize);
         // SAFETY: the caller upholds the `GlobalAlloc::realloc` contract for `ptr`, `layout`
         // and `new_size`, and `ptr` came from this allocator, which forwards to `System`.
         unsafe { System.realloc(ptr, layout, new_size) }
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        track_live(-(layout.size() as isize));
         // SAFETY: the caller upholds the `GlobalAlloc::dealloc` contract, and `ptr` came from
         // this allocator, which forwards to `System`.
         unsafe { System.dealloc(ptr, layout) }
@@ -55,6 +72,18 @@ pub(crate) fn allocations_during(f: impl FnOnce()) -> usize {
     let before = ALLOCATIONS.with(Cell::get);
     f();
     ALLOCATIONS.with(Cell::get) - before
+}
+
+/// Returns the most heap bytes `f` held at once above what the thread held when it started.
+#[allow(
+    dead_code,
+    reason = "only the baseline report measures peaks, and the test crates include this file too"
+)]
+pub(crate) fn peak_heap_during(f: impl FnOnce()) -> usize {
+    let start = LIVE.with(Cell::get);
+    PEAK.with(|peak| peak.set(start));
+    f();
+    usize::try_from(PEAK.with(Cell::get) - start).unwrap_or(0)
 }
 
 /// Returns the largest single allocation requested by `f` on the calling thread.

@@ -6,7 +6,7 @@ extern crate alloc;
 mod manual;
 
 use esp_agent::model::{Model, model};
-use esp_agent::search::{Agent, SearchQuery};
+use esp_agent::ranking::Query;
 use esp_backtrace as _;
 use esp_hal::main;
 use example_common::board::{self, PROMPT};
@@ -20,13 +20,12 @@ static USEM: Model = model!("../common/model", encoding = "int8-row");
 #[main]
 fn main() -> ! {
     let mut input = board::init_serial();
-    let knowledge = manual::index(USEM);
-    let agent = Agent::new(USEM, &knowledge).expect("the store is embedded with usem-500k-en");
+    let corpus = manual::index(USEM);
 
     println!(
         "Indexed {count} passages of the SQLite guide. Try: {query}",
         query = manual::QUERY,
-        count = knowledge.len()
+        count = corpus.len()
     );
     let mut editor = LineEditor::new();
     loop {
@@ -39,8 +38,8 @@ fn main() -> ! {
             continue;
         }
         // ANCHOR: trace
-        for hit in agent
-            .search(SearchQuery::new(question.trim(), 1))
+        for hit in corpus
+            .search(Query::new(question.trim()), 1)
             .expect("a semantic search cannot fail")
         {
             let manual::Payload {

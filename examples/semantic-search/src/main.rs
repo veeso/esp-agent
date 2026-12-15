@@ -10,7 +10,10 @@
 use alloc::vec::Vec;
 
 use esp_agent::model::{Embedder, Model, Scratch};
-use esp_agent::search::{Agent, Hit, Knowledge, SearchQuery};
+use esp_agent::ranking::Query;
+#[cfg(feature = "hybrid")]
+use esp_agent::ranking::Ranking;
+use esp_agent::search::{Corpus, Hit, LexicalScratch};
 use esp_backtrace as _;
 use esp_hal::main;
 use esp_hal::time::Instant;
@@ -54,14 +57,13 @@ fn main() -> ! {
     // matches exact terms such as error codes.
     #[cfg(not(feature = "hybrid"))]
     // ANCHOR: search_store
-    let mut knowledge = Knowledge::with_capacity(embedder, CORPUS.len());
+    let mut corpus = Corpus::with_capacity(embedder, CORPUS.len());
     // ANCHOR_END: search_store
     #[cfg(feature = "hybrid")]
-    let mut knowledge = Knowledge::with_capacity(embedder, CORPUS.len())
+    let mut corpus = Corpus::with_capacity(embedder, CORPUS.len())
         .with_lexical_index(esp_agent::search::LexicalConfig::default());
     // ANCHOR: search_setup
-    knowledge.extend(CORPUS.map(|text| (text, ())));
-    let agent = Agent::new(USEM, &knowledge).expect("the corpus is embedded with usem-500k-en");
+    corpus.extend(CORPUS.map(|text| (text, ())));
     // ANCHOR_END: search_setup
     info!("indexed {count} sentences", count = CORPUS.len());
 
@@ -76,9 +78,8 @@ fn main() -> ! {
     let mut editor = LineEditor::new();
     // Reused by every query, so searching does not touch the heap once they are warm.
     let mut scratch = Scratch::new();
-    let mut hits = Vec::with_capacity(TOP_K);
-    #[cfg(feature = "hybrid")]
     let mut lexical = esp_agent::search::LexicalScratch::new();
+    let mut hits = Vec::with_capacity(TOP_K);
     loop {
         print!("{PROMPT}");
         let line = board::read_line(&mut input, &mut editor);
@@ -86,29 +87,23 @@ fn main() -> ! {
         if query.is_empty() {
             continue;
         }
-        #[cfg(not(feature = "hybrid"))]
-        answer(&agent, query, &mut scratch, &mut hits);
-        #[cfg(feature = "hybrid")]
-        answer(&agent, query, &mut scratch, &mut hits, &mut lexical);
+        answer(&corpus, query, &mut scratch, &mut lexical, &mut hits);
     }
 }
 
 #[cfg(not(feature = "hybrid"))]
 // ANCHOR: search_answer
-/// Searches `agent` for `query` and prints the [`TOP_K`] closest indexed sentences.
+/// Searches `corpus` for `query` and prints the [`TOP_K`] closest indexed sentences.
 fn answer<'a>(
-    agent: &Agent<'a, ()>,
+    corpus: &'a Corpus<()>,
     query: &str,
     scratch: &mut Scratch,
+    lexical: &mut LexicalScratch,
     hits: &mut Vec<Hit<'a, ()>>,
 ) {
     let start = Instant::now();
-    agent
-        .search(
-            SearchQuery::new(query, TOP_K)
-                .scratch(scratch)
-                .context_hits(hits),
-        )
+    corpus
+        .search_into(Query::new(query), TOP_K, scratch, lexical, hits)
         .expect("a semantic search cannot fail");
     let total_us = start.elapsed().as_micros();
 
@@ -118,30 +113,26 @@ fn answer<'a>(
 }
 // ANCHOR_END: search_answer
 
-/// Searches `agent` for `query` with hybrid ranking and prints the [`TOP_K`] closest indexed
+/// Searches `corpus` for `query` with hybrid ranking and prints the [`TOP_K`] closest indexed
 /// sentences.
 #[cfg(feature = "hybrid")]
 fn answer<'a>(
-    agent: &Agent<'a, ()>,
+    corpus: &'a Corpus<()>,
     query: &str,
     scratch: &mut Scratch,
+    lexical: &mut LexicalScratch,
     hits: &mut Vec<Hit<'a, ()>>,
-    lexical: &mut esp_agent::search::LexicalScratch,
 ) {
-    use esp_agent::search::{FusionConfig, SearchStrategy};
-
     let start = Instant::now();
-    agent
-        .search(
-            SearchQuery::new(query, TOP_K)
-                .with_strategy(SearchStrategy::Hybrid(FusionConfig::Weighted {
-                    semantic_weight: 0.7,
-                }))
-                .scratch(scratch)
-                .lexical_scratch(lexical)
-                .context_hits(hits),
+    corpus
+        .search_into(
+            Query::new(query).with_ranking(Ranking::hybrid(0.7)),
+            TOP_K,
+            scratch,
+            lexical,
+            hits,
         )
-        .expect("the store has a lexical index");
+        .expect("the corpus has a lexical index");
     let total_us = start.elapsed().as_micros();
 
     println!("{total_us} us");

@@ -4,7 +4,8 @@ extern crate alloc;
 
 use esp_agent::chunker::{ChunkConfig, Chunker, Metadata, Section};
 use esp_agent::model::{Embedder, Model, model};
-use esp_agent::search::{Agent, Knowledge, SearchQuery};
+use esp_agent::ranking::Query;
+use esp_agent::search::Corpus;
 
 /// `hello` is `[1, 0]`, `world` is `[0, 1]`, `fox` is `[1, 1]`, and `hotdog` is `[0, 0]`.
 static TINY_2D: Model = model!("../esp-agent-model/tests/fixtures/tiny-2d");
@@ -46,24 +47,23 @@ fn search_hit_traces_back_to_its_section() {
             tag: Some("place"),
         },
     ];
-    let mut knowledge = Knowledge::new(Embedder::new(TINY_2D));
+    let mut corpus = Corpus::new(Embedder::new(TINY_2D));
     let config = ChunkConfig::Recursive {
         min_tokens: 0,
         max_tokens: 2,
         overlap_tokens: 0,
         separators: &["\n"],
     };
-    let chunker = Chunker::new(knowledge.embedder(), config).unwrap();
+    let chunker = Chunker::new(corpus.embedder(), config).unwrap();
     for (page, passage) in (1..).zip(chunker.split_sections(9, manual, &sections).unwrap()) {
         let payload = Payload {
             metadata: passage.metadata,
             page,
         };
-        knowledge.insert(passage.text, payload);
+        corpus.insert(passage.text, payload);
     }
 
-    let agent = Agent::new(TINY_2D, &knowledge).unwrap();
-    let hit = &agent.search(SearchQuery::new("world", 1)).unwrap()[0];
+    let hit = &corpus.search(Query::new("world"), 1).unwrap()[0];
 
     let Payload { metadata, page } = hit.payload;
     assert_eq!(
@@ -79,9 +79,8 @@ mod manual;
 
 #[test]
 fn sqlite_export_query_traces_to_the_procedure_within_its_chapter() {
-    let knowledge = manual::index(USEM);
-    let agent = Agent::new(USEM, &knowledge).unwrap();
-    let hits = agent.search(SearchQuery::new(manual::QUERY, 1)).unwrap();
+    let corpus = manual::index(USEM);
+    let hits = corpus.search(Query::new(manual::QUERY), 1).unwrap();
     let hit = &hits[0];
     assert_eq!(hit.payload.metadata.tag, Some("Export a CSV report"));
     assert!(hit.text.contains(".once report.csv"), "{hit:?}");
@@ -92,21 +91,21 @@ fn sqlite_export_query_traces_to_the_procedure_within_its_chapter() {
 
 #[test]
 fn chapter_filter_keeps_the_sqlite_lookup_inside_one_chapter() {
-    let knowledge = manual::index(USEM);
-    let agent = Agent::new(USEM, &knowledge).unwrap();
+    let corpus = manual::index(USEM);
     // ANCHOR: chapter_filter
     let backup = Some("Make and check a backup");
 
-    let hits = agent
+    let hits = corpus
         .search(
-            SearchQuery::new(manual::QUERY, 3)
-                .filter(|p: &manual::Payload| p.metadata.tag == backup),
+            Query::new(manual::QUERY).filter(|p: &manual::Payload| p.metadata.tag == backup),
+            3,
         )
         .unwrap();
-    let missing = agent
+    let missing = corpus
         .search(
-            SearchQuery::new(manual::QUERY, 3)
+            Query::new(manual::QUERY)
                 .filter(|p: &manual::Payload| p.metadata.tag == Some("Calibrate the sensor")),
+            3,
         )
         .unwrap();
 

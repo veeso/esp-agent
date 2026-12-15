@@ -5,19 +5,25 @@
 //! Use `baseline_report --edition MODEL REVISION FIXTURE DIR` for the quality report of a
 //! language edition, where `DIR` holds the verified model image and translated workload.
 
+use std::hint::black_box;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use esp_agent::model::{Embedder, Model, Scratch};
-use esp_agent::search::{Agent, Knowledge, LexicalConfig, SearchQuery};
-use esp_agent::turns::Conversation;
+use esp_agent::ranking::{Query, Ranking};
+use esp_agent::search::{Corpus, LexicalConfig, LexicalScratch};
+use esp_agent::turns::{Conversation, RuntimeVocabulary};
 use esp_agent_bench::baseline::SEARCH_CASES;
 use esp_agent_bench::console::SubmittedLine;
 use esp_agent_bench::corpus::{CORPUS, TOP_K};
 use esp_agent_bench::exact_terms::{EXACT_CASES, EXACT_CORPUS};
 use esp_agent_bench::home::Home;
 use esp_agent_bench::search_workload::{SearchWorkload, TRANSLATION_COUNT};
+use esp_agent_bench::shared_ranking::{
+    self, CLASSIFIER_CASES, LAMP_CASES, Lamp, LampHandler, RANKINGS, fixture_classifier,
+    indexed_lamp_handler, lamp_filter, lamp_handler, run_classifier_cases, run_lamp_cases,
+};
 use esp_agent_bench::{BenchModel, MODELS, SENTENCE, corpus, quality, report};
 
 // The counter replaces the global allocator of this binary only, never of the benchmarks.
@@ -77,17 +83,19 @@ fn allocations(bench: &BenchModel) -> String {
     let mut out = vec![0.0; model.dim()];
     let embed = first_and_warmed(|| embedder.embed_with(SENTENCE, &mut scratch, &mut out));
 
-    let mut knowledge = Knowledge::with_capacity(embedder, CORPUS.len());
-    knowledge.extend(CORPUS.map(|text| (text, ())));
-    let agent = Agent::new(model, &knowledge).expect("the corpus is embedded with the model");
+    let mut corpus = Corpus::with_capacity(embedder, CORPUS.len());
+    corpus.extend(CORPUS.map(|text| (text, ())));
     let mut scratch = Scratch::new();
+    let mut lexical = LexicalScratch::new();
     let mut hits = Vec::with_capacity(TOP_K);
     let search = first_and_warmed(|| {
-        agent
-            .search(
-                SearchQuery::new(SENTENCE, TOP_K)
-                    .scratch(&mut scratch)
-                    .context_hits(&mut hits),
+        corpus
+            .search_into(
+                Query::new(SENTENCE),
+                TOP_K,
+                &mut scratch,
+                &mut lexical,
+                &mut hits,
             )
             .expect("a semantic search cannot fail");
     });
@@ -103,7 +111,10 @@ fn allocations(bench: &BenchModel) -> String {
         String::from("### Allocations\n\n| Path | First use | Warmed |\n| --- | ---: | ---: |\n");
     for (path, (first, warmed)) in [
         ("Embedder::embed_with (SENTENCE)", embed),
-        ("Agent::search, reused buffers (8 texts, top 3)", search),
+        (
+            "Corpus::search_into, reused buffers (8 texts, top 3)",
+            search,
+        ),
         ("Home::respond (\"turn on the desk lamp\")", turn),
     ] {
         table.push_str(&format!("| {path} | {first} | {warmed} |\n"));
@@ -145,12 +156,12 @@ fn lexical_index() -> String {
     );
     let small: Vec<String> = CORPUS.iter().map(|text| (*text).to_string()).collect();
     for texts in [small, corpus(1024), corpus(4096)] {
-        let mut knowledge = Knowledge::with_capacity(Embedder::new(bench.model), texts.len())
+        let mut corpus = Corpus::with_capacity(Embedder::new(bench.model), texts.len())
             .with_lexical_index(LexicalConfig::default());
-        knowledge.extend(texts.iter().map(|text| (text.as_str(), ())));
-        let lexical = knowledge
+        corpus.extend(texts.iter().map(|text| (text.as_str(), ())));
+        let lexical = corpus
             .lexical_index()
-            .expect("the store has a lexical index");
+            .expect("the corpus has a lexical index");
         table.push_str(&format!(
             "| {texts} | {terms} | {heap} | {vectors} |\n",
             texts = texts.len(),
@@ -159,6 +170,115 @@ fn lexical_index() -> String {
             vectors = texts.len() * bench.model.dim() * size_of::<f32>(),
         ));
     }
+    table
+}
+
+/// Maximum additional live heap of a classify call over the diagnostic fixture.
+fn classifier_peak_bytes(model: Model, ranking: Ranking) -> Option<usize> {
+    if ranking == Ranking::word_overlap() {
+        return None;
+    }
+    let embedder = Embedder::new(model);
+    let classifier = fixture_classifier(&embedder, ranking);
+    CLASSIFIER_CASES
+        .iter()
+        .map(|case| {
+            let query = Query::new(case.query)
+                .with_ranking(ranking)
+                .filter(|label: &u16| *label != 0);
+            allocation_counter::peak_heap_during(|| {
+                let _ = black_box(
+                    classifier
+                        .classify(query, 1)
+                        .expect("the ranking is configured"),
+                );
+            })
+        })
+        .max()
+}
+
+/// Maximum additional live heap of a filtered turn over the lamp fixture.
+fn lamp_peak_bytes<const INDEXED: bool>(
+    model: Model,
+    ranking: Ranking,
+    mut handler: LampHandler<INDEXED>,
+) -> usize {
+    LAMP_CASES
+        .iter()
+        .map(|case| {
+            let mut conversation = Conversation::builder(Embedder::new(model))
+                .context(2)
+                .build();
+            let query = Query::new(case.input)
+                .with_ranking(ranking)
+                .filter(lamp_filter);
+            allocation_counter::peak_heap_during(|| {
+                let _ = black_box(
+                    conversation
+                        .turn(query, case.min_similarity, &mut handler)
+                        .expect("the ranking is configured"),
+                );
+            })
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+/// The heap peak of `try_set_vocabulary` on an indexed handler, with the vocabulary already built.
+fn replacement_peak_bytes() -> usize {
+    let mut words = RuntimeVocabulary::<Lamp>::new();
+    words
+        .insert_explicit("On", "brighten {target}")
+        .expect("the phrase fits");
+    words
+        .insert_explicit("Off", "darken {target}")
+        .expect("the phrase fits");
+    let mut handler = indexed_lamp_handler();
+    allocation_counter::peak_heap_during(|| {
+        handler
+            .try_set_vocabulary(words)
+            .expect("the replacement fits");
+    })
+}
+
+/// Prints how each ranking answers the classifier and lamp fixtures, and what its postings hold.
+fn shared_ranking(bench: &BenchModel) -> String {
+    let model = bench.model;
+    let mut table = String::from(
+        "### Shared ranking\n\n| Ranking | Classifier top-1 | Lamp (correct / wrong / abstained) | Lamp with filter (correct / wrong / abstained) | Classifier postings (bytes) | Handler postings (bytes) | Classify peak (bytes) | Filtered turn peak (bytes) |\n| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n",
+    );
+    let bytes = |bytes: Option<usize>| bytes.map_or_else(|| String::from("-"), |b| b.to_string());
+    for (name, ranking) in RANKINGS {
+        let classifier = run_classifier_cases(model, ranking).ok();
+        let plain = run_lamp_cases(model, ranking, false).expect("the lamp handler is indexed");
+        let filtered = run_lamp_cases(model, ranking, true).expect("the lamp handler is indexed");
+        let lamp_peak = if ranking.needs_lexical_index() {
+            lamp_peak_bytes(model, ranking, indexed_lamp_handler())
+        } else {
+            lamp_peak_bytes(model, ranking, lamp_handler())
+        };
+        let tally = |tally: shared_ranking::Tally| {
+            format!("{} / {} / {}", tally.correct, tally.wrong, tally.abstained)
+        };
+        table.push_str(&format!(
+            "| {name} | {top1} | {plain} | {filtered} | {classifier_bytes} | {handler_bytes} | {classifier_peak} | {lamp_peak} |\n",
+            top1 = classifier.map_or_else(
+                || String::from("-"),
+                |report| format!("{} of {}", report.correct, report.total)
+            ),
+            plain = tally(plain.tally),
+            filtered = tally(filtered.tally),
+            classifier_bytes = bytes(classifier.and_then(|report| report.postings_bytes)),
+            handler_bytes = bytes(filtered.postings_bytes),
+            classifier_peak = bytes(classifier_peak_bytes(model, ranking)),
+        ));
+    }
+    table.push_str(&format!(
+        "\nThe classifier fixture has {classifier} queries and the lamp fixture {lamp} lines. Each peak is the highest additional live heap across calls on the fixture, with the classifier, handler, and conversation already built.\n\nPeak additional heap of `try_set_vocabulary`: {peak} bytes.\n",
+        classifier = CLASSIFIER_CASES.len(),
+        lamp = LAMP_CASES.len(),
+        peak = replacement_peak_bytes(),
+    ));
     table
 }
 
@@ -226,6 +346,7 @@ fn print_report() -> io::Result<()> {
         println!("{configuration}", configuration = configuration(bench));
         println!("{quality}", quality = quality::markdown(results));
         println!("{strategies}", strategies = strategies(bench));
+        println!("{shared}", shared = shared_ranking(bench));
         println!("{allocations}", allocations = allocations(bench));
         println!("### Timing\n\n{timing}");
     }

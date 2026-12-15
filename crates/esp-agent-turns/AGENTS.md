@@ -8,14 +8,15 @@ The turn layer: everything a conversation needs to recognize and run commands.
 
 - `src/conversation.rs`: `Conversation` and `ConversationBuilder`, which run a
   turn and keep its bounded memory.
-- `src/context.rs`: the memory and the `TurnHandler` types of a turn.
+- `src/context.rs`: the memory, `TurnQuery`, and the `TurnHandler` types of a turn.
 - `src/catalog.rs` and `src/catalog/dynamic.rs`: the static and run-time
   target catalogs.
 - `src/commands.rs`: `TurnCommands`, `CommandHandler`, `Vocabulary`, and the
   exact matchers.
 - `src/runtime_vocabulary.rs`: `RuntimeVocabulary`, built from strings at run
   time.
-- `src/semantic.rs`: ranks the active phrases against a turn by meaning.
+- `src/semantic.rs`: ranks the active phrases against a turn by meaning, and
+  `CommandCandidate`, the phrase that a filter and a hint see.
 - `src/spelling.rs`: corrects typing mistakes toward the handler's words.
 - `src/lib.rs`: the `targets!`, `target!`, and `vocabulary!` macros and the
   `_private` items their expansions and the derive use.
@@ -23,17 +24,18 @@ The turn layer: everything a conversation needs to recognize and run commands.
 ## Not here
 
 - Tokenizing, model loading, and embedding: `esp-agent-model`.
-- Indexes, knowledge stores, and stored-text search: `esp-agent-retrieval`.
+- Rankings, queries, and BM25 postings: `esp-agent-ranking`.
+- Stored-text search: `esp-agent-retrieval`.
 - The proc macros themselves: `esp-agent-turns-macros`. Pattern rules shared
   with them: `esp-agent-patterns`.
 - Re-exports and the crate-level guide of the whole stack: `esp-agent`.
 
 ## Dependencies
 
-- Allowed: `esp-agent-model`, `esp-agent-patterns`, and
+- Allowed: `esp-agent-model`, `esp-agent-patterns`, `esp-agent-ranking`, and
   `esp-agent-turns-macros`.
 - Never: `esp-agent-retrieval`, `esp-agent`, `esp-hal`, or any chip crate. A
-  conversation needs no knowledge store.
+  conversation needs no stored texts.
 
 ## `no_std`
 
@@ -48,7 +50,10 @@ supported chip.
   `::esp_agent::turns` for firmware that depends only on the facade, whose `turns`
   module re-exports `_private`. Keep `_private` `#[doc(hidden)]` and in step with the paths that
   `esp-agent-turns-macros` emits.
-- `Embedder` is re-exported because handlers and generated code name it.
+- `Embedder` is re-exported because handlers and generated code name it. `Query`, `Ranking`,
+  and `SearchError` are not: firmware imports them from `esp_agent::ranking`.
+- `Conversation::turn` calls `TurnHandler::check_ranking` before it corrects, cancels, or
+  clears anything, and passes the same `TurnQuery` to every `parse` call of the turn.
 - Keep exact matchers borrowing the input, and keep the allocation contracts in
   `tests/allocations.rs`.
 

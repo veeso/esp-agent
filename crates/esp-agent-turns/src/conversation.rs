@@ -5,12 +5,14 @@ use alloc::string::String;
 use core::fmt;
 
 use esp_agent_model::Embedder;
+use esp_agent_ranking::{Predicate, Query, SearchError};
 
 use crate::commands::trim_vocabulary;
 use crate::context::{
     Command, Context, Pending, TargetId, TargetMatch, TargetSelector, TurnHandler, TurnOutcome,
+    TurnQuery,
 };
-use crate::semantic::valid_threshold;
+use crate::semantic::{CommandCandidate, valid_threshold};
 use crate::spelling::Words;
 
 /// A conversation that recognizes commands and remembers their targets across turns.
@@ -110,7 +112,30 @@ impl<A> Conversation<A> {
 
     /// Handles one line of conversation and runs the command it holds, if any.
     ///
-    /// The conversation first asks the handler whether the input is a [cancel
+    /// The line is the text of `query`, and the rest of the [`Query`] says how to rank the
+    /// phrases of the vocabulary. The ranking is checked first, with
+    /// [`TurnHandler::check_ranking`], before anything is corrected, cancelled, or cleared, so
+    /// a ranking that cannot run never changes the conversation. Turns support every ranking:
+    ///
+    /// * [`Ranking::semantic`](esp_agent_ranking::Ranking::semantic) ranks the phrases by the
+    ///   cosine similarity of their embeddings alone.
+    /// * [`Ranking::word_overlap`](esp_agent_ranking::Ranking::word_overlap) ranks the phrase
+    ///   that shares the most words with the line first, then by cosine similarity.
+    /// * [`Ranking::lexical`](esp_agent_ranking::Ranking::lexical),
+    ///   [`Ranking::hybrid`](esp_agent_ranking::Ranking::hybrid), and
+    ///   [`Ranking::reciprocal_rank`](esp_agent_ranking::Ranking::reciprocal_rank) rank the
+    ///   phrases by BM25 or a fused score, which needs the postings of the handler.
+    ///
+    /// Whatever the ranking, the cosine similarity of the winner must be at least the
+    /// minimum similarity of the turn.
+    ///
+    /// An exact command ignores the ranking. In fallback matching, the filter removes rejected
+    /// command phrases before ranking. The hint orders eligible aliases of the already selected
+    /// action and target mode, trying preferred aliases first when binding the input. Both
+    /// tests see a [`CommandCandidate`], and since the type has a lifetime, a closure must
+    /// annotate its argument as `&CommandCandidate<'_>`.
+    ///
+    /// The conversation then asks the handler whether the input is a [cancel
     /// phrase](TurnHandler::cancels). If it is, the conversation drops any pending
     /// clarification, keeps the remembered targets, passes the dropped action to
     /// [`TurnHandler::on_cancel`], and returns [`TurnOutcome::Cancelled`] without parsing
@@ -151,21 +176,63 @@ impl<A> Conversation<A> {
     /// A successful dispatch replaces the remembered targets, or clears them when the full
     /// target list exceeds the context limit. A failed one keeps the previous memory. With
     /// the memory disabled, explicit commands work and nothing is ever remembered.
-    pub fn turn<H>(
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`SearchError`] of a ranking that the handler cannot run, such as a weight
+    /// that is not a finite number between 0 and 1. The conversation is then unchanged.
+    pub fn turn<F, H, Hd>(
+        &mut self,
+        query: Query<'_, CommandCandidate<'static>, F, H, CommandCandidate<'static>>,
+        min_similarity: f32,
+        handler: &mut Hd,
+    ) -> Result<TurnOutcome<Hd::Success, Hd::Error>, SearchError>
+    where
+        F: for<'c> Predicate<CommandCandidate<'c>>,
+        H: for<'c> Predicate<CommandCandidate<'c>>,
+        Hd: TurnHandler<A>,
+    {
+        handler.check_ranking(query.ranking())?;
+        let parts = query.into_parts();
+        let filter = |candidate: &CommandCandidate<'_>| {
+            parts
+                .filter
+                .as_ref()
+                .is_none_or(|filter| filter.test(candidate))
+        };
+        let hint = |candidate: &CommandCandidate<'_>| {
+            parts.hint.as_ref().is_some_and(|hint| hint.test(candidate))
+        };
+        let turn_query = TurnQuery::new(parts.ranking).with_tests(
+            parts
+                .filter
+                .is_some()
+                .then_some(&filter as &dyn Fn(&CommandCandidate<'_>) -> bool),
+            parts
+                .hint
+                .is_some()
+                .then_some(&hint as &dyn Fn(&CommandCandidate<'_>) -> bool),
+        );
+        self.run_turn(parts.text, min_similarity, &turn_query, handler)
+    }
+
+    /// Runs a turn whose ranking the handler already accepted.
+    fn run_turn<H>(
         &mut self,
         input: &str,
         min_similarity: f32,
+        query: &TurnQuery<'_>,
         handler: &mut H,
-    ) -> TurnOutcome<H::Success, H::Error>
+    ) -> Result<TurnOutcome<H::Success, H::Error>, SearchError>
     where
         H: TurnHandler<A>,
     {
-        let corrected = self.correct(input, min_similarity, handler);
+        let corrected = self.correct(input, min_similarity, query, handler)?;
         let input = corrected.as_deref().unwrap_or(input);
         if handler.cancels(input) {
             let pending = self.take_pending();
             handler.on_cancel(pending);
-            return TurnOutcome::Cancelled;
+            return Ok(TurnOutcome::Cancelled);
         }
         // A question is waiting for an answer, so only a line that spells a command whole
         // can replace it. A resemblance such as "no, the floor lamp" is an answer to repeat.
@@ -175,50 +242,62 @@ impl<A> Conversation<A> {
             min_similarity
         };
         let command = if valid_threshold(min_similarity) {
-            handler.parse(input, &self.embedder, minimum)
+            handler.parse(input, &self.embedder, minimum, query)?
         } else {
             None
         };
-        match command {
+        Ok(match command {
             Some(command) => self.run_command(command, handler),
             None => self.answer(input, handler),
-        }
+        })
     }
 
     /// Returns `input` without its typing mistakes, or `None` if there is nothing to
     /// correct.
-    fn correct<H>(&self, input: &str, min_similarity: f32, handler: &H) -> Option<String>
+    fn correct<H>(
+        &self,
+        input: &str,
+        min_similarity: f32,
+        query: &TurnQuery<'_>,
+        handler: &H,
+    ) -> Result<Option<String>, SearchError>
     where
         H: TurnHandler<A>,
     {
         if !valid_threshold(min_similarity)
             || min_similarity >= 1.0
-            || self.understands(input, handler)
+            || self.understands(input, query, handler)?
         {
-            return None;
+            return Ok(None);
         }
         let mut words = Words::default();
         handler.visit_words(&mut |word| words.add(word));
         let line = trim_vocabulary(input);
-        words
-            .correct(line, min_similarity, |line| self.understands(line, handler))
-            .or_else(|| {
-                // A paraphrase is ranked by meaning, but it can still misspell its device.
-                let names = |name: &str| handler.resolve_targets(name) != TargetMatch::Missing;
-                words.correct_part(line, min_similarity, names)
-            })
+        // The probes of a ranking that can run do not fail, and the first one above already
+        // proved it, so a failure here only means that the line is not understood.
+        let understood = |line: &str| self.understands(line, query, handler).unwrap_or(false);
+        Ok(words.correct(line, min_similarity, understood).or_else(|| {
+            // A paraphrase is ranked by meaning, but it can still misspell its device.
+            let names = |name: &str| handler.resolve_targets(name) != TargetMatch::Missing;
+            words.correct_part(line, min_similarity, names)
+        }))
     }
 
     /// Tells whether `line` is a cancel phrase, an exact command for a known target, or the
     /// answer to the pending question.
-    fn understands<H>(&self, line: &str, handler: &H) -> bool
+    fn understands<H>(
+        &self,
+        line: &str,
+        query: &TurnQuery<'_>,
+        handler: &H,
+    ) -> Result<bool, SearchError>
     where
         H: TurnHandler<A>,
     {
         if handler.cancels(line) {
-            return true;
+            return Ok(true);
         }
-        match handler.parse(line, &self.embedder, 1.0) {
+        Ok(match handler.parse(line, &self.embedder, 1.0, query)? {
             Some(command) => match command.target {
                 TargetSelector::Previous => true,
                 TargetSelector::Explicit(name) => {
@@ -231,7 +310,7 @@ impl<A> Conversation<A> {
                 });
                 matching.next().is_some() && matching.next().is_none()
             }),
-        }
+        })
     }
 
     /// Drops the pending clarification and returns whether one was pending.

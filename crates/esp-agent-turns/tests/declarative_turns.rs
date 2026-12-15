@@ -1,8 +1,9 @@
 //! Exercises the declarative catalog and command macros the way firmware uses them.
 
+use esp_agent_ranking::{Query as RankQuery, Ranking};
 use esp_agent_turns::{
     CatalogError, DynamicTarget, DynamicTargetCatalog, TargetCatalog, TargetLookup, TargetMatch,
-    target, targets,
+    TurnQuery, target, targets,
 };
 
 static TINY: esp_agent_model::Model =
@@ -104,7 +105,17 @@ fn adapter_preserves_callback_errors_and_rejects_unrelated_input() {
         assert_eq!(ids, &[2]);
         Err::<(), _>("offline")
     });
-    assert!(adapter.parse("unrelated", &embedder(), 1.0).is_none());
+    assert!(
+        adapter
+            .parse(
+                "unrelated",
+                &embedder(),
+                1.0,
+                &TurnQuery::new(Ranking::word_overlap())
+            )
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(
         adapter.resolve_targets("floor lamp"),
         TargetMatch::Resolved(vec![2])
@@ -159,10 +170,50 @@ fn derived_commands_do_not_shadow_a_firmware_vocabulary() {
         action: Light::Off,
         target: TargetSelector::Previous,
     });
-    assert_eq!(fixed.parse("turn it off", &embedder(), 1.0), off);
-    assert_eq!(fixed.parse("spegnila", &embedder(), 1.0), None);
-    assert_eq!(switchable.parse("turn it off", &embedder(), 1.0), None);
-    assert_eq!(switchable.parse("spegnila", &embedder(), 1.0), off);
+    assert_eq!(
+        fixed
+            .parse(
+                "turn it off",
+                &embedder(),
+                1.0,
+                &TurnQuery::new(Ranking::word_overlap())
+            )
+            .unwrap(),
+        off
+    );
+    assert_eq!(
+        fixed
+            .parse(
+                "spegnila",
+                &embedder(),
+                1.0,
+                &TurnQuery::new(Ranking::word_overlap())
+            )
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        switchable
+            .parse(
+                "turn it off",
+                &embedder(),
+                1.0,
+                &TurnQuery::new(Ranking::word_overlap())
+            )
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        switchable
+            .parse(
+                "spegnila",
+                &embedder(),
+                1.0,
+                &TurnQuery::new(Ranking::word_overlap())
+            )
+            .unwrap(),
+        off
+    );
 }
 
 #[test]
@@ -191,11 +242,12 @@ fn manual_turn_commands_can_override_the_handler() {
             input: &'a str,
             _: &esp_agent_turns::Embedder,
             _: f32,
-        ) -> Option<Command<'a, Select>> {
-            Some(Command {
+            _: &esp_agent_turns::TurnQuery<'_>,
+        ) -> Result<Option<Command<'a, Select>>, esp_agent_ranking::SearchError> {
+            Ok(input.strip_prefix("pick ").map(|target| Command {
                 action: Select,
-                target: TargetSelector::Explicit(input.strip_prefix("pick ")?),
-            })
+                target: TargetSelector::Explicit(target),
+            }))
         }
 
         fn resolve_targets(&self, selector: &str) -> TargetMatch {
@@ -240,12 +292,26 @@ fn manual_turn_commands_can_override_the_handler() {
     ] {
         assert_eq!(Select::parse_command(input).map(|cmd| cmd.target), direct);
         assert_eq!(
-            adapter.parse(input, &embedder(), 1.0).map(|cmd| cmd.target),
+            adapter
+                .parse(
+                    input,
+                    &embedder(),
+                    1.0,
+                    &TurnQuery::new(Ranking::semantic())
+                )
+                .unwrap()
+                .map(|cmd| cmd.target),
             legacy
         );
         assert_eq!(
             switchable
-                .parse(input, &embedder(), 1.0)
+                .parse(
+                    input,
+                    &embedder(),
+                    1.0,
+                    &TurnQuery::new(Ranking::semantic())
+                )
+                .unwrap()
                 .map(|cmd| cmd.target),
             switched
         );
@@ -384,7 +450,13 @@ fn adapter_runs_a_complete_agent_turn() {
         Ok::<_, ()>("both dimmed")
     });
     assert_eq!(
-        conversation.turn("dim room to 37%", 1.0, &mut adapter),
+        conversation
+            .turn(
+                RankQuery::new("dim room to 37%").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut adapter
+            )
+            .unwrap(),
         TurnOutcome::Executed("both dimmed")
     );
 }
@@ -402,7 +474,13 @@ fn standard_handler_and_catalog_agree_on_spaced_trailing_punctuation() {
         Ok::<(), ()>(())
     });
     assert_eq!(
-        conversation.turn("select Desk Lamp ! ? .", 1.0, &mut adapter),
+        conversation
+            .turn(
+                RankQuery::new("select Desk Lamp ! ? .").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut adapter
+            )
+            .unwrap(),
         TurnOutcome::Executed(())
     );
     assert_eq!(
@@ -719,11 +797,23 @@ fn runtime_catalog_dispatches_names_and_groups_through_the_handler() {
         Ok::<_, ()>(())
     });
     assert_eq!(
-        conversation.turn("dim the ENTRéE LAMP to 5%", 1.0, &mut handler),
+        conversation
+            .turn(
+                RankQuery::new("dim the ENTRéE LAMP to 5%").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Executed(())
     );
     assert_eq!(
-        conversation.turn("dim room lights to 37%", 1.0, &mut handler),
+        conversation
+            .turn(
+                RankQuery::new("dim room lights to 37%").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Executed(())
     );
     drop(handler);
@@ -749,7 +839,13 @@ fn runtime_choice_clarifies_and_a_reply_alias_answers_after_a_refresh() {
         panic!("a choice must not dispatch before the user answers")
     });
     assert_eq!(
-        conversation.turn("dim lamp to 20%", 1.0, &mut handler),
+        conversation
+            .turn(
+                RankQuery::new("dim lamp to 20%").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Clarify(vec![1, 2])
     );
     drop(handler);
@@ -763,7 +859,13 @@ fn runtime_choice_clarifies_and_a_reply_alias_answers_after_a_refresh() {
         Ok::<_, ()>("dimmed")
     });
     assert_eq!(
-        conversation.turn("bureau près", 1.0, &mut handler),
+        conversation
+            .turn(
+                RankQuery::new("bureau près").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Executed("dimmed")
     );
     drop(handler);
@@ -866,17 +968,35 @@ fn pending_choice_keeps_members_after_a_missing_middle_member() {
     let mut lights = three_lamps();
     let dispatch = |_, ids: &[u32]| Ok::<_, ()>(ids.to_vec());
     assert_eq!(
-        conversation.turn("dim lamp to 20%", 1.0, &mut Op::handler(&lights, dispatch)),
+        conversation
+            .turn(
+                RankQuery::new("dim lamp to 20%").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut Op::handler(&lights, dispatch)
+            )
+            .unwrap(),
         TurnOutcome::Clarify(vec![1, 2, 3])
     );
     lights.remove(2).unwrap();
     let mut handler = Op::handler(&lights, dispatch);
     assert_eq!(
-        conversation.turn("floor lamp", 1.0, &mut handler),
+        conversation
+            .turn(
+                RankQuery::new("floor lamp").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Clarify(vec![1, 3])
     );
     assert_eq!(
-        conversation.turn("wall one", 1.0, &mut handler),
+        conversation
+            .turn(
+                RankQuery::new("wall one").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Executed(vec![3])
     );
 }
@@ -913,7 +1033,13 @@ fn remembered_group_only_offers_members_that_are_still_available() {
             Ok::<_, ()>(())
         });
         assert_eq!(
-            conversation.turn("select room", 1.0, &mut handler),
+            conversation
+                .turn(
+                    RankQuery::new("select room").with_ranking(Ranking::word_overlap()),
+                    1.0,
+                    &mut handler
+                )
+                .unwrap(),
             TurnOutcome::Executed(())
         );
         drop(handler);
@@ -925,11 +1051,13 @@ fn remembered_group_only_offers_members_that_are_still_available() {
             panic!("dispatched to {ids:?} before the user answered; removed {removed:?}")
         };
         assert_eq!(
-            conversation.turn(
-                "dim that to 20%",
-                1.0,
-                &mut Op::handler(&lights, no_dispatch)
-            ),
+            conversation
+                .turn(
+                    RankQuery::new("dim that to 20%").with_ranking(Ranking::word_overlap()),
+                    1.0,
+                    &mut Op::handler(&lights, no_dispatch)
+                )
+                .unwrap(),
             previous,
             "removed {removed:?}"
         );
@@ -938,7 +1066,13 @@ fn remembered_group_only_offers_members_that_are_still_available() {
             Ok::<_, ()>(ids.to_vec())
         });
         assert_eq!(
-            conversation.turn("wall one", 1.0, &mut handler),
+            conversation
+                .turn(
+                    RankQuery::new("wall one").with_ranking(Ranking::word_overlap()),
+                    1.0,
+                    &mut handler
+                )
+                .unwrap(),
             reply,
             "removed {removed:?}"
         );
@@ -956,7 +1090,13 @@ fn removed_remembered_device_reaches_the_callback_for_rejection() {
     let mut lights = runtime_lights(discovered());
     let mut handler = Op::handler(&lights, |_, _| Ok::<_, &str>(()));
     assert_eq!(
-        conversation.turn("select floor lamp", 1.0, &mut handler),
+        conversation
+            .turn(
+                RankQuery::new("select floor lamp").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Executed(())
     );
     drop(handler);
@@ -969,7 +1109,13 @@ fn removed_remembered_device_reaches_the_callback_for_rejection() {
         Err::<(), _>("offline")
     });
     assert_eq!(
-        conversation.turn("select that", 1.0, &mut handler),
+        conversation
+            .turn(
+                RankQuery::new("select that").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Failed("offline")
     );
 }
@@ -987,18 +1133,26 @@ fn rediscovered_device_does_not_rejoin_a_narrowed_pending_question() {
         panic!("a choice must not dispatch before the user answers")
     };
     assert_eq!(
-        conversation.turn(
-            "dim lamp to 20%",
-            1.0,
-            &mut Op::handler(&lights, no_dispatch)
-        ),
+        conversation
+            .turn(
+                RankQuery::new("dim lamp to 20%").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut Op::handler(&lights, no_dispatch)
+            )
+            .unwrap(),
         TurnOutcome::Clarify(vec![1, 2])
     );
     // The floor lamp disappears from the network before the user answers.
     let floor = lights.remove(2).unwrap();
     let lookup: &dyn TargetLookup = &lights;
     assert_eq!(
-        conversation.turn("floor lamp", 1.0, &mut Op::handler(&lookup, no_dispatch)),
+        conversation
+            .turn(
+                RankQuery::new("floor lamp").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut Op::handler(&lookup, no_dispatch)
+            )
+            .unwrap(),
         TurnOutcome::Clarify(vec![1])
     );
     // Rediscovery restores the shared alias, but the last question only offered the desk lamp.
@@ -1009,7 +1163,13 @@ fn rediscovered_device_does_not_rejoin_a_narrowed_pending_question() {
         Ok::<_, ()>(())
     });
     assert_eq!(
-        conversation.turn("near", 1.0, &mut handler),
+        conversation
+            .turn(
+                RankQuery::new("near").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Executed(())
     );
     drop(handler);
@@ -1043,7 +1203,13 @@ fn sentence_punctuation_does_not_dispatch_to_a_device_named_like_the_previous_wo
         ("select the it", 2),
     ] {
         assert_eq!(
-            conversation.turn(input, 1.0, &mut handler),
+            conversation
+                .turn(
+                    RankQuery::new(input).with_ranking(Ranking::word_overlap()),
+                    1.0,
+                    &mut handler
+                )
+                .unwrap(),
             TurnOutcome::Executed(vec![expected]),
             "{input}"
         );
@@ -1079,7 +1245,13 @@ fn configured_previous_punctuation_is_preserved_before_trailing_marks() {
         ("pick ité now", 3),
     ] {
         assert_eq!(
-            conversation.turn(input, 1.0, &mut handler),
+            conversation
+                .turn(
+                    RankQuery::new(input).with_ranking(Ranking::word_overlap()),
+                    1.0,
+                    &mut handler
+                )
+                .unwrap(),
             TurnOutcome::Executed(vec![expected]),
             "{input}"
         );
@@ -1112,7 +1284,13 @@ fn ranked_turns_respect_punctuation_in_the_previous_target_word() {
         ("fox it! and floor now", TurnOutcome::Unrecognized),
     ] {
         assert_eq!(
-            conversation.turn(input, 0.5, &mut handler),
+            conversation
+                .turn(
+                    RankQuery::new(input).with_ranking(Ranking::word_overlap()),
+                    0.5,
+                    &mut handler
+                )
+                .unwrap(),
             expected,
             "{input}"
         );
@@ -1131,18 +1309,36 @@ fn removing_all_dynamic_choices_clears_the_pending_question() {
     let dispatch = |_, _: &[u32]| -> Result<(), ()> { panic!("no choice was made") };
     let mut handler = Op::handler(&lights, dispatch);
     assert_eq!(
-        conversation.turn("dim lamp to 20%", 1.0, &mut handler),
+        conversation
+            .turn(
+                RankQuery::new("dim lamp to 20%").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Clarify(vec![1, 2])
     );
     drop(handler);
     lights.clear();
     let mut handler = Op::handler(&lights, dispatch);
     assert_eq!(
-        conversation.turn("desk one", 1.0, &mut handler),
+        conversation
+            .turn(
+                RankQuery::new("desk one").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::NeedTarget
     );
     assert_eq!(
-        conversation.turn("near", 1.0, &mut handler),
+        conversation
+            .turn(
+                RankQuery::new("near").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Unrecognized
     );
 }
@@ -1158,11 +1354,23 @@ fn switching_static_catalogs_does_not_prune_pending_choices() {
         .build();
     let dispatch = |_, _: &[u32]| -> Result<(), ()> { panic!("no choice was made") };
     assert_eq!(
-        conversation.turn("dim lamp to 20%", 1.0, &mut Op::handler(&LIGHTS, dispatch)),
+        conversation
+            .turn(
+                RankQuery::new("dim lamp to 20%").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut Op::handler(&LIGHTS, dispatch)
+            )
+            .unwrap(),
         TurnOutcome::Clarify(vec![1, 2])
     );
     assert_eq!(
-        conversation.turn("floor lamp", 1.0, &mut Op::handler(&DESK_ONLY, dispatch)),
+        conversation
+            .turn(
+                RankQuery::new("floor lamp").with_ranking(Ranking::word_overlap()),
+                1.0,
+                &mut Op::handler(&DESK_ONLY, dispatch)
+            )
+            .unwrap(),
         TurnOutcome::Clarify(vec![1, 2])
     );
 }
@@ -1315,12 +1523,36 @@ fn adapter_parses_with_the_vocabulary_it_was_given() {
         Err::<(), _>("offline")
     });
     assert_eq!(
-        adapter.parse("select desk", &embedder(), 1.0),
+        adapter
+            .parse(
+                "select desk",
+                &embedder(),
+                1.0,
+                &TurnQuery::new(Ranking::word_overlap())
+            )
+            .unwrap(),
         select("desk")
     );
     adapter.set_vocabulary(Vocabulary::new(scegli));
-    assert_eq!(adapter.parse("select desk", &embedder(), 1.0), None);
-    let command = adapter.parse("scegli desk", &embedder(), 1.0);
+    assert_eq!(
+        adapter
+            .parse(
+                "select desk",
+                &embedder(),
+                1.0,
+                &TurnQuery::new(Ranking::semantic())
+            )
+            .unwrap(),
+        None
+    );
+    let command = adapter
+        .parse(
+            "scegli desk",
+            &embedder(),
+            1.0,
+            &TurnQuery::new(Ranking::semantic()),
+        )
+        .unwrap();
     assert_eq!(command, select("desk"));
     assert_eq!(
         adapter.dispatch(command.unwrap().action, &[1]),
@@ -1328,7 +1560,14 @@ fn adapter_parses_with_the_vocabulary_it_was_given() {
     );
     adapter.set_vocabulary(Vocabulary::derived());
     assert_eq!(
-        adapter.parse("select desk", &embedder(), 1.0),
+        adapter
+            .parse(
+                "select desk",
+                &embedder(),
+                1.0,
+                &TurnQuery::new(Ranking::word_overlap())
+            )
+            .unwrap(),
         select("desk")
     );
 }

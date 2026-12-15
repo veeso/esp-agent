@@ -2,7 +2,7 @@
 //! [`esp-agent-chunker`](esp_agent_chunker).
 //!
 //! This module needs the `chunker` feature. It does not need `search`, but its passages are
-//! ready to index in a [`Knowledge`](crate::search::Knowledge) store.
+//! ready to index in a [`Corpus`](crate::search::Corpus).
 //!
 //! # Splitting documents into passages
 //!

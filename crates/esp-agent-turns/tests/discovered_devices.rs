@@ -5,6 +5,7 @@ use core::convert::Infallible;
 use std::collections::BTreeMap;
 
 use esp_agent_model::{Model, model};
+use esp_agent_ranking::{Query, Ranking};
 use esp_agent_turns::{
     CatalogError, Command, CommandHandler, Conversation, DynamicTargetCatalog, Embedder,
     RuntimeVocabulary, TargetId, TargetSelector, TurnCommands, TurnOutcome, Vocabulary,
@@ -121,13 +122,25 @@ fn a_discovered_lamp_keeps_its_place_across_a_language_change() {
         .build();
     let mut handler = CommandHandler::new(&catalog, Vocabulary::new(english), switch);
 
-    let outcome = conversation.turn("Turn on Luna", 1.0, &mut handler);
+    let outcome = conversation
+        .turn(
+            Query::new("Turn on Luna").with_ranking(Ranking::semantic()),
+            1.0,
+            &mut handler,
+        )
+        .unwrap();
     assert_eq!(outcome, TurnOutcome::Executed((Action::TurnOn, vec![42])));
     assert_eq!(reply("en", &catalog, &outcome), "Luna is on.");
 
     handler.set_vocabulary(languages["it"].clone());
 
-    let outcome = conversation.turn("Spegnila", 1.0, &mut handler);
+    let outcome = conversation
+        .turn(
+            Query::new("Spegnila").with_ranking(Ranking::semantic()),
+            1.0,
+            &mut handler,
+        )
+        .unwrap();
     assert_eq!(outcome, TurnOutcome::Executed((Action::TurnOff, vec![42])));
     assert_eq!(reply("it", &catalog, &outcome), "Luna è spenta.");
 }
@@ -142,15 +155,33 @@ fn a_custom_phrase_acts_on_the_previous_target() {
     let mut handler = CommandHandler::new(&catalog, Vocabulary::new(english), switch);
 
     assert_eq!(
-        conversation.turn("Lights out", 1.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("Lights out").with_ranking(Ranking::semantic()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::NeedTarget
     );
     assert_eq!(
-        conversation.turn("Turn on Luna", 1.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("Turn on Luna").with_ranking(Ranking::semantic()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Executed((Action::TurnOn, vec![42]))
     );
     assert_eq!(
-        conversation.turn("Lights out", 1.0, &mut handler),
+        conversation
+            .turn(
+                Query::new("Lights out").with_ranking(Ranking::semantic()),
+                1.0,
+                &mut handler
+            )
+            .unwrap(),
         TurnOutcome::Executed((Action::TurnOff, vec![42]))
     );
 }
@@ -165,15 +196,33 @@ fn every_language_in_the_map_reaches_the_same_device() {
     let mut handler = CommandHandler::new(&catalog, Vocabulary::new(english), switch);
 
     handler.set_vocabulary(languages["de"].clone());
-    let outcome = conversation.turn("Schalte Luna ein", 1.0, &mut handler);
+    let outcome = conversation
+        .turn(
+            Query::new("Schalte Luna ein").with_ranking(Ranking::word_overlap()),
+            1.0,
+            &mut handler,
+        )
+        .unwrap();
     assert_eq!(outcome, TurnOutcome::Executed((Action::TurnOn, vec![42])));
     assert_eq!(reply("de", &catalog, &outcome), "Luna ist an.");
-    let outcome = conversation.turn("Mach sie aus", 1.0, &mut handler);
+    let outcome = conversation
+        .turn(
+            Query::new("Mach sie aus").with_ranking(Ranking::word_overlap()),
+            1.0,
+            &mut handler,
+        )
+        .unwrap();
     assert_eq!(outcome, TurnOutcome::Executed((Action::TurnOff, vec![42])));
     assert_eq!(reply("de", &catalog, &outcome), "Luna ist aus.");
 
     handler.set_vocabulary(languages["it"].clone());
-    let outcome = conversation.turn("Accendi Luna", 1.0, &mut handler);
+    let outcome = conversation
+        .turn(
+            Query::new("Accendi Luna").with_ranking(Ranking::word_overlap()),
+            1.0,
+            &mut handler,
+        )
+        .unwrap();
     assert_eq!(outcome, TurnOutcome::Executed((Action::TurnOn, vec![42])));
     assert_eq!(reply("it", &catalog, &outcome), "Luna è accesa.");
 }
@@ -188,11 +237,23 @@ fn a_replaced_language_no_longer_understands_the_old_phrases() {
     let mut handler = CommandHandler::new(&catalog, Vocabulary::new(english), switch);
 
     handler.set_vocabulary(languages["it"].clone());
-    let outcome = conversation.turn("Turn on Luna", 1.0, &mut handler);
+    let outcome = conversation
+        .turn(
+            Query::new("Turn on Luna").with_ranking(Ranking::word_overlap()),
+            1.0,
+            &mut handler,
+        )
+        .unwrap();
     assert_eq!(outcome, TurnOutcome::Unrecognized);
     assert_eq!(reply("it", &catalog, &outcome), "Scusa, non ho capito.");
 
     handler.set_vocabulary(Vocabulary::new(english));
-    let outcome = conversation.turn("Turn on Luna", 1.0, &mut handler);
+    let outcome = conversation
+        .turn(
+            Query::new("Turn on Luna").with_ranking(Ranking::semantic()),
+            1.0,
+            &mut handler,
+        )
+        .unwrap();
     assert_eq!(reply("en", &catalog, &outcome), "Luna is on.");
 }

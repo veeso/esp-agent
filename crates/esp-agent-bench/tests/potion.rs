@@ -1,10 +1,9 @@
 //! Checks the behavior that depends on the vocabulary and the scores of potion-2M.
 
 use esp_agent::chunker::{ChunkConfig, ChunkError, Chunker};
-use esp_agent::classifier::{
-    MatchDecision, MatchPolicy, PolicyError, SemanticClassifier, UnknownReason,
-};
+use esp_agent::classifier::{MatchDecision, MatchPolicy, SemanticClassifier, UnknownReason};
 use esp_agent::model::Embedder;
+use esp_agent::ranking::Query;
 use esp_agent_bench::MODELS;
 use esp_agent_bench::baseline::POTION_BASE_2M;
 use esp_agent_bench::corpus::CORPUS;
@@ -46,7 +45,8 @@ fn labels(decision: &MatchDecision<usize>) -> Vec<usize> {
 }
 
 #[test]
-fn default_policy_separates_matches_ties_and_unsupported_text() -> Result<(), PolicyError> {
+fn default_policy_separates_matches_ties_and_unsupported_text()
+-> Result<(), Box<dyn std::error::Error>> {
     let embedder = Embedder::new(potion());
     let mut classifier = SemanticClassifier::new(&embedder);
     for (index, text) in CORPUS.iter().enumerate() {
@@ -55,15 +55,15 @@ fn default_policy_separates_matches_ties_and_unsupported_text() -> Result<(), Po
             .expect("eight labels fit the default limits");
     }
     let strict = MatchPolicy::default();
-    let decision = classifier.decide("What does a watchdog reset mean?", &strict)?;
+    let decision = classifier.decide(Query::new("What does a watchdog reset mean?"), &strict)?;
     assert!(matches!(decision, MatchDecision::Matched(..)));
     assert_eq!(labels(&decision), [6]);
     // The baseline's labeled ties lead by 0.122 and 0.048, under the default 0.15. The robot
     // arm sentence trails the crash tie by 0.146, so the classifier offers it too.
-    let decision = classifier.decide("pump bearing", &strict)?;
+    let decision = classifier.decide(Query::new("pump bearing"), &strict)?;
     assert!(matches!(decision, MatchDecision::Ambiguous(..)));
     assert_eq!(labels(&decision), [1, 0]);
-    let decision = classifier.decide("find out why the device crashed", &strict)?;
+    let decision = classifier.decide(Query::new("find out why the device crashed"), &strict)?;
     assert!(matches!(decision, MatchDecision::Ambiguous(..)));
     assert_eq!(labels(&decision), [7, 6, 5]);
     for (input, reason) in [
@@ -75,13 +75,13 @@ fn default_policy_separates_matches_ties_and_unsupported_text() -> Result<(), Po
         ("ᚠᚢᚦ ᚨᚱᚲ", UnknownReason::NoKnownTokens),
     ] {
         assert!(
-            matches!(classifier.decide(input, &strict)?, MatchDecision::Unknown(r, _) if r == reason),
+            matches!(classifier.decide(Query::new(input), &strict)?, MatchDecision::Unknown(r, _) if r == reason),
             "{input}"
         );
     }
     // A looser policy for read-only lookups accepts the nearer pump bearing sentence.
     let lookup = MatchPolicy::default().min_margin(0.12);
-    let decision = classifier.decide("pump bearing", &lookup)?;
+    let decision = classifier.decide(Query::new("pump bearing"), &lookup)?;
     assert!(matches!(decision, MatchDecision::Matched(..)));
     assert_eq!(labels(&decision), [1]);
     Ok(())

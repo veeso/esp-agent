@@ -8,7 +8,7 @@ Unpublished criterion benchmarks that run on regular computers.
 
 - `src/lib.rs`: `MODELS`, one `BenchModel` per supported model (the order of
   `MODELS` in `examples/common/src/baseline.rs`), and the shared inputs.
-- `benches/`: one file per group (`tokenize`, `embed`, `search`, `chunker`).
+- `benches/`: one file per group (`tokenize`, `embed`, `ranking`, `search`, `chunker`).
 - `src/report.rs` and `src/bin/bench_report.rs`: render the criterion results
   as Markdown.
 - `tests/encodings.rs`: checks every table encoding against the µSEM host
@@ -18,6 +18,8 @@ Unpublished criterion benchmarks that run on regular computers.
   potion-2M, which the default model does not reproduce.
 - `src/exact_terms.rs`: the exact-term corpus and cases that compare the search
   strategies.
+- `src/shared_ranking.rs`: the classifier and lamp fixtures that every ranking
+  answers, which `benches/ranking.rs` times and `baseline_report` scores.
 - `src/quality.rs` and `src/bin/baseline_report.rs`: score the frozen baseline
   cases of `examples/common/src/baseline.rs` and print the host baseline. The
   crate includes that file, `corpus.rs`, `console.rs`, and the home of

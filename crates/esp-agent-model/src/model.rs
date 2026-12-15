@@ -316,8 +316,7 @@ impl Model {
     /// Returns `true` when both models share their table and vocabulary and have equal shapes.
     ///
     /// This compares the addresses and lengths of the two slices for each model.
-    /// The retrieval crate's `Agent::new` requires this check to pass for its model
-    /// and the model in its knowledge store. Use a copy of the same handle for both.
+    /// Use a copy of the same handle wherever two embedders must share a model.
     #[must_use]
     pub fn same_as(&self, other: &Self) -> bool {
         core::ptr::eq(self.table, other.table)

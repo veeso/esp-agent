@@ -1,5 +1,6 @@
 //! A `no_std` BERT WordPiece tokenizer.
 
+use alloc::collections::TryReserveError;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -250,6 +251,27 @@ impl WordPieceTokenizer {
         ids: &mut Vec<u32>,
         keep_unk: bool,
     ) {
+        self.encode_parts_with::<false>(text, normalized, ids, keep_unk)
+            .expect("infallible tokenization");
+    }
+
+    /// Like `encode_parts` but reports a refused scratch reservation.
+    pub(crate) fn try_encode_parts(
+        &self,
+        text: &str,
+        normalized: &mut NormalizedText,
+        ids: &mut Vec<u32>,
+    ) -> Result<(), TryReserveError> {
+        self.encode_parts_with::<true>(text, normalized, ids, false)
+    }
+
+    fn encode_parts_with<const FALLIBLE: bool>(
+        &self,
+        text: &str,
+        normalized: &mut NormalizedText,
+        ids: &mut Vec<u32>,
+        keep_unk: bool,
+    ) -> Result<(), TryReserveError> {
         ids.clear();
         let mut remaining = self.max_length;
         let mut rest = text;
@@ -267,22 +289,24 @@ impl WordPieceTokenizer {
                 })
                 .map_or(rest.len(), |(offset, c)| probe + offset + c.len_utf8());
             let (window, tail) = rest.split_at(end);
-            normalized.normalize(window);
-            remaining = self.encode_normalized(&normalized.text, ids, remaining, keep_unk);
+            normalized.normalize_with::<FALLIBLE>(window)?;
+            remaining =
+                self.encode_normalized::<FALLIBLE>(&normalized.text, ids, remaining, keep_unk)?;
             rest = tail;
         }
+        Ok(())
     }
 
-    fn encode_normalized(
+    fn encode_normalized<const FALLIBLE: bool>(
         &self,
         text: &str,
         ids: &mut Vec<u32>,
         mut remaining: usize,
         keep_unk: bool,
-    ) -> usize {
-        let mut encode_word = |word: &str| {
-            remaining -= self.word_piece(word, ids, remaining, keep_unk);
-            remaining == 0
+    ) -> Result<usize, TryReserveError> {
+        let mut encode_word = |word: &str| -> Result<bool, TryReserveError> {
+            remaining -= self.word_piece::<FALLIBLE>(word, ids, remaining, keep_unk)?;
+            Ok(remaining == 0)
         };
         // Byte index where the word currently being scanned began (None between words).
         let mut word_start: Option<usize> = None;
@@ -295,13 +319,13 @@ impl WordPieceTokenizer {
             if is_space || is_punct {
                 // A separator ends the word we were scanning, if any.
                 if let Some(start) = word_start.take()
-                    && encode_word(&text[start..i])
+                    && encode_word(&text[start..i])?
                 {
-                    return 0;
+                    return Ok(0);
                 }
                 // Punctuation is not just a separator: it is also a one-char word itself.
-                if is_punct && encode_word(&text[i..i + c.len_utf8()]) {
-                    return 0;
+                if is_punct && encode_word(&text[i..i + c.len_utf8()])? {
+                    return Ok(0);
                 }
             } else if word_start.is_none() {
                 // First ordinary char after a separator: a new word starts here.
@@ -310,9 +334,9 @@ impl WordPieceTokenizer {
         }
         // The text may end in the middle of a word (no trailing separator): flush it.
         if let Some(start) = word_start {
-            encode_word(&text[start..]);
+            encode_word(&text[start..])?;
         }
-        remaining
+        Ok(remaining)
     }
 
     /// Greedy longest-match-first WordPiece over one pre-tokenized word.
@@ -324,13 +348,13 @@ impl WordPieceTokenizer {
     /// -> "##aff" (hit); then "##able" (hit) => [un, ##aff, ##able].
     /// If at any point not even a single char matches, the *whole word* becomes [UNK].
     /// Returns how many tokens count toward truncation, including filtered unknown IDs.
-    fn word_piece(
+    fn word_piece<const FALLIBLE: bool>(
         &self,
         word: &str,
         ids: &mut Vec<u32>,
         remaining: usize,
         keep_unk: bool,
-    ) -> usize {
+    ) -> Result<usize, TryReserveError> {
         let mut consumed = 0;
         // Where this word's ids begin in `ids`, so we can roll them back on failure.
         let first_id = ids.len();
@@ -367,6 +391,9 @@ impl WordPieceTokenizer {
                     if consumed < remaining {
                         consumed += 1;
                         if keep_unk || id != self.unk_id {
+                            if FALLIBLE {
+                                ids.try_reserve(1)?;
+                            }
                             ids.push(id);
                         }
                     }
@@ -381,11 +408,14 @@ impl WordPieceTokenizer {
             // The whole word is unknown, not just the piece that failed.
             ids.truncate(first_id);
             if keep_unk {
+                if FALLIBLE {
+                    ids.try_reserve(1)?;
+                }
                 ids.push(self.unk_id);
             }
-            return 1;
+            return Ok(1);
         }
-        consumed
+        Ok(consumed)
     }
 }
 
@@ -419,42 +449,73 @@ impl NormalizedText {
     }
 
     fn normalize(&mut self, text: &str) {
+        self.normalize_with::<false>(text)
+            .expect("infallible normalization");
+    }
+
+    fn normalize_with<const FALLIBLE: bool>(&mut self, text: &str) -> Result<(), TryReserveError> {
         self.text.clear();
+        self.marks.clear();
         for c in text
             .chars()
             .filter(|&c| c != '\0' && c != '\u{fffd}' && !is_control(c))
         {
             let c = if c.is_whitespace() { ' ' } else { c };
-            if is_chinese_char(c) {
-                self.push_decomposed(' ');
-                decompose_canonical(c, |part| self.push_decomposed(part));
-                self.push_decomposed(' ');
-            } else {
-                decompose_canonical(c, |part| self.push_decomposed(part));
+            let pad = is_chinese_char(c);
+            if pad {
+                self.push_decomposed::<FALLIBLE>(' ')?;
+            }
+            let mut result = Ok(());
+            decompose_canonical(c, |part| {
+                if result.is_ok() {
+                    result = self.push_decomposed::<FALLIBLE>(part);
+                }
+            });
+            result?;
+            if pad {
+                self.push_decomposed::<FALLIBLE>(' ')?;
             }
         }
-        self.flush_marks();
+        self.flush_marks::<FALLIBLE>()
     }
 
-    fn push_decomposed(&mut self, c: char) {
+    fn push_decomposed<const FALLIBLE: bool>(&mut self, c: char) -> Result<(), TryReserveError> {
         let class = canonical_combining_class(c);
         // A starter ends the preceding run even when accent stripping discards it.
         if class == 0 {
-            self.flush_marks();
+            self.flush_marks::<FALLIBLE>()?;
         }
         if c.general_category() != GeneralCategory::NonspacingMark {
             if class == 0 {
+                if FALLIBLE {
+                    self.text
+                        .try_reserve(c.to_lowercase().map(char::len_utf8).sum())?;
+                }
                 self.text.extend(c.to_lowercase());
             } else {
+                if FALLIBLE {
+                    self.marks.try_reserve(1)?;
+                }
                 self.marks.push((class, self.marks.len(), c));
             }
         }
+        Ok(())
     }
 
-    fn flush_marks(&mut self) {
+    fn flush_marks<const FALLIBLE: bool>(&mut self) -> Result<(), TryReserveError> {
+        if FALLIBLE {
+            let bytes = self
+                .marks
+                .iter()
+                .flat_map(|&(_, _, c)| c.to_lowercase())
+                .map(char::len_utf8)
+                .sum();
+            self.text.try_reserve(bytes)?;
+        }
         self.marks.sort_unstable();
         self.text
             .extend(self.marks.drain(..).flat_map(|(_, _, c)| c.to_lowercase()));
+        Ok(())
     }
 }
 
@@ -579,7 +640,9 @@ mod tests {
             WordPieceTokenizer::new(vocab(&[(&piece, 1), (&continuation, 2)]), 0, 2000, 1);
         let word = piece.repeat(10);
         let mut ids = alloc::vec::Vec::new();
-        tokenizer.word_piece(&word, &mut ids, 1, true);
+        tokenizer
+            .word_piece::<false>(&word, &mut ids, 1, true)
+            .unwrap();
         assert_eq!(ids, [1]);
         assert_eq!(tokenizer.encode_with_unk(&alloc::format!("{word}x")), [0]);
     }
@@ -637,7 +700,9 @@ mod tests {
             for limit in [1, 2, 8] {
                 let tokenizer = tokenizer(100, limit);
                 let mut expected = alloc::vec::Vec::new();
-                tokenizer.encode_normalized(&normalize(&text), &mut expected, limit, true);
+                tokenizer
+                    .encode_normalized::<false>(&normalize(&text), &mut expected, limit, true)
+                    .unwrap();
                 assert_eq!(tokenizer.encode_with_unk(&text), expected, "{tail:?}");
             }
         }

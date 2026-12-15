@@ -11,7 +11,8 @@ use alloc::vec::Vec;
 use core::fmt::Display;
 
 use esp_agent::model::{Embedder, Model, Scratch};
-use esp_agent::search::{Agent, Hit, Knowledge, SearchQuery};
+use esp_agent::ranking::Query;
+use esp_agent::search::{Corpus, Hit, LexicalScratch};
 use esp_backtrace as _;
 use esp_bootloader_esp_idf::partitions::{PARTITION_TABLE_MAX_LEN, read_partition_table};
 use esp_hal::flash::{Config as FlashConfig, Flash};
@@ -75,9 +76,8 @@ fn main() -> ! {
         encoding = model.encoding()
     );
 
-    let mut knowledge = Knowledge::with_capacity(embedder, CORPUS.len());
-    knowledge.extend(CORPUS.map(|text| (text, ())));
-    let agent = Agent::new(model, &knowledge).expect("the corpus is embedded with the model");
+    let mut corpus = Corpus::with_capacity(embedder, CORPUS.len());
+    corpus.extend(CORPUS.map(|text| (text, ())));
     info!("indexed {count} sentences", count = CORPUS.len());
 
     println!();
@@ -91,6 +91,7 @@ fn main() -> ! {
     let mut editor = LineEditor::new();
     // Reused by every query, so searching does not touch the heap once they are warm.
     let mut scratch = Scratch::new();
+    let mut lexical = LexicalScratch::new();
     let mut hits = Vec::with_capacity(TOP_K);
     loop {
         print!("{PROMPT}");
@@ -99,7 +100,7 @@ fn main() -> ! {
         if query.is_empty() {
             continue;
         }
-        answer(&agent, query, &mut scratch, &mut hits);
+        answer(&corpus, query, &mut scratch, &mut lexical, &mut hits);
     }
 }
 
@@ -114,20 +115,17 @@ fn flash_hint(input: &mut SerialInput<'_>, reason: impl Display, command: &str) 
     }
 }
 
-/// Searches `agent` for `query` and prints the [`TOP_K`] closest indexed sentences.
+/// Searches `corpus` for `query` and prints the [`TOP_K`] closest indexed sentences.
 fn answer<'a>(
-    agent: &Agent<'a, ()>,
+    corpus: &'a Corpus<()>,
     query: &str,
     scratch: &mut Scratch,
+    lexical: &mut LexicalScratch,
     hits: &mut Vec<Hit<'a, ()>>,
 ) {
     let start = Instant::now();
-    agent
-        .search(
-            SearchQuery::new(query, TOP_K)
-                .scratch(scratch)
-                .context_hits(hits),
-        )
+    corpus
+        .search_into(Query::new(query), TOP_K, scratch, lexical, hits)
         .expect("a semantic search cannot fail");
     let total_us = start.elapsed().as_micros();
 

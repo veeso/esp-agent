@@ -45,7 +45,7 @@ host_toolchain := "1.100"
 host_cargo := "cargo +" + host_toolchain
 
 # Library packages that build and test on regular computers.
-host_packages := "--package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-model --package esp-agent-model-macros --package esp-agent-pack --package esp-agent-patterns --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros"
+host_packages := "--package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-model --package esp-agent-model-macros --package esp-agent-pack --package esp-agent-patterns --package esp-agent-ranking --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros"
 
 # Every facade feature the library tests and documentation enable.
 library_features := "esp-agent/chunker,esp-agent/classifier,esp-agent/f16,esp-agent/int8,esp-agent/turns"

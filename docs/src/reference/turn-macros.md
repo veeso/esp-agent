@@ -112,6 +112,7 @@ already declares `extern crate alloc` at its crate root.
 
 ```rust,ignore
 use alloc::vec::Vec;
+use esp_agent::ranking::Query;
 use esp_agent::turns::{DynamicTargetCatalog, TurnCommands, target};
 
 let mut catalog = DynamicTargetCatalog::new();
@@ -132,7 +133,7 @@ if !room_ids.is_empty() {
 }
 
 let mut handler = Action::handler(&catalog, dispatch);
-let outcome = conversation.turn("turn on desk lamp", 0.20, &mut handler);
+let outcome = conversation.turn(Query::new("turn on desk lamp"), 0.20, &mut handler)?;
 ```
 
 If the coordinator reported a device named “desk lamp”, the callback receives its
@@ -318,7 +319,7 @@ input for the target and every value. Use
 instead to get a handler whose vocabulary you can replace at run time. It
 accepts the same catalogs. See [Vocabularies](vocabularies.md). For a handler of
 your own, call `Action::parse_command` from `parse` for exact commands, or
-`Vocabulary::<Action>::derived().parse_turn(input, embedder, min_similarity, &CATALOG)`
+`Vocabulary::<Action>::derived().parse_turn(input, embedder, min_similarity, query, &CATALOG)`
 to include commands that only resemble a pattern, as the
 [firmware example](../turns.md#a-question-that-the-firmware-owns) does.
 

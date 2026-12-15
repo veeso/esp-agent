@@ -22,8 +22,9 @@ esp-agent = { version = "0.8", default-features = false, features = ["classifier
 ## Classify a technical fault
 
 In `faults.rs`, give each label a few example phrases. `add_examples` embeds them once and
-keeps only their vectors. `classify` embeds the query and returns up to `top_k`
-labels, best first, each with its score.
+keeps only their vectors. `classify` takes a [`Query`](ranking.md) with the text
+and returns up to `top_k` `RankedLabel` values, best first, each with its label
+and score.
 
 ```rust
 {{#include ../../examples/classification/src/faults.rs:faults}}
@@ -58,7 +59,7 @@ mechanical label rank first for a paraphrase.
 
 ## Route a fault report
 
-Use `classify(&report, 1)` to request only the best match. Read its `label` to
+Use `classify(Query::new(&report), 1)` to request only the best match. Read its `label` to
 choose a destination, such as a mechanical or electrical diagnostics queue.
 Read its `score` to apply a threshold calibrated on your own fault reports
 before routing them.
@@ -119,30 +120,70 @@ next route by a wide margin. The second scores 0.811 for device control and
 0.15, so the classifier asks instead of guessing. The third scores at most 0.136
 for any route, under the 0.20 minimum.
 
+## Rank with a filter, a hint, or exact terms
+
+`classify` takes the same [`Query`](ranking.md) as search and turns. Its
+`filter` removes labels before ranking, its `hint` puts preferred labels first,
+and its ranking can add exact terms to the meaning. A classifier built with
+`with_lexical_index` keeps BM25 postings of the example texts, so a hybrid query
+can tell `E42` from `E43` when an embedding cannot. Build the index before the
+first `add_examples`: a classifier that already holds examples returns
+`ClassifierError::LateLexicalIndex`.
+
+```rust
+{{#include ../../crates/esp-agent/tests/classifier.rs:classify_hybrid}}
+```
+
+The labels `42` and `43` have one example each, and the label `0` is a manual
+that the filter excludes. Semantic ranking narrowly favors `43` for the query
+about `E42`. Hybrid ranking at 0.7 favors `42`. A `RankedLabel` also reports the
+`example_index` of the best example and, for a hybrid ranking, the `semantic`
+and `lexical` component of that example. Their ranks count examples, not
+labels.
+
+A lexical query with no matching terms returns no labels. A hybrid query keeps
+examples with a positive cosine or BM25 score, so it can return a label even
+without shared terms. An example admitted by a branch with zero weight can have
+a final score of zero.
+
+A ranking that cannot run returns a `SearchError` before the query is embedded.
+`Ranking::word_overlap()` is for command turns, and `classify` returns
+`SearchError::UnsupportedRanking` for it.
+
 ## How labels are ranked
 
-- A label scores as its best example, so adding phrases never lowers its score.
+- A label scores as its best example. With semantic ranking, adding examples
+  never lowers its score. BM25 statistics and hybrid fusion can change existing
+  example scores as the classifier grows.
 - Each label appears once in the results.
-- Results come back by descending cosine similarity. Labels with equal scores
-  keep the order in which they were first added.
-- `top_k` larger than the number of labels returns every label, and `top_k` of
-  zero returns none.
+- The hint is evaluated once per ranked label after its best example is chosen.
+  Results come back hinted labels first, then by descending score. Labels with
+  equal scores keep the order in which they were first added. The score is the
+  cosine similarity for a semantic ranking, the BM25 score for a lexical one, and
+  the fused score for a hybrid one.
+- A filter removes a label before the best examples are chosen, so a rejected
+  label never appears.
+- `top_k` larger than the number of ranked labels returns all ranked labels.
+  A `top_k` of zero returns none.
 - A classifier with no labels returns no results. `add_examples` with an empty
   slice adds nothing, so it never creates a label.
-- A query with no known words scores every label `0.0`, so the labels come back
-  in the order they were added.
+- With semantic ranking, a query with no known words scores every eligible label
+  `0.0`. Without a hint, ties follow the order in which the labels were added.
 
 `similarity(a, b)` compares two texts with the same embedder and returns their
 cosine similarity, for example to check how close a phrase is to a known one.
 
 ## How a decision is made
 
-`decide` takes the query and a `MatchPolicy` and follows these steps. The first
+`decide` takes a `Query` and a `MatchPolicy` and follows these steps. The first
 step that applies decides.
 
 1. It checks the policy. A threshold that is not finite or lies outside
    `0.0..=1.0` returns a `PolicyError`, even when the query would have been
-   rejected anyway.
+   rejected anyway. A ranking other than `Ranking::semantic()` returns
+   `PolicyError::IncompatibleRanking`, because the thresholds are calibrated on
+   cosine similarity. The filter of the query applies, and the hint is ignored:
+   a hint never decides a match.
 2. It tokenizes the query. No tokens at all is `Unknown(EmptyInput)`. No known
    token is `Unknown(NoKnownTokens)`, whatever the policy. A known-token ratio
    below `min_known_token_ratio` is `Unknown(TooFewKnownTokens)`.
@@ -161,7 +202,7 @@ A score equal to `min_similarity` is viable. A positive lead equal to
 ambiguous.
 
 `classify` is the raw ranking with every score; use it to inspect scores while you
-choose thresholds.
+choose thresholds, and to rank with a hybrid query.
 
 ### Evidence
 
@@ -251,20 +292,25 @@ An addition that would exceed a limit stores nothing, not even the examples of
 a batch that would have fit. The results are never longer than the number of
 labels.
 
-The cached payload of each example consists of its embedding and one `usize`
-index identifying its label:
+The cached payload of each example consists of its embedding and two `usize`
+values: the label that owns it and its position among the examples of that label.
 
 | Item                            | Payload on 32-bit chips      |
 | ------------------------------- | ---------------------------- |
-| One example                     | `dim * 4 + 4` bytes          |
-| One example with a 64-dim model | 260 bytes                    |
-| The 64 default examples         | 16,640 bytes, about 16.3 KiB |
+| One example                     | `dim * 4 + 8` bytes          |
+| One example with a 64-dim model | 264 bytes                    |
+| The 64 default examples         | 16,896 bytes, about 16.5 KiB |
 
-Budget separately for the labels, spare vector capacity, and allocator overhead.
+Budget separately for the labels, each with a `usize` example count (4 bytes on
+these chips) and any alignment padding, as well as spare vector capacity and
+allocator overhead.
+A classifier built with `with_lexical_index` also holds the postings of the
+example texts, which `LexicalIndex::heap_size` reports.
 With stored labels and at least one requested hit, allow space for the query
-embedding and tokenizer workspace. Ranking uses one `f32` score and one
-`usize` index per stored label (8 bytes per label on these chips), even for a
-single hit. Stable sorting can require temporary storage. The returned vector
-holds up to `min(top_k, label_count)` results, each with a cloned label and
-its score. A decision allocates the query embedding, one score per label, and at
-most one result per label.
+embedding and tokenizer workspace. Semantic classification and decisions scan
+the examples and keep one winner per eligible label. Their ranking workspace
+grows with the number of labels. Lexical and hybrid rankings use a workspace
+that grows with the number of examples, including scratch for the postings.
+Classification returns up to `min(top_k, label_count)` results. A decision
+returns at most one result per label. Each result includes a cloned label,
+its score, and the winning example's evidence.

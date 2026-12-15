@@ -33,8 +33,8 @@
 //!   [`WordPieceTokenizer`](model::WordPieceTokenizer), [`Scratch`](model::Scratch), and
 //!   [`model!`](model::model!).
 //! * `search` re-exports [`esp-agent-retrieval`](esp_agent_retrieval), which searches stored
-//!   texts: [`Knowledge`](search::Knowledge), [`Index`](search::Index), and
-//!   [`Agent`](search::Agent). It exists with the `search` feature, which is on by default.
+//!   texts: [`Corpus`](search::Corpus) and [`Index`](search::Index). It exists with the `search`
+//!   feature, which is on by default.
 //! * `chunker` re-exports `esp-agent-chunker`, which splits documents into token-bounded passages
 //!   that trace back to their source: `Chunker`, `ChunkConfig`, `Passage`, `Section`, and
 //!   `ChunkError`. It exists only with the `chunker` feature.
@@ -52,14 +52,15 @@
 //!
 //! # Feature flags
 //!
-//! | name         | description                                                                      | default |
-//! |--------------|----------------------------------------------------------------------------------|---------|
-//! | `search`     | Enable the `search` module: knowledge stores, indexes, and search agents.        | ✔       |
-//! | `turns`      | Enable the `turns` module: conversations, catalogs, and vocabularies.            |         |
-//! | `chunker`    | Enable the `chunker` module: splitting documents into traceable passages.        |         |
-//! | `classifier` | Enable the `classifier` module: classification and routing by meaning.           |         |
-//! | `f16`        | Pool model tables of `f16` weights.                                              |         |
-//! | `int8`       | Pool model tables of 8-bit codes.                                                |         |
+//! | name           | description                                                                                                          | default   |
+//! | -------------- | -------------------------------------------------------------------------------------------------------------------- | --------- |
+//! | `search`       | Enable the `search` module: corpora of texts, and the search of them.                                                | ✔         |
+//! | `turns`        | Enable the `turns` module: conversations, catalogs, and vocabularies.                                                |           |
+//! | `ranking`      | Enable the `ranking` module for shared queries and candidate ranking. `search`, `classifier`, and `turns` enable it. |           |
+//! | `chunker`      | Enable the `chunker` module: splitting documents into traceable passages.                                            |           |
+//! | `classifier`   | Enable the `classifier` module: classification and routing by meaning.                                               |           |
+//! | `f16`          | Pool model tables of `f16` weights.                                                                                  |           |
+//! | `int8`         | Pool model tables of 8-bit codes.                                                                                    |           |
 //!
 //! The model layer is always available. The examples below use `usem-500k-en`
 //! with the `int8` feature. For classifier-only firmware, add this entry under
@@ -69,14 +70,15 @@
 //! esp-agent = { version = "0.8", default-features = false, features = ["classifier", "int8"] }
 //! ```
 //!
-//! | Configuration   | Default features | Additional features                      | Exposes                                       |
-//! | --------------- | ---------------- | ---------------------------------------- | --------------------------------------------- |
-//! | search only     | enabled          | `int8`                                   | model and search                              |
-//! | model only      | disabled         | `int8`                                   | model                                         |
-//! | turns only      | disabled         | `int8`, `turns`                          | model and turns                               |
-//! | chunker only    | disabled         | `chunker`, `int8`                        | model and chunker                             |
-//! | classifier only | disabled         | `classifier`, `int8`                     | model and classifier                          |
-//! | combined        | enabled          | `chunker`, `classifier`, `int8`, `turns` | model, search, turns, classifier, and chunker |
+//! | Configuration   | Default features | Additional features                      | Exposes                                                |
+//! | --------------- | ---------------- | ---------------------------------------- | ------------------------------------------------------ |
+//! | search only     | enabled          | `int8`                                   | model, ranking, and search                             |
+//! | model only      | disabled         | `int8`                                   | model                                                  |
+//! | ranking only    | disabled         | `int8`, `ranking`                        | model and ranking                                      |
+//! | turns only      | disabled         | `int8`, `turns`                          | model, ranking, and turns                              |
+//! | chunker only    | disabled         | `chunker`, `int8`                        | model and chunker                                      |
+//! | classifier only | disabled         | `classifier`, `int8`                     | model, ranking, and classifier                         |
+//! | combined        | enabled          | `chunker`, `classifier`, `int8`, `turns` | model, ranking, search, turns, classifier, and chunker |
 //!
 //! A layer whose feature is off is not compiled. `f16` and `int8` add no layer, only the
 //! pooling of their [encodings](model::Encoding), and combine with any configuration.
@@ -120,32 +122,31 @@
 //!
 //! This section needs the `search` feature, which is on by default.
 //!
-//! A [`Knowledge`](search::Knowledge) store pairs an [`Embedder`](model::Embedder) with an [`Index`](search::Index). It holds texts with a
-//! payload each, and any number of [`Agent`](search::Agent)s can borrow it. An agent takes the same
-//! [`Model`](model::Model) and returns the stored texts closest in meaning to a query:
+//! A [`Corpus`](search::Corpus) pairs an [`Embedder`](model::Embedder) with an [`Index`](search::Index). It holds
+//! arbitrary texts with a payload each and embeds both its texts and its queries with that
+//! embedder, so the model is supplied once. A [`Query`](ranking::Query) borrows the text of one
+//! request, and the corpus returns the stored texts closest in meaning to it:
 //!
 //! ```rust,ignore
 //! use esp_agent::model::{Embedder, Model, model};
-//! use esp_agent::search::{Agent, Knowledge, SearchQuery};
+//! use esp_agent::ranking::Query;
+//! use esp_agent::search::Corpus;
 //!
 //! static USEM: Model = model!("model", encoding = "int8-row");
 //!
-//! let mut knowledge = Knowledge::new(Embedder::new(USEM));
-//! knowledge.insert("The thermostat lowers the heating to 17 degrees at night.", 1);
-//! knowledge.insert("A watchdog reset in the log means the main task stopped responding.", 2);
-//! let agent = Agent::new(USEM, &knowledge).expect("the store is embedded with USEM");
-//! let best = agent.search(SearchQuery::new("What does a watchdog reset mean?", 1)).expect("a semantic search cannot fail");
+//! let mut corpus = Corpus::new(Embedder::new(USEM));
+//! corpus.insert("The thermostat lowers the heating to 17 degrees at night.", 1);
+//! corpus.insert("A watchdog reset in the log means the main task stopped responding.", 2);
+//! let best = corpus.search(Query::new("What does a watchdog reset mean?"), 1).expect("a semantic search cannot fail");
 //! ```
-//!
-//! [`Agent::new`](search::Agent::new) returns [`AgentError::ModelMismatch`](search::AgentError::ModelMismatch) when the store was embedded with
-//! another model, since vectors of two models cannot be compared.
 //!
 //! A plain search scores every stored entry by cosine similarity, so scores stay correct when
 //! the embedder's `normalize` setting is off. Hits come back by descending score, and
-//! entries with equal scores keep their insertion order. A `k` larger than the number of
-//! entries returns every entry, and a `k` of zero returns none. A query with no known
+//! entries with equal scores keep their insertion order. A `top_k` larger than the number of
+//! entries returns every entry, and a `top_k` of zero returns none. A query with no known
 //! words scores every entry `0.0`, so the hits are the first entries in insertion order.
-//! An [`Index`](search::Index) stores vectors you computed yourself in the same way.
+//! Hits borrow the corpus, never the query. An [`Index`](search::Index) stores vectors you
+//! computed yourself in the same way.
 //!
 //! # Filtering by device context
 //!
@@ -161,13 +162,12 @@
 //!     error: u16,
 //! }
 //!
-//! let mut manuals = Knowledge::new(Embedder::new(USEM));
+//! let mut manuals = Corpus::new(Embedder::new(USEM));
 //! manuals.insert("Press Reset.", Manual { revision: 1, error: 7 });
 //! manuals.insert("Hold Reset.", Manual { revision: 2, error: 7 });
 //! manuals.insert("Check the cable.", Manual { revision: 2, error: 9 });
-//! let agent = Agent::new(USEM, &manuals).unwrap();
 //! let lookup = |revision| {
-//!     agent.search(SearchQuery::new("Reset", 1).filter(|m: &Manual| m.revision == revision)).expect("a semantic search cannot fail")
+//!     manuals.search(Query::new("Reset").filter(|m: &Manual| m.revision == revision), 1).expect("a semantic search cannot fail")
 //! };
 //! assert_eq!(lookup(2)[0].text, "Hold Reset.");
 //! assert!(lookup(3).is_empty());
@@ -176,24 +176,25 @@
 //! # Combining exact terms with meaning
 //!
 //! Embeddings can rank `E43` above `E42` for a question about `E42`, because a
-//! model knows little about codes. Build the store with a lexical index, which
-//! keeps codes, numbers, and units whole, and search with the hybrid strategy. The
+//! model knows little about codes. Build the corpus with a lexical index, which
+//! keeps codes, numbers, and units whole, and rank with [`Ranking::hybrid`](ranking::Ranking::hybrid). The
 //! semantic and the lexical candidates are fused, filters apply to both, and every
-//! hit reports the rank and score for each branch that kept it. Semantic search
+//! hit reports the rank and score for each branch that kept it. Semantic ranking
 //! stays the default.
 //!
 //! ```rust,ignore
-//! use esp_agent::search::{FusionConfig, LexicalConfig, SearchStrategy};
+//! use esp_agent::ranking::{Query, Ranking};
+//! use esp_agent::search::LexicalConfig;
 //!
-//! let mut manual = Knowledge::new(Embedder::new(USEM)).with_lexical_index(LexicalConfig::default());
-//! manual.insert("Error E43 indicates excessive water temperature.", 43);
-//! manual.insert("Error E42 indicates excessive motor temperature.", 42);
-//! let agent = Agent::new(USEM, &manual).unwrap();
-//! let hits = agent.search(
-//!     SearchQuery::new("What should I do when I get error E42?", 2).with_strategy(
-//!         SearchStrategy::Hybrid(FusionConfig::Weighted { semantic_weight: 0.7 }),
-//!     ),
-//! )?;
+//! let mut corpus = Corpus::new(Embedder::new(USEM)).with_lexical_index(LexicalConfig::default());
+//! corpus.insert("Error E42: motor overheating", 42_u16);
+//! corpus.insert("Error E43: water overheating", 43_u16);
+//!
+//! let query = Query::new("Motor error E42")
+//!     .with_ranking(Ranking::hybrid(0.7))
+//!     .filter(|code: &u16| *code != 43)
+//!     .hint(|code| *code == 42);
+//! let hits = corpus.search(query, 3)?;
 //! assert_eq!(*hits[0].payload, 42);
 //! ```
 //!
@@ -247,6 +248,7 @@
 //! ```rust,ignore
 //! use esp_agent::classifier::SemanticClassifier;
 //! use esp_agent::model::Embedder;
+//! use esp_agent::ranking::Query;
 //!
 //! #[derive(Clone, PartialEq, Eq)]
 //! enum Fault {
@@ -258,21 +260,47 @@
 //! let mut classifier = SemanticClassifier::new(&embedder);
 //! classifier.add_examples(Fault::Mechanical, &["motor noise", "bearing vibration"])?;
 //! classifier.add_examples(Fault::Electrical, &["short circuit", "voltage drop"])?;
-//! let ranked = classifier.classify("The bearing is making a strange noise", 2);
+//! let ranked = classifier.classify(Query::new("The bearing is making a strange noise"), 2)?;
 //! // ranked[0].label is the candidate route, not a safety decision.
 //! ```
 //!
-//! A label scores as its best example and appears once. Results come back by descending
-//! cosine similarity, and labels with equal scores keep the order in which they were first
-//! added. A `top_k` of zero, or a classifier with no labels, returns no results.
+//! A label scores as its best example and appears once. Results come back as
+//! `RankedLabel`s by descending cosine similarity, and labels with equal scores keep the
+//! order in which they were first added. A `top_k` of zero, or a classifier with no labels,
+//! returns no results.
 //! `SemanticClassifier::similarity` compares two texts, and
 //! `SemanticClassifier::add_prototype` stores a vector you computed elsewhere and refuses
 //! one that another model embedded.
 //!
+//! The [`Query`](ranking::Query) of a classification carries the same [`Ranking`](ranking::Ranking),
+//! filter, and hint as a corpus search. A filter excludes labels, and a hint ranks the labels
+//! it prefers first. `SemanticClassifier::with_lexical_index` keeps BM25 postings of the
+//! example texts, so a lexical or hybrid ranking can tell `E42` from `E43`:
+//!
+//! ```rust,ignore
+//! use esp_agent::classifier::SemanticClassifier;
+//! use esp_agent::ranking::{LexicalConfig, Query, Ranking};
+//!
+//! let mut classifier =
+//!     SemanticClassifier::new(&embedder).with_lexical_index(LexicalConfig::default())?;
+//! classifier.add_examples(42_u16, &["water error E42"])?;
+//! classifier.add_examples(43_u16, &["motor error E43"])?;
+//! classifier.add_examples(0_u16, &["motor service manual"])?;
+//! let query = Query::new("motor error E42")
+//!     .with_ranking(Ranking::hybrid(0.7))
+//!     .filter(|label: &u16| *label != 0);
+//! let labels = classifier.classify(query, 2)?;
+//! ```
+//!
+//! The postings must exist before the first example, and they need the text of every
+//! example, so a classifier with postings refuses `add_prototype`. A ranking that cannot run
+//! is a `SearchError`, never an empty result.
+//!
 //! `ClassifierLimits` bound the classifier: 16 labels and 64 examples by default. An
 //! addition that would exceed a limit returns a `ClassifierError` and stores nothing. Each
-//! cached example costs `dim * 4 + 4` bytes, which is 260 bytes with a 64-dimension model and about
-//! 16.3 KiB for the 64 default examples. Classification is prototype-based and does not
+//! cached example keeps its vector, label position, and example ordinal. On a 32-bit chip,
+//! that is `dim * 4 + 8` bytes of payload, or 264 bytes with a 64-dimension model and 16,896
+//! bytes for the 64 default examples. Classification is prototype-based and does not
 //! guarantee zero-shot generalization, and a score is a similarity, not a safety decision.
 //!
 //! When firmware needs a decision instead of a ranking, `SemanticClassifier::decide`
@@ -280,8 +308,9 @@
 //!
 //! ```rust,ignore
 //! use esp_agent::classifier::{MatchDecision, MatchPolicy};
+//! use esp_agent::ranking::Query;
 //!
-//! match classifier.decide("turn on the pump", &MatchPolicy::default())? {
+//! match classifier.decide(Query::new("turn on the pump"), &MatchPolicy::default())? {
 //!     MatchDecision::Matched(route, evidence) => { /* act on route.label */ }
 //!     MatchDecision::Ambiguous(routes, evidence) => { /* ask which one was meant */ }
 //!     MatchDecision::Unknown(reason, evidence) => { /* say it is not supported */ }
@@ -294,7 +323,9 @@
 //! similarity is zero. With several viable labels, a lead under the minimum margin, or equal
 //! scores, is ambiguous. Otherwise the best label is matched. The default policy (0.20 similarity,
 //! 0.15 margin, and 0.5 known-token ratio) is a starting point measured with Potion 2M. A
-//! decision is a label, not a command or a safety decision.
+//! decision is a label, not a command or a safety decision. A policy calibrates cosine
+//! similarities, so `decide` accepts only the semantic ranking. A filter excludes labels
+//! before the decision, and a hint never decides.
 //!
 #![cfg_attr(
     feature = "classifier",
@@ -318,9 +349,10 @@
 //! ```rust,ignore
 //! use esp_agent::model::Embedder;
 //! use esp_agent::turns::{Conversation, TurnOutcome};
+//! use esp_agent::ranking::Query;
 //!
 //! let mut conversation = Conversation::builder(Embedder::new(USEM)).context(2).build();
-//! match conversation.turn("Turn on the lamp", 0.20, &mut home) {
+//! match conversation.turn(Query::new("Turn on the lamp"), 0.20, &mut home)? {
 //!     TurnOutcome::Clarify(choices) => ask_which(&choices),
 //!     TurnOutcome::Executed(done) => report(done),
 //!     _ => {}
@@ -359,7 +391,7 @@
 //! }
 //!
 //! let mut handler = Action::handler(&LAMPS, |action, ids| home.dispatch(action, ids));
-//! let outcome = conversation.turn("Dim it to 12%", 0.20, &mut handler);
+//! let outcome = conversation.turn(Query::new("Dim it to 12%"), 0.20, &mut handler)?;
 //! ```
 //!
 //! Devices that firmware learns after startup, from a scan or a coordinator, go into a
@@ -385,11 +417,11 @@
 //! let mut handler = CommandHandler::new(&LAMPS, Vocabulary::<Action>::derived(), |action, ids| {
 //!     home.dispatch(action, ids)
 //! });
-//! assert!(matches!(conversation.turn("Turn on desk lamp", 0.20, &mut handler), TurnOutcome::Executed(_)));
+//! assert!(matches!(conversation.turn(Query::new("Turn on desk lamp"), 0.20, &mut handler)?, TurnOutcome::Executed(_)));
 //!
 //! handler.set_vocabulary(ITALIAN);
 //! // Dispatches TurnOff on the same desk lamp.
-//! assert!(matches!(conversation.turn("Spegnila", 0.20, &mut handler), TurnOutcome::Executed(_)));
+//! assert!(matches!(conversation.turn(Query::new("Spegnila"), 0.20, &mut handler)?, TurnOutcome::Executed(_)));
 //! ```
 //!
 //! The phrases of a language can also arrive at run time, for example from a coordinator.
@@ -407,6 +439,36 @@
 //! handler.set_vocabulary(german);
 //! ```
 //!
+//! A turn ranks the command phrases with the [`Query`](ranking::Query) it receives. The default
+//! ranks by meaning. `CommandHandler::with_lexical_index` keeps BM25 postings of the
+//! phrases, so a turn can also rank by exact words, and the filter and the hint of the
+//! query see each phrase as a [`CommandCandidate`](turns::CommandCandidate) with its cleaned `intent` and its
+//! literal `phrase`. A filter removes phrases before they compete, and a hint only orders
+//! equal evidence. Hybrid ranking alone does not tell "on" from "off", so the firmware states
+//! that rule itself:
+//!
+//! ```rust,ignore
+//! let mut handler = CommandHandler::new(&LIGHTS, Vocabulary::<Lamp>::derived(), dispatch)
+//!     .with_lexical_index(LexicalConfig::default())?;
+//! let query = Query::new("switch the lights off")
+//!     .with_ranking(Ranking::hybrid(0.7))
+//!     .filter(|candidate: &CommandCandidate<'_>| {
+//!         match (candidate.intent_contains("on"), candidate.intent_contains("off")) {
+//!             (true, true) => false,
+//!             (true, false) => candidate.phrase_contains("on"),
+//!             (false, true) => candidate.phrase_contains("off"),
+//!             (false, false) => true,
+//!         }
+//!     });
+//! let outcome = conversation.turn(query, 0.4, &mut handler)?;
+//! handler.try_set_vocabulary(other_vocabulary)?;
+//! ```
+//!
+//! `try_set_vocabulary` builds the postings of the new vocabulary first and swaps both together,
+//! so a failed reservation keeps the previous pair. A ranking that cannot run, such as a
+//! lexical ranking on a handler without postings, returns a `SearchError` before the turn
+//! changes anything.
+//!
 //! The macros and the handler are independent. A handwritten [`TurnHandler`](turns::TurnHandler) can call
 //! [`Vocabulary::parse_turn`](turns::Vocabulary::parse_turn) or [`TurnCommands::parse_command`](turns::TurnCommands::parse_command) from its `parse`, try input of its
 //! own after it, and use a catalog for the two lookups. That is the way to ask a question the
@@ -418,38 +480,35 @@
 //! # Reusing buffers
 //!
 //! The one-call methods allocate fresh buffers on every call. A firmware loop can keep a
-//! [`Scratch`](model::Scratch) and a hits vector alive instead:
+//! [`Scratch`](model::Scratch), a [`LexicalScratch`](search::LexicalScratch), and a hits vector alive instead:
 //!
 //! ```rust,ignore
 //! extern crate alloc;
 //!
 //! use alloc::vec::Vec;
 //! use esp_agent::model::Scratch;
-//! use esp_agent::search::{Hit, SearchQuery};
+//! use esp_agent::ranking::Query;
+//! use esp_agent::search::{Hit, LexicalScratch};
 //!
 //! let mut scratch = Scratch::new();
+//! let mut lexical = LexicalScratch::new();
 //! let mut hits: Vec<Hit<'_, u32>> = Vec::with_capacity(3);
 //! loop {
-//!     agent.search(
-//!         SearchQuery::new(&next_question(), 3)
-//!             .scratch(&mut scratch)
-//!             .context_hits(&mut hits),
-//!     ).expect("a semantic search cannot fail");
+//!     corpus.search_into(Query::new(&next_question()), 3, &mut scratch, &mut lexical, &mut hits)
+//!         .expect("a semantic search cannot fail");
 //!     for hit in &hits {
-//!         let text = agent.knowledge().text(hit.index).unwrap();
+//!         let text = corpus.text(hit.index).unwrap();
 //!     }
 //! }
 //! ```
 //!
-//! For lexical and hybrid searches, also pass a [`LexicalScratch`](search::LexicalScratch)
-//! as [`lexical_scratch`](search::SearchQuery::lexical_scratch).
 //! Once the buffers are warm, [`WordPieceTokenizer::encode_with`](model::WordPieceTokenizer::encode_with), [`Embedder::embed_with`](model::Embedder::embed_with),
-//! [`Index::search_into`](search::Index::search_into), and [`Agent::search`](search::Agent::search) with the `scratch` and `context_hits` of a [`SearchQuery`](search::SearchQuery) reuse their buffers. A call
-//! allocates only if the scratch or hits vector needs to grow. Reserve room for
-//! `top_k.min(knowledge.len())` hits, even if fewer entries pass the filter. Use [`Knowledge::text`](search::Knowledge::text) to borrow
+//! [`Index::search_into`](search::Index::search_into), and [`Corpus::search_into`](search::Corpus::search_into) reuse their buffers. A call
+//! allocates only if a scratch or the hits vector needs to grow. Reserve room for
+//! `top_k.min(corpus.len())` hits, even if fewer entries pass the filter. Use [`Corpus::text`](search::Corpus::text) to borrow
 //! the original text at a hit's insertion position.
 //!
-//! [`Index::search_into`](search::Index::search_into), [`Agent::search`](search::Agent::search), and [`Knowledge::text`](search::Knowledge::text) need the
+//! [`Index::search_into`](search::Index::search_into), [`Corpus::search_into`](search::Corpus::search_into), and [`Corpus::text`](search::Corpus::text) need the
 //! `search` feature, while the tokenizer and embedder calls work in every configuration.
 #![no_std]
 #![cfg_attr(docsrs, feature(doc_cfg))]
@@ -462,6 +521,9 @@ pub mod chunker;
 #[cfg_attr(docsrs, doc(cfg(feature = "classifier")))]
 pub mod classifier;
 pub mod model;
+#[cfg(feature = "ranking")]
+#[cfg_attr(docsrs, doc(cfg(feature = "ranking")))]
+pub mod ranking;
 #[cfg(feature = "search")]
 #[cfg_attr(docsrs, doc(cfg(feature = "search")))]
 pub mod search;

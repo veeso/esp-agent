@@ -6,7 +6,7 @@
 //! [`esp-agent`](https://docs.rs/esp-agent), which re-exports it with its `turns` feature,
 //! and builds on the embedder of [`esp-agent-model`](https://docs.rs/esp-agent-model),
 //! which ranks paraphrases by meaning.
-//! It needs no knowledge store.
+//! It needs no stored texts.
 //!
 //! # Holding a conversation
 //!
@@ -19,9 +19,10 @@
 //!
 //! ```rust,ignore
 //! use esp_agent_turns::{Conversation, Embedder, TurnOutcome};
+//! use esp_agent_ranking::Query;
 //!
 //! let mut conversation = Conversation::builder(Embedder::new(POTION)).context(2).build();
-//! match conversation.turn("Turn on the lamp", 0.20, &mut home) {
+//! match conversation.turn(Query::new("Turn on the lamp"), 0.20, &mut home)? {
 //!     TurnOutcome::Clarify(choices) => ask_which(&choices),
 //!     TurnOutcome::Executed(done) => report(done),
 //!     _ => {}
@@ -54,7 +55,7 @@
 //! }
 //!
 //! let mut handler = Action::handler(&LAMPS, |action, ids| home.dispatch(action, ids));
-//! let outcome = conversation.turn("Turn off the desk lamp", 0.20, &mut handler);
+//! let outcome = conversation.turn(Query::new("Turn off the desk lamp"), 0.20, &mut handler)?;
 //! ```
 //!
 //! Devices learned at run time go into a [`DynamicTargetCatalog`], built with [`target!`].
@@ -79,7 +80,9 @@ pub use catalog::{CatalogError, DynamicTarget, DynamicTargetCatalog, TargetCatal
 #[doc(inline)]
 pub use commands::{ActiveVocabulary, CommandHandler, TurnCommands, Vocabulary};
 #[doc(inline)]
-pub use context::{Command, TargetId, TargetMatch, TargetSelector, TurnHandler, TurnOutcome};
+pub use context::{
+    Command, TargetId, TargetMatch, TargetSelector, TurnHandler, TurnOutcome, TurnQuery,
+};
 #[doc(inline)]
 pub use conversation::{Conversation, ConversationBuilder};
 #[doc(no_inline)]
@@ -90,6 +93,8 @@ pub use esp_agent_turns_macros::TurnCommands;
 pub use runtime_vocabulary::{
     ActionSpec, NamedActions, RuntimeVocabulary, VocabularyError, VocabularyLimits,
 };
+#[doc(inline)]
+pub use semantic::CommandCandidate;
 
 /// Declares the devices of a firmware and the phrases that name them, and evaluates to a
 /// [`TargetCatalog`].

@@ -8,9 +8,10 @@ use core::fmt::Write as _;
 use core::str::FromStr;
 
 use esp_agent::model::Embedder;
+use esp_agent::ranking::{Query, Ranking, SearchError};
 use esp_agent::turns::{
     Command, Conversation, TargetCatalog, TargetId, TargetLookup, TargetMatch, TargetSelector,
-    TurnCommands, TurnHandler, TurnOutcome, Vocabulary, targets,
+    TurnCommands, TurnHandler, TurnOutcome, TurnQuery, Vocabulary, targets,
 };
 
 use crate::console::SubmittedLine;
@@ -150,7 +151,10 @@ impl Home {
             let cancelled = conversation.cancel() | self.awaiting_brightness.take().is_some();
             return cancelled.then(|| String::from("Okay, never mind."));
         }
-        let outcome = conversation.turn(input, MIN_SIMILARITY, self);
+        let query = Query::new(input).with_ranking(Ranking::word_overlap());
+        let outcome = conversation
+            .turn(query, MIN_SIMILARITY, self)
+            .expect("word overlap ranks without postings");
         // A new command replaces the question, even when it did not run.
         if matches!(
             outcome,
@@ -297,24 +301,40 @@ impl TurnHandler<Action> for Home {
     type Success = Done;
     type Error = HomeError;
 
+    fn check_ranking(&self, ranking: Ranking) -> Result<(), SearchError> {
+        ranking.validate()?;
+        if ranking.needs_lexical_index() {
+            return Err(SearchError::MissingLexicalIndex);
+        }
+        Ok(())
+    }
+
     fn parse<'a>(
         &self,
         input: &'a str,
         embedder: &Embedder,
         min_similarity: f32,
-    ) -> Option<Command<'a, Action>> {
+        query: &TurnQuery<'_>,
+    ) -> Result<Option<Command<'a, Action>>, SearchError> {
         // A bare brightness answers the question that this firmware asked.
         if let Some(lamp) = self.awaiting_brightness
             && let Some(level) = parse_level(input)
         {
-            return Some(Command {
+            return Ok(LAMPS.name(lamp).map(|name| Command {
                 action: Action::SetBrightness { level },
-                target: TargetSelector::Explicit(LAMPS.name(lamp)?),
-            });
+                target: TargetSelector::Explicit(name),
+            }));
         }
-        begin_dim(input).or_else(|| {
-            Vocabulary::<Action>::derived().parse_turn(input, embedder, min_similarity, &LAMPS)
-        })
+        match begin_dim(input) {
+            Some(command) => Ok(Some(command)),
+            None => Vocabulary::<Action>::derived().parse_turn(
+                input,
+                embedder,
+                min_similarity,
+                query,
+                &LAMPS,
+            ),
+        }
     }
 
     fn cancels(&self, input: &str) -> bool {

@@ -2,10 +2,9 @@ use std::hint::black_box;
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use esp_agent::model::{Embedder, Scratch, cosine_similarity};
-use esp_agent::search::{
-    Agent, FusionConfig, Knowledge, LexicalConfig, LexicalScratch, SearchQuery, SearchStrategy,
-};
-use esp_agent_bench::{CORPUS_SENTENCES, MODELS, SENTENCE, corpus};
+use esp_agent::ranking::{Query, Ranking};
+use esp_agent::search::{Corpus, FusionConfig, LexicalConfig, LexicalScratch, SearchStrategy};
+use esp_agent_bench::{CORPUS_SENTENCES, MODELS, SENTENCE, corpus as corpus_texts};
 
 /// Number of stored texts that the search benchmarks cover. 8 is the corpus of the example
 /// firmware.
@@ -14,30 +13,30 @@ const SIZES: [usize; 3] = [8, 1024, 4096];
 /// Number of hits that the example firmware asks for.
 const TOP_K: usize = 3;
 
-fn knowledge(embedder: Embedder, len: usize) -> Knowledge<usize> {
-    let mut knowledge = Knowledge::with_capacity(embedder, len);
-    knowledge.extend(corpus(len).into_iter().zip(0..));
-    knowledge
+fn semantic_corpus(embedder: Embedder, len: usize) -> Corpus<usize> {
+    let mut corpus = Corpus::with_capacity(embedder, len);
+    corpus.extend(corpus_texts(len).into_iter().zip(0..));
+    corpus
 }
 
-fn lexical_knowledge(embedder: Embedder, len: usize) -> Knowledge<usize> {
-    let mut knowledge =
-        Knowledge::with_capacity(embedder, len).with_lexical_index(LexicalConfig::default());
-    knowledge.extend(corpus(len).into_iter().zip(0..));
-    knowledge
+fn lexical_corpus(embedder: Embedder, len: usize) -> Corpus<usize> {
+    let mut corpus =
+        Corpus::with_capacity(embedder, len).with_lexical_index(LexicalConfig::default());
+    corpus.extend(corpus_texts(len).into_iter().zip(0..));
+    corpus
 }
 
 /// The strategies that need a lexical index, with the name of their benchmark.
 const LEXICAL_STRATEGIES: [(&str, SearchStrategy); 3] = [
-    ("agent_search_lexical", SearchStrategy::Lexical),
+    ("corpus_search_lexical", SearchStrategy::Lexical),
     (
-        "agent_search_hybrid",
+        "corpus_search_hybrid",
         SearchStrategy::Hybrid(FusionConfig::Weighted {
             semantic_weight: 0.7,
         }),
     ),
     (
-        "agent_search_rrf",
+        "corpus_search_rrf",
         SearchStrategy::Hybrid(FusionConfig::ReciprocalRank { k: 60 }),
     ),
 ];
@@ -50,21 +49,18 @@ fn search(c: &mut Criterion) {
         let a = embedder.embed(SENTENCE);
         let b = embedder.embed(CORPUS_SENTENCES[1]);
         let query = embedder.embed(SENTENCE);
-        let knowledges: Vec<_> = SIZES.iter().map(|&len| knowledge(embedder, len)).collect();
-        let lexical_knowledges: Vec<_> = SIZES
+        let corpora: Vec<_> = SIZES
             .iter()
-            .map(|&len| lexical_knowledge(embedder, len))
+            .map(|&len| semantic_corpus(embedder, len))
             .collect();
-        let agents: Vec<_> = knowledges
+        let lexical_corpora: Vec<_> = SIZES
             .iter()
-            .map(|knowledge| {
-                Agent::new(model, knowledge).expect("the corpus is embedded with the model")
-            })
+            .map(|&len| lexical_corpus(embedder, len))
             .collect();
 
         // The query is the first stored text without its suffix, so it must be among the hits.
-        let hits = agents[0]
-            .search(SearchQuery::new(SENTENCE, TOP_K))
+        let hits = corpora[0]
+            .search(Query::new(SENTENCE), TOP_K)
             .expect("a semantic search cannot fail");
         assert_eq!(hits.len(), TOP_K, "{name}");
         assert!(hits.iter().any(|hit| hit.index == 0), "{name}");
@@ -78,58 +74,60 @@ fn search(c: &mut Criterion) {
         );
         for len in [8, 1024] {
             group.bench_function(BenchmarkId::new("insert", len), |bencher| {
-                let texts = corpus(len);
+                let texts = corpus_texts(len);
                 bencher.iter(|| {
-                    let mut knowledge = Knowledge::with_capacity(embedder, len);
-                    knowledge.extend(texts.iter().zip(0..));
-                    knowledge
+                    let mut corpus = Corpus::with_capacity(embedder, len);
+                    corpus.extend(texts.iter().zip(0..));
+                    corpus
                 });
             });
         }
-        for (agent, len) in agents.iter().zip(SIZES) {
-            group.bench_function(BenchmarkId::new("agent_search", len), |bencher| {
+        for (corpus, len) in corpora.iter().zip(SIZES) {
+            group.bench_function(BenchmarkId::new("corpus_search", len), |bencher| {
                 bencher.iter(|| {
-                    agent
-                        .search(SearchQuery::new(black_box(SENTENCE), TOP_K))
+                    corpus
+                        .search(Query::new(black_box(SENTENCE)), TOP_K)
                         .expect("a semantic search cannot fail")
                 });
             });
-            group.bench_function(BenchmarkId::new("agent_search_reused", len), |bencher| {
+            group.bench_function(BenchmarkId::new("corpus_search_reused", len), |bencher| {
                 let mut scratch = Scratch::new();
+                let mut lexical = LexicalScratch::new();
                 let mut hits = Vec::with_capacity(TOP_K);
                 bencher.iter(|| {
-                    agent
-                        .search(
-                            SearchQuery::new(black_box(SENTENCE), TOP_K)
-                                .scratch(&mut scratch)
-                                .context_hits(&mut hits),
+                    corpus
+                        .search_into(
+                            Query::new(black_box(SENTENCE)),
+                            TOP_K,
+                            &mut scratch,
+                            &mut lexical,
+                            &mut hits,
                         )
                         .expect("a semantic search cannot fail");
                     hits.len()
                 });
             });
             group.bench_function(BenchmarkId::new("index_search", len), |bencher| {
-                bencher.iter(|| agent.knowledge().index().search(black_box(&query), TOP_K));
+                bencher.iter(|| corpus.index().search(black_box(&query), TOP_K));
             });
         }
-        for (knowledge, len) in lexical_knowledges.iter().zip(SIZES) {
-            let agent =
-                Agent::new(model, knowledge).expect("the corpus is embedded with the model");
+        for (corpus, len) in lexical_corpora.iter().zip(SIZES) {
             for (id, strategy) in LEXICAL_STRATEGIES {
                 group.bench_function(BenchmarkId::new(id, len), |bencher| {
                     let mut scratch = Scratch::new();
                     let mut lexical = LexicalScratch::new();
                     let mut hits = Vec::with_capacity(TOP_K);
                     bencher.iter(|| {
-                        agent
-                            .search(
-                                SearchQuery::new(black_box(SENTENCE), TOP_K)
-                                    .with_strategy(strategy)
-                                    .scratch(&mut scratch)
-                                    .lexical_scratch(&mut lexical)
-                                    .context_hits(&mut hits),
+                        corpus
+                            .search_into(
+                                Query::new(black_box(SENTENCE))
+                                    .with_ranking(Ranking::from(strategy)),
+                                TOP_K,
+                                &mut scratch,
+                                &mut lexical,
+                                &mut hits,
                             )
-                            .expect("the store has a lexical index");
+                            .expect("the corpus has a lexical index");
                         hits.len()
                     });
                 });

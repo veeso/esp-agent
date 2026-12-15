@@ -19,7 +19,7 @@ controls which actions it makes available.
 ## What it does today
 
 - `Embedder` turns text into vectors on the device. See [Embed a model](models.md#embed-it).
-- `Agent::search` ranks texts in a `Knowledge` store by meaning and returns
+- `Corpus::search` ranks stored texts by meaning, by exact terms, or both, and returns
   their associated payloads. Try the [semantic search console](search.md#example-with-the-semantic-search-console).
 - `SemanticClassifier::classify` ranks labels you define by meaning, to
   classify text or route a request. `decide` matches a request to one label, asks
@@ -28,6 +28,8 @@ controls which actions it makes available.
 - `Conversation::turn` recognizes declared commands and hands typed actions to
   firmware. The [home assistant example](turns.md#example-with-the-home-assistant)
   clarifies which lamp to control and resolves “it” in a follow-up.
+- `Query` is the one request that search, classification, and turns all take: a ranking, a
+  strict filter, and a soft hint. See [Ranking](ranking.md).
 
 The `esp-agent` facade exposes embeddings and enables search by default.
 Enable `turns` for conversations or `classifier` for classification and routing.
@@ -62,34 +64,36 @@ embedder.config_mut().max_length = 128;
 let vector = embedder.embed("Replace the pump bearing when vibration rises above 7 millimeters per second.");
 ```
 
-To search text, insert it with a payload into a `Knowledge` store and query
-that store through an agent. See [Search](search.md) for ranking, filters, and buffer reuse.
+To search text, insert it with a payload into a `Corpus` and search it with a
+`Query`. See [Search](search.md) for filters and buffer reuse, and
+[Ranking](ranking.md) for the rankings that search, classification, and turns share.
 
 ```rust
 use esp_agent::model::{Embedder, Model, model};
-use esp_agent::search::{Agent, Knowledge, SearchQuery};
+use esp_agent::ranking::Query;
+use esp_agent::search::Corpus;
 
 static USEM: Model = model!("model", encoding = "int8-row");
 
-let mut knowledge = Knowledge::new(Embedder::new(USEM));
-knowledge.insert("The thermostat lowers the heating to 17 degrees at night.", 1);
-knowledge.insert("A watchdog reset in the log means the main task stopped responding.", 2);
-let agent = Agent::new(USEM, &knowledge).expect("the store is embedded with USEM");
-let best = agent.search(SearchQuery::new("What does a watchdog reset mean?", 1)).expect("a semantic search cannot fail");
+let mut corpus = Corpus::new(Embedder::new(USEM));
+corpus.insert("The thermostat lowers the heating to 17 degrees at night.", 1);
+corpus.insert("A watchdog reset in the log means the main task stopped responding.", 2);
+let best = corpus.search(Query::new("What does a watchdog reset mean?"), 1).expect("a semantic search cannot fail");
 ```
 
 To handle commands, build a `Conversation` with memory and pass your
-`TurnHandler` implementation as `home`. A conversation needs no knowledge store.
+`TurnHandler` implementation as `home`. A conversation needs no stored texts.
 The [Turns](turns.md) guide shows a complete handler, and the
 [turn macros](reference/turn-macros.md) declare devices and commands instead of
 writing one.
 
 ```rust
 use esp_agent::model::Embedder;
+use esp_agent::ranking::Query;
 use esp_agent::turns::Conversation;
 
 let mut conversation = Conversation::builder(Embedder::new(USEM)).context(2).build();
-let outcome = conversation.turn("Turn on the lamp", 0.20, &mut home);
+let outcome = conversation.turn(Query::new("Turn on the lamp"), 0.20, &mut home)?;
 ```
 
 ## Firmware requirements

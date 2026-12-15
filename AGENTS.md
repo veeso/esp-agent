@@ -25,11 +25,13 @@ crates:
   back to their source ranges;
 - `crates/esp-agent-classifier` ranks firmware-defined labels by meaning and
   decides whether a query matches one, to classify text and route requests;
+- `crates/esp-agent-ranking` holds the ranking that search, classification, and turns
+  share: `Ranking`, `Query` with its filter and hint, and the vector and BM25 indexes;
 - `crates/esp-agent-retrieval` searches stored texts by meaning;
 - `crates/esp-agent-turns` holds conversations and recognizes commands, with
   `crates/esp-agent-turns-macros` for the turn macros;
 - `crates/esp-agent` is the facade that other ESP firmware projects depend on:
-  it re-exports the layers as the `model`, `chunker`, `classifier`, `search`, and
+  it re-exports the layers as the `model`, `ranking`, `chunker`, `classifier`, `search`, and
   `turns` modules and holds the crate-level guide;
 - `crates/esp-agent-pack` is the `std` model compiler that the model macros
   share with the `esp-agent-pack` command, which writes model images;
@@ -86,7 +88,7 @@ keep building for the host target as well as for every supported chip.
 ## Source layout
 
 - `crates/esp-agent/src/lib.rs` is the facade: the crate-level guide and the module
-  declarations, with no logic of its own. `src/model.rs`, `src/classifier.rs`,
+  declarations, with no logic of its own. `src/model.rs`, `src/ranking.rs`, `src/classifier.rs`,
   `src/search.rs`, and `src/turns.rs` re-export their layer. Its `tests/` hold the tests
   that span layers or include example code (`classifier.rs`, `cross_layer.rs`,
   `home_assistant.rs`, `typos.rs`, `default_model.rs`, `diagnostic.rs`, and
@@ -110,14 +112,18 @@ keep building for the host target as well as for every supported chip.
   `src/recursive.rs` cuts at separators, and `src/semantic.rs` cuts where the topic changes.
 - `crates/esp-agent-classifier/` is the classification layer:
   `src/classifier.rs` is `SemanticClassifier`, which embeds the examples of each
-  label once and ranks labels for a query by their best example, with
-  `ClassifiedResult`, `ClassifierLimits`, and `ClassifierError`.
+  label once and ranks labels for a `Query` by their best example, with
+  `RankedLabel`, `ClassifierLimits`, and `ClassifierError`.
   `src/policy.rs` holds `MatchPolicy`, `PolicyError`, `Evidence`, `UnknownReason`,
   and `MatchDecision`, which `SemanticClassifier::decide` returns.
-- `crates/esp-agent-retrieval/` is the retrieval layer: `src/index.rs` is the
-  vector index with payloads, `src/knowledge.rs` is `Knowledge`, the store of
-  texts agents borrow, `src/agent.rs` is `Agent`, which searches a
-  `Knowledge` store, and `src/retriever.rs` is the internal search the agent uses.
+- `crates/esp-agent-ranking/` is the ranking layer: `src/ranking.rs` holds `Ranking`,
+  `SearchStrategy`, `FusionConfig`, and `SearchError`, `src/query.rs` holds `Query`, its
+  filter and hint, `src/index.rs` is the vector index with payloads, `src/lexical.rs` is
+  the BM25 `LexicalIndex`, `src/hybrid.rs` is `HybridIndex`, and `src/fusion.rs` fuses
+  the scores for every consumer.
+- `crates/esp-agent-retrieval/` is the retrieval layer: `src/corpus.rs` is `Corpus`, the
+  store that pairs an `Embedder` with an `Index`, keeps the original texts, and searches
+  them with a `Query`.
 - `crates/esp-agent-turns/` is the turn layer: `src/conversation.rs` is
   `Conversation`, which runs turns and keeps their memory, `src/context.rs` holds
   the memory and the `TurnHandler` types, `src/catalog.rs` and
@@ -184,7 +190,8 @@ crate of its layer:
   with `esp-agent-pack` and `esp-agent-model-macros` for build-time work;
 - splitting texts into token-bounded passages that trace to their source: `esp-agent-chunker`;
 - semantic classification, routing, and decisions on the ranking: `esp-agent-classifier`;
-- indexes, knowledge stores, and stored-text search: `esp-agent-retrieval`;
+- candidate ranking, vector and BM25 indexes, filters, hints, and fusion: `esp-agent-ranking`;
+- the corpus of stored texts and its search: `esp-agent-retrieval`;
 - turns, memory, catalogs, vocabularies, command parsing, and spelling:
   `esp-agent-turns`, with `esp-agent-turns-macros` and `esp-agent-patterns`;
 - re-exports, grouped by capability into modules, and the crate-level guide only:
@@ -204,8 +211,9 @@ Never add a `pub use` to the facade's crate root.
 Every module file opens with a `//!` guide that mirrors the matching sections of the
 crate-level guide, with a `rust,ignore` example of the capabilities the module exposes.
 
-Lower layers never depend on higher ones, and `esp-agent-retrieval` and
-`esp-agent-turns` never depend on each other. The facade only re-exports and
+Lower layers never depend on higher ones, and `esp-agent-retrieval`,
+`esp-agent-classifier`, and `esp-agent-turns` depend on `esp-agent-ranking` but never on
+each other. The facade only re-exports and
 documents.
 
 ## ESP notes
@@ -453,8 +461,8 @@ passed or silently replace the repository command with a weaker check.
 - Generate release notes with `just changelog_preview <version>` and
   `just changelog <version>`.
 - Publish `esp-agent-patterns`, `esp-agent-pack`, `esp-agent-model-macros`,
-  `esp-agent-model`, `esp-agent-chunker`, `esp-agent-classifier`, `esp-agent-retrieval`,
-  `esp-agent-turns-macros`,
+  `esp-agent-model`, `esp-agent-ranking`, `esp-agent-chunker`, `esp-agent-classifier`,
+  `esp-agent-retrieval`, `esp-agent-turns-macros`,
   `esp-agent-turns`, and then `esp-agent`, since each depends on the ones before
   it.
 

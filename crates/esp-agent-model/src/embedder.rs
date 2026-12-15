@@ -1,5 +1,6 @@
 //! Static (Model2Vec-style) text embeddings: tokenize, look up rows, mean-pool.
 
+use alloc::collections::TryReserveError;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -130,6 +131,33 @@ impl Embedder {
             normalized, ids, ..
         } = scratch;
         self.embed_parts(text, normalized, ids, out);
+    }
+
+    /// Embeds `text` into `out` like [`embed_with`](Self::embed_with), with fallible reservations.
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`TryReserveError`] of the first scratch reservation that fails.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `out.len()` is not equal to [`dim`](Self::dim).
+    #[doc(hidden)]
+    pub fn try_embed_with(
+        &self,
+        text: &str,
+        scratch: &mut Scratch,
+        out: &mut [f32],
+    ) -> Result<(), TryReserveError> {
+        assert_eq!(
+            out.len(),
+            self.dim(),
+            "output buffer must hold `dim` floats"
+        );
+        self.tokenizer()
+            .try_encode_parts(text, &mut scratch.normalized, &mut scratch.ids)?;
+        self.pool(&scratch.ids, out);
+        Ok(())
     }
 
     /// Embeds `text` into the vector buffer of `scratch` and returns it.

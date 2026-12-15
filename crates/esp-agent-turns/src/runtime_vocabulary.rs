@@ -9,12 +9,14 @@ use esp_agent_patterns::{
     MAX_CAPTURES, Normalization, Pattern, PatternError, TARGET, TargetRule, cancel_phrase,
     parse_pieces, same_pattern, validate,
 };
+use esp_agent_ranking::{LexicalConfig, LexicalIndex, SearchError};
 
 use crate::catalog::TargetLookup;
 use crate::commands::{CaptureMatch, is_cancel, selector, split, trim_vocabulary};
-use crate::context::{Command, TargetSelector};
+use crate::context::{Command, TargetSelector, TurnQuery};
 use crate::semantic::{
-    ExactParse, Literals, PhraseRef, Phrases, TARGET_SLOT, parse_turn, visit_words,
+    ExactParse, Literals, PhraseRef, Phrases, TARGET_SLOT, build_lexical_index, parse_turn,
+    visit_words,
 };
 
 /// An action enum whose variants a run-time vocabulary can spell by name.
@@ -363,23 +365,46 @@ impl<T> RuntimeVocabulary<T> {
     /// command with the score `1.0`. If multiple phrases match exactly, the turn returns
     /// `None` immediately. A line with no exact match is ranked by meaning against the
     /// phrases of the vocabulary, as [`Vocabulary::parse_turn`](crate::Vocabulary::parse_turn)
-    /// describes. It allocates, and `min_similarity` must be finite and within `0.0..=1.0`.
-    #[must_use]
+    /// describes, with the ranking of `query`. It allocates, and `min_similarity` must be finite
+    /// and within `0.0..=1.0`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`SearchError`] of a ranking that cannot run, as
+    /// [`Vocabulary::parse_turn`](crate::Vocabulary::parse_turn) describes.
     pub fn parse_turn<'a>(
         &self,
         input: &'a str,
         embedder: &Embedder,
         min_similarity: f32,
+        query: &TurnQuery<'_>,
         targets: &(impl TargetLookup + ?Sized),
-    ) -> Option<Command<'a, T>> {
+    ) -> Result<Option<Command<'a, T>>, SearchError> {
         parse_turn(
-            self.parse_exact(input),
+            || self.parse_exact(input),
             self,
             input,
             embedder,
             min_similarity,
+            query,
             targets,
         )
+    }
+
+    /// Builds the BM25 postings that the lexical and hybrid rankings read.
+    ///
+    /// The index holds one row for each command phrase, in phrase order, whose text is the
+    /// literal words of the phrase, followed by one row for each cancel phrase. Rebuild it
+    /// after adding a phrase.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`VocabularyError::OutOfMemory`] when a reservation fails.
+    pub fn build_lexical_index(
+        &self,
+        config: LexicalConfig,
+    ) -> Result<LexicalIndex, VocabularyError> {
+        build_lexical_index(self, config).map_err(|_| VocabularyError::OutOfMemory)
     }
 
     /// Returns the number of phrases, counting command and cancel phrases.

@@ -2,6 +2,7 @@
 #![no_main]
 
 use esp_agent::model::{Embedder, Model, model};
+use esp_agent::ranking::Query;
 use esp_backtrace as _;
 use esp_hal::main;
 use example_common::board::{self, PROMPT};
@@ -34,7 +35,10 @@ fn main() -> ! {
             continue;
         }
         // ANCHOR: classify
-        for result in classifier.classify(&report, 2) {
+        for result in classifier
+            .classify(Query::new(&report), 2)
+            .expect("a semantic ranking cannot fail")
+        {
             println!("{:?} {:.3}", result.label, result.score);
         }
         // ANCHOR_END: classify
