@@ -11,6 +11,7 @@
 - [Classification and Routing](classification.md)
 - [Splitting Documents](chunker.md)
 - [Turns](turns.md)
+- [Resolving Entities](entity-resolution.md)
 - [Ranking](ranking.md)
 - [Switching Languages](languages.md)
 - [Quality and Resource Baseline](baseline.md)

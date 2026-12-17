@@ -1,4 +1,4 @@
-//! Expands the arguments of `target!` into a `DynamicTarget` expression.
+//! Expands the arguments of `target!` into an `Entity` expression.
 
 use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote};
@@ -45,15 +45,15 @@ impl Parse for Arguments {
     }
 }
 
-/// Compiles the arguments of `target!` into a `DynamicTarget` expression.
+/// Compiles the arguments of `target!` into an `Entity` expression.
 pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
-    const FIELDS: [&str; 3] = ["id", "name", "replies"];
+    const FIELDS: [&str; 3] = ["id", "name", "aliases"];
     let Arguments {
         target_type,
         arguments,
     } = syn::parse2(input)?;
     let types = [
-        quote!(::core::primitive::u32),
+        quote!(__Id),
         quote!(impl ::core::convert::Into<alloc::string::String>),
         quote!(
             impl ::core::iter::IntoIterator<Item = impl ::core::convert::Into<alloc::string::String>>
@@ -77,7 +77,7 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
                 if positional == FIELDS.len() {
                     return Err(syn::Error::new(
                         value.span(),
-                        "expected at most three positional arguments: id, name, replies",
+                        "expected at most three positional arguments: id, name, aliases",
                     ));
                 }
                 positional += 1;
@@ -89,7 +89,7 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
                 let Some(index) = FIELDS.iter().position(|field| field_name == field) else {
                     return Err(syn::Error::new(
                         key.span(),
-                        format!("unknown field `{key}`, expected `id`, `name`, or `replies`"),
+                        format!("unknown field `{key}`, expected `id`, `name`, or `aliases`"),
                     ));
                 };
                 (index, FIELDS[index], value)
@@ -106,7 +106,7 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
         argument_types.push(&types[index]);
         expressions.push(value);
     }
-    let [id, name, replies] = field_bindings;
+    let [id, name, aliases] = field_bindings;
     let Some(id) = id else {
         return Err(syn::Error::new(
             Span::call_site(),
@@ -119,15 +119,17 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
             "missing the device name: pass it second or as `name = ..`",
         ));
     };
-    let replies = replies.map(|replies| quote!(.with_replies(#replies)));
+    let aliases = aliases.map(|aliases| quote!(.with_aliases(#aliases)));
     // A module keeps caller constants out of the pattern's scope. The function argument
     // evaluates in caller order and keeps borrowed temporaries alive through construction.
     Ok(quote!(({
         mod __esp_agent_target {
             extern crate alloc;
 
-            pub(super) fn build((#(#bindings,)*): (#(#argument_types,)*)) -> #target_type {
-                #target_type::new(#id, #name) #replies
+            pub(super) fn build<__Id, __Scope>(
+                (#(#bindings,)*): (#(#argument_types,)*),
+            ) -> #target_type<__Id, __Scope> {
+                #target_type::new(#id, #name) #aliases
             }
         }
         __esp_agent_target::build
@@ -141,7 +143,7 @@ mod tests {
 
     fn expand(source: &str) -> syn::Result<TokenStream> {
         let arguments: TokenStream = source.parse().unwrap();
-        super::expand(quote!((DynamicTarget) #arguments))
+        super::expand(quote!((Entity) #arguments))
     }
 
     fn error(source: &str) -> String {
@@ -154,7 +156,7 @@ mod tests {
             ("", "missing the device ID"),
             ("name = \"lamp\"", "missing the device ID"),
             ("1", "missing the device name"),
-            ("id = 1, replies = []", "missing the device name"),
+            ("id = 1, aliases = []", "missing the device name"),
             (
                 "1, \"lamp\", [], extra",
                 "at most three positional arguments",
@@ -164,12 +166,12 @@ mod tests {
                 "id = 1, name = \"a\", name = \"b\"",
                 "`name` is given twice",
             ),
-            ("1, \"a\", [], replies = []", "`replies` is given twice"),
+            ("1, \"a\", [], aliases = []", "`aliases` is given twice"),
             (
                 "1, name = \"a\", []",
                 "positional arguments must come before named arguments",
             ),
-            ("1, \"a\", aliases = []", "unknown field `aliases`"),
+            ("1, \"a\", replies = []", "unknown field `replies`"),
         ] {
             let diagnostic = error(source);
             assert!(diagnostic.contains(reason), "{source}: {diagnostic}");
@@ -180,7 +182,7 @@ mod tests {
     fn target_treats_comparisons_as_positional() {
         let expanded = expand("flag == 1, \"a\"").unwrap().to_string();
         assert!(expanded.contains("flag == 1"), "{expanded}");
-        assert!(!expanded.contains("with_replies"), "{expanded}");
+        assert!(!expanded.contains("with_aliases"), "{expanded}");
     }
 
     #[test]

@@ -19,7 +19,7 @@ controls which actions it makes available.
 ## What it does today
 
 - `Agent` holds one configured model and creates independent components from it: corpora,
-  classifiers, conversations, and chunkers. It also turns text into vectors on the device.
+  classifiers, entity resolvers, conversations, and chunkers. It also turns text into vectors on the device.
   See [Embed a model](models.md#embed-it) and [Creating components](crates.md#creating-components).
 - `Corpus::search` ranks stored texts by meaning, by exact terms, or both, and returns
   their associated payloads. Try the [semantic search console](search.md#example-with-the-semantic-search-console).
@@ -30,6 +30,9 @@ controls which actions it makes available.
 - `Conversation::turn` recognizes declared commands and hands typed actions to
   firmware. The [home assistant example](turns.md#example-with-the-home-assistant)
   clarifies which lamp to control and resolves “it” in a follow-up.
+- `EntityResolver::resolve` turns an informal reference such as “the lamp by the couch” or
+  “main light” into the ID of one of your own entities within a scope, and reports ambiguity
+  instead of guessing. See [Resolving Entities](entity-resolution.md).
 - `Query` is the one request that search, classification, and turns all take: a ranking, a
   strict filter, and a soft hint. See [Ranking](ranking.md).
 

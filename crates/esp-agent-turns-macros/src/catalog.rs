@@ -6,14 +6,15 @@ use proc_macro2::{Span, TokenStream};
 use quote::quote;
 use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
-use syn::{Ident, LitInt, LitStr, Token, braced, bracketed};
+use syn::spanned::Spanned;
+use syn::{Expr, Ident, Lit, LitStr, Token, braced, bracketed};
 
 /// One `device` declaration.
 struct Device {
     ident: Ident,
-    id: LitInt,
+    id: Expr,
     name: LitStr,
-    replies: Vec<LitStr>,
+    aliases: Vec<LitStr>,
 }
 
 /// One `choose` or `group` declaration.
@@ -22,8 +23,9 @@ struct Selector {
     members: Vec<Ident>,
 }
 
-/// The parsed body of `targets!`.
+/// The library path from the wrapper and the parsed body of `targets!`.
 struct Declarations {
+    library: TokenStream,
     devices: Vec<Device>,
     choices: Vec<Selector>,
     groups: Vec<Selector>,
@@ -31,7 +33,10 @@ struct Declarations {
 
 impl Parse for Declarations {
     fn parse(input: ParseStream) -> syn::Result<Self> {
+        let path;
+        bracketed!(path in input);
         let mut declarations = Self {
+            library: path.parse()?,
             devices: Vec::new(),
             choices: Vec::new(),
             groups: Vec::new(),
@@ -77,7 +82,7 @@ impl Parse for Declarations {
 
 mod kw {
     syn::custom_keyword!(from);
-    syn::custom_keyword!(replies);
+    syn::custom_keyword!(aliases);
 }
 
 fn parse_device(input: ParseStream) -> syn::Result<Device> {
@@ -88,20 +93,20 @@ fn parse_device(input: ParseStream) -> syn::Result<Device> {
     let name = input.parse()?;
     let body;
     braced!(body in input);
-    let mut replies = Vec::new();
+    let mut aliases = Vec::new();
     if !body.is_empty() {
-        body.parse::<kw::replies>()?;
-        replies = parse_strings(&body)?;
+        body.parse::<kw::aliases>()?;
+        aliases = parse_strings(&body)?;
         body.parse::<Token![;]>()?;
     }
     if !body.is_empty() {
-        return Err(body.error("expected `}` after the replies"));
+        return Err(body.error("expected `}` after the aliases"));
     }
     Ok(Device {
         ident,
         id,
         name,
-        replies,
+        aliases,
     })
 }
 
@@ -124,7 +129,7 @@ fn parse_members(input: ParseStream) -> syn::Result<Vec<Ident>> {
 /// Reduces a phrase to the form the library compares: no outer whitespace, no trailing
 /// sentence punctuation, no leading article, ASCII lowercase.
 ///
-/// Keep this in step with `normalize` in the library's `catalog` module.
+/// Keep this in step with `normalize` in `esp-agent-entity-resolution`.
 fn normalize(text: &str) -> String {
     let text = text
         .trim_start()
@@ -142,15 +147,23 @@ fn normalize(text: &str) -> String {
 pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
     let declarations: Declarations = syn::parse2(input)?;
 
-    let mut ids: HashMap<u32, &Ident> = HashMap::new();
+    let mut ids: HashMap<String, &Ident> = HashMap::new();
     let mut indexes: HashMap<String, usize> = HashMap::new();
-    let mut ident_ids: Vec<u32> = Vec::new();
     for (position, device) in declarations.devices.iter().enumerate() {
-        let id: u32 = device.id.base10_parse()?;
-        if let Some(first) = ids.insert(id, &device.ident) {
+        let id = &device.id;
+        let written = quote!(#id).to_string();
+        let key = match id {
+            Expr::Lit(literal) => match &literal.lit {
+                Lit::Int(integer) => integer.base10_digits().to_owned(),
+                _ => written.clone(),
+            },
+            _ => written.clone(),
+        };
+        if let Some(first) = ids.insert(key, &device.ident) {
+            let written = written.replace(' ', "");
             return Err(syn::Error::new(
-                device.id.span(),
-                format!("duplicate ID {id}: `{first}` already uses it",),
+                id.span(),
+                format!("duplicate ID {written}: `{first}` already uses it"),
             ));
         }
         if indexes.insert(device.ident.to_string(), position).is_some() {
@@ -159,7 +172,6 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
                 format!("duplicate device `{ident}`", ident = device.ident),
             ));
         }
-        ident_ids.push(id);
     }
 
     let mut selectors: HashMap<String, String> = HashMap::new();
@@ -177,9 +189,9 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
         Ok(())
     };
     for device in &declarations.devices {
-        for alias in &device.replies {
+        for alias in &device.aliases {
             if normalize(&alias.value()).is_empty() {
-                return Err(syn::Error::new(alias.span(), "empty reply alias"));
+                return Err(syn::Error::new(alias.span(), "empty alias"));
             }
         }
         claim(
@@ -193,7 +205,7 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
         }
     }
 
-    let members = |selector: &Selector| -> syn::Result<Vec<u32>> {
+    let members = |selector: &Selector| -> syn::Result<Vec<usize>> {
         if selector.members.is_empty() {
             return Err(syn::Error::new(
                 selector
@@ -203,7 +215,7 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
                 "a selector needs at least one device",
             ));
         }
-        let mut found = Vec::new();
+        let mut found: Vec<usize> = Vec::new();
         for member in &selector.members {
             let Some(&position) = indexes.get(&member.to_string()) else {
                 return Err(syn::Error::new(
@@ -211,34 +223,31 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
                     format!("unknown device `{member}`"),
                 ));
             };
-            let id = ident_ids[position];
-            if found.contains(&id) {
+            if found.contains(&position) {
                 return Err(syn::Error::new(
                     member.span(),
                     format!("device `{member}` is listed twice"),
                 ));
             }
-            found.push(id);
+            found.push(position);
         }
         Ok(found)
     };
 
-    let devices = declarations
-        .devices
-        .iter()
-        .zip(&ident_ids)
-        .map(|(device, id)| {
-            let name = &device.name;
-            let replies = &device.replies;
-            quote! {
-                RawDevice { id: #id, name: #name, replies: &[#(#replies),*] }
-            }
-        });
+    let library = &declarations.library;
+    let devices = declarations.devices.iter().map(|device| {
+        let id = &device.id;
+        let name = &device.name;
+        let aliases = &device.aliases;
+        quote! {
+            #library::_private::RawDevice { id: #id, name: #name, aliases: &[#(#aliases),*] }
+        }
+    });
     let selector = |selector: &Selector| -> syn::Result<TokenStream> {
         let phrases = &selector.phrases;
         let members = members(selector)?;
         Ok(quote! {
-            RawSelector { phrases: &[#(#phrases),*], members: &[#(#members),*] }
+            #library::_private::RawSelector { phrases: &[#(#phrases),*], members: &[#(#members),*] }
         })
     };
     let choices = declarations
@@ -253,10 +262,12 @@ pub(crate) fn expand(input: TokenStream) -> syn::Result<TokenStream> {
         .collect::<syn::Result<Vec<_>>>()?;
 
     Ok(quote! {
-        RawCatalog {
-            devices: &[#(#devices),*],
-            choices: &[#(#choices),*],
-            groups: &[#(#groups),*],
+        const {
+            #library::_private::RawCatalog {
+                devices: &[#(#devices),*],
+                choices: &[#(#choices),*],
+                groups: &[#(#groups),*],
+            }
         }
     })
 }
@@ -266,15 +277,18 @@ mod tests {
     #[test]
     fn catalog_reports_invalid_declarations() {
         for (suffix, reason) in [
-            ("device B = 1, \"b\" { replies []; }", "duplicate ID"),
+            ("device B = 1, \"b\" { aliases []; }", "duplicate ID"),
+            (r#"device B = 0x1, "b" {}"#, "duplicate ID 0x1"),
             (
-                r#"device B = 2, "b" { replies ["?"]; }"#,
-                "empty reply alias",
+                r#"device B = Lamp::Desk, "b" {} device C = Lamp::Desk, "c" {}"#,
+                "duplicate ID Lamp::Desk",
             ),
             (
-                r#"device B = 2, "b" { replies [""]; }"#,
-                "empty reply alias",
+                r#"device B = 2, "b" { replies ["x"]; }"#,
+                "expected `aliases`",
             ),
+            (r#"device B = 2, "b" { aliases ["?"]; }"#, "empty alias"),
+            (r#"device B = 2, "b" { aliases [""]; }"#, "empty alias"),
             (r#"device A = 2, "b" {}"#, "duplicate device `A`"),
             (r#"choose "lamp" from [];"#, "at least one device"),
             (r#"group ["both"] = [A, A];"#, "device `A` is listed twice"),
@@ -286,7 +300,8 @@ mod tests {
             ),
             ("group [\"both\"] = [A, B];", "unknown device"),
         ] {
-            let source = format!("device A = 1, \"a\" {{ replies []; }} {suffix}");
+            let source =
+                format!("[::esp_agent_turns] device A = 1, \"a\" {{ aliases []; }} {suffix}");
             assert!(
                 super::expand(source.parse().unwrap())
                     .unwrap_err()

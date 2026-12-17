@@ -4,6 +4,7 @@
 use core::convert::Infallible;
 use std::cell::Cell;
 
+use esp_agent_entity_resolution::{TargetCatalog, TargetMatch};
 use esp_agent_model::{Model, cosine_similarity, model};
 use esp_agent_ranking::_private::{Ranked, Ties, rank_rows};
 use esp_agent_ranking::{
@@ -11,13 +12,14 @@ use esp_agent_ranking::{
 };
 use esp_agent_turns::{
     Command, CommandCandidate, CommandHandler, Conversation, Embedder, RuntimeVocabulary,
-    TargetCatalog, TargetId, TargetMatch, TargetSelector, TurnCommands, TurnHandler, TurnOutcome,
-    TurnQuery, Vocabulary, targets,
+    TargetSelector, TurnCommands, TurnHandler, TurnOutcome, TurnQuery, Vocabulary, targets,
 };
+
+type TargetId = u32;
 
 static USEM: Model = model!("../../examples/common/model", encoding = "int8-row");
 
-static LIGHTS: TargetCatalog = targets! {
+static LIGHTS: TargetCatalog<TargetId> = targets! {
     device Lights = 1, "the lights" {}
 };
 
@@ -62,11 +64,11 @@ type Handler<T, const INDEXED: bool = false> = CommandHandler<
     'static,
     T,
     fn(T, &[TargetId]) -> Result<Done<T>, Infallible>,
-    TargetCatalog,
+    TargetCatalog<TargetId>,
     fn(Option<T>),
     INDEXED,
 >;
-type Outcome<T> = TurnOutcome<Done<T>, Infallible>;
+type Outcome<T> = TurnOutcome<Done<T>, Infallible, TargetId>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, TurnCommands)]
 #[commands(previous = "it")]
@@ -97,12 +99,12 @@ fn embedder() -> Embedder {
     Embedder::new(USEM)
 }
 
-fn conversation<T>() -> Conversation<T> {
+fn conversation<T>() -> Conversation<T, TargetId> {
     Conversation::builder(embedder()).context(2).build()
 }
 
 fn turn<T: TurnCommands, F, H, const INDEXED: bool>(
-    conversation: &mut Conversation<T>,
+    conversation: &mut Conversation<T, TargetId>,
     handler: &mut Handler<T, INDEXED>,
     query: Query<'_, CommandCandidate<'static>, F, H, CommandCandidate<'static>>,
     min_similarity: f32,
@@ -362,6 +364,7 @@ fn handwritten_delegate_can_opt_into_word_overlap_with_declared_phrases() {
     struct Delegate;
 
     impl TurnHandler<Lamp> for Delegate {
+        type Target = TargetId;
         type Success = Done<Lamp>;
         type Error = Infallible;
 
@@ -389,7 +392,7 @@ fn handwritten_delegate_can_opt_into_word_overlap_with_declared_phrases() {
             Ok(())
         }
 
-        fn resolve_targets(&self, selector: &str) -> TargetMatch {
+        fn resolve_targets(&self, selector: &str) -> TargetMatch<TargetId> {
             LIGHTS.resolve_targets(selector)
         }
 
@@ -418,6 +421,7 @@ fn handwritten_fallback_can_construct_and_test_a_candidate() {
     struct Handwritten;
 
     impl TurnHandler<Lamp> for Handwritten {
+        type Target = TargetId;
         type Success = Done<Lamp>;
         type Error = Infallible;
 
@@ -441,7 +445,7 @@ fn handwritten_fallback_can_construct_and_test_a_candidate() {
             }))
         }
 
-        fn resolve_targets(&self, selector: &str) -> TargetMatch {
+        fn resolve_targets(&self, selector: &str) -> TargetMatch<TargetId> {
             LIGHTS.resolve_targets(selector)
         }
 
@@ -942,7 +946,7 @@ fn excluded_aliases_cannot_veto_binding_with_their_joined_fields() {
 
 #[test]
 fn only_eligible_phrases_can_introduce_an_attached_target() {
-    static CATALOG: TargetCatalog = targets! {
+    static CATALOG: TargetCatalog<TargetId> = targets! {
         device Lights = 1, "the lights" {}
         device Desk = 2, "desk" {}
     };
@@ -1034,7 +1038,7 @@ fn rejected_separators_cannot_exhaust_the_target_edge_budget() {
 
 #[test]
 fn overflow_recovery_checks_each_attached_target_against_its_cleaned_intent() {
-    static CATALOG: TargetCatalog = targets! {
+    static CATALOG: TargetCatalog<TargetId> = targets! {
         device Lights = 1, "the lights" {}
         device Desk = 2, "desk" {}
     };

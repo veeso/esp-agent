@@ -3,22 +3,27 @@
 use core::cell::Cell;
 use core::convert::Infallible;
 
+use esp_agent_entity_resolution::TargetCatalog;
 use esp_agent_model::{Model, model};
 use esp_agent_ranking::{Query, Ranking, SearchError};
 use esp_agent_turns::{
-    CommandHandler, Conversation, Embedder, TargetCatalog, TargetId, TurnCommands, TurnOutcome,
-    Vocabulary, targets,
+    CommandHandler, Conversation, Embedder, TurnCommands, TurnOutcome, Vocabulary, targets,
 };
+
+type TargetId = u32;
 
 static TINY: Model = model!("../esp-agent-model/tests/fixtures/tiny-2d");
 
 const DESK: TargetId = 1;
 
-static LAMPS: TargetCatalog = targets! {
-    device Desk = 1, "desk lamp" { replies ["desk"]; }
-    device Floor = 2, "floor lamp" { replies ["floor"]; }
+// ANCHOR: targets
+static LAMPS: TargetCatalog<TargetId> = targets! {
+    device Desk = 1, "desk lamp" { aliases ["desk", "desk one"]; }
+    device Floor = 2, "floor lamp" { aliases ["floor", "floor one"]; }
     choose "lamp" from [Desk, Floor];
+    group ["living room", "living room lights"] = [Desk, Floor];
 };
+// ANCHOR_END: targets
 
 #[derive(Clone, Debug, PartialEq, Eq, TurnCommands)]
 #[commands(previous = "it")]
@@ -31,9 +36,9 @@ enum Action {
 
 /// Runs `input` and returns what ran, or the outcome when nothing did.
 fn say(
-    conversation: &mut Conversation<Action>,
+    conversation: &mut Conversation<Action, TargetId>,
     input: &str,
-) -> TurnOutcome<(Action, Vec<TargetId>), core::convert::Infallible> {
+) -> TurnOutcome<(Action, Vec<TargetId>), core::convert::Infallible, TargetId> {
     let mut handler = Action::handler(&LAMPS, |action, targets: &[TargetId]| {
         Ok((action, targets.to_vec()))
     });

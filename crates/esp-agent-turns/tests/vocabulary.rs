@@ -1,18 +1,20 @@
 //! Checks that firmware can switch the command vocabulary during a conversation.
 
+use esp_agent_entity_resolution::{Entity, EntityCatalog, TargetCatalog, TargetLookup};
 use esp_agent_model::{Model, model};
 use esp_agent_ranking::{Query, Ranking};
 use esp_agent_turns::{
-    Command, CommandHandler, Conversation, DynamicTarget, DynamicTargetCatalog, Embedder,
-    TargetCatalog, TargetId, TargetLookup, TargetSelector, TurnCommands, TurnHandler, TurnOutcome,
-    TurnQuery, Vocabulary, targets, vocabulary,
+    Command, CommandHandler, Conversation, Embedder, TargetSelector, TurnCommands, TurnHandler,
+    TurnOutcome, TurnQuery, Vocabulary, targets, vocabulary,
 };
+
+type TargetId = u32;
 
 static TINY: Model = model!("../esp-agent-model/tests/fixtures/tiny-2d");
 static USEM: Model = model!("../../examples/common/model", encoding = "int8-row");
 
 // ANCHOR: catalog
-static LAMPS: TargetCatalog = targets! {
+static LAMPS: TargetCatalog<u32> = targets! {
     device Luna = 1, "Luna" {}
     device Sole = 2, "Sole" {}
     choose "lamp" from [Luna, Sole];
@@ -439,7 +441,7 @@ fn run(action: Action, ids: &[TargetId]) -> Result<Done, ()> {
     Ok((action, ids.to_vec()))
 }
 
-fn done(action: Action, ids: &[TargetId]) -> TurnOutcome<Done, ()> {
+fn done(action: Action, ids: &[TargetId]) -> TurnOutcome<Done, (), TargetId> {
     TurnOutcome::Executed((action, ids.to_vec()))
 }
 
@@ -2053,9 +2055,9 @@ fn italian_follow_up_only_offers_available_group_members() {
     let mut conversation = Conversation::builder(Embedder::new(TINY))
         .context(2)
         .build();
-    let mut lamps = DynamicTargetCatalog::new();
-    lamps.insert(DynamicTarget::new(1, "Luna")).unwrap();
-    lamps.insert(DynamicTarget::new(2, "Sole")).unwrap();
+    let mut lamps = EntityCatalog::<TargetId, ()>::new();
+    lamps.insert(Entity::new(1, "Luna")).unwrap();
+    lamps.insert(Entity::new(2, "Sole")).unwrap();
     lamps.insert_group(["living room"], [1, 2]).unwrap();
     assert_eq!(
         conversation
@@ -2069,7 +2071,7 @@ fn italian_follow_up_only_offers_available_group_members() {
     );
 
     lamps.remove(2).unwrap();
-    let catalog: &dyn TargetLookup = &lamps;
+    let catalog: &dyn TargetLookup<Target = TargetId> = &lamps;
     let mut handler = CommandHandler::new(catalog, Vocabulary::derived(), run);
     handler.set_vocabulary(ITALIAN);
     assert_eq!(

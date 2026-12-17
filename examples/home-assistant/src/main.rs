@@ -46,7 +46,8 @@ fn main() -> ! {
 
     // ANCHOR: agent_setup
     // Commands come from the vocabulary of the action, ranked by the embedder.
-    let mut conversation = Agent::new(USEM)
+    let agent = Agent::new(USEM);
+    let mut conversation = agent
         .conversation_builder()
         .context(CONTEXT_TARGETS)
         .build();
@@ -68,7 +69,7 @@ fn main() -> ! {
     println!("  (empty line) cancel the question");
     println!();
 
-    let mut home = Home::new();
+    let mut home = Home::new(&agent);
     let mut editor = LineEditor::new();
     loop {
         print!("{PROMPT}");

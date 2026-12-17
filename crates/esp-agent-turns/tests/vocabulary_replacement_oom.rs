@@ -2,12 +2,15 @@
 //!
 //! This binary holds only these tests, because it replaces the global allocator.
 
+use esp_agent_entity_resolution::TargetCatalog;
 use esp_agent_model::{Model, model};
 use esp_agent_ranking::{LexicalConfig, Ranking};
 use esp_agent_turns::{
-    Command, CommandHandler, Embedder, RuntimeVocabulary, TargetCatalog, TargetId, TargetSelector,
-    TurnCommands, TurnHandler, TurnQuery, Vocabulary, VocabularyError, targets,
+    Command, CommandHandler, Embedder, RuntimeVocabulary, TargetSelector, TurnCommands,
+    TurnHandler, TurnQuery, Vocabulary, VocabularyError, targets,
 };
+
+type TargetId = u32;
 
 #[path = "../../esp-agent-model/tests/support/refusing_allocator.rs"]
 mod refusing_allocator;
@@ -16,7 +19,7 @@ use refusing_allocator::with_allowance;
 
 static TINY: Model = model!("../esp-agent-model/tests/fixtures/tiny-2d");
 
-static LAMPS: TargetCatalog = targets! {
+static LAMPS: TargetCatalog<TargetId> = targets! {
     device Luna = 1, "Luna" {}
     device Sole = 2, "Sole" {}
     choose "lamp" from [Luna, Sole];
@@ -66,7 +69,8 @@ fn try_set_vocabulary_keeps_the_previous_pair_when_memory_runs_out() {
             .with_lexical_index(LexicalConfig::default())
             .unwrap();
     let embedder = Embedder::new(TINY);
-    let parses = |handler: &CommandHandler<'_, Action, _, TargetCatalog, _, true>, line: &str| {
+    let parses = |handler: &CommandHandler<'_, Action, _, TargetCatalog<TargetId>, _, true>,
+                  line: &str| {
         handler
             .parse(line, &embedder, 1.0, &TurnQuery::default())
             .unwrap()

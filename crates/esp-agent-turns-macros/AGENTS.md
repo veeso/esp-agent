@@ -32,10 +32,11 @@ This is a `proc-macro` crate that runs on the build machine with `std`.
 
 ## API rules
 
-- `targets!` passes the catalog declarations to `compile_targets!` and imports
-  `RawCatalog`, `RawDevice`, and `RawSelector` from `$crate::_private` for
-  the generated expression.
-- `target!` passes `$crate::DynamicTarget` to `compile_target!`, and
+- `targets!` passes `$crate` and the catalog declarations to `compile_targets!`. The
+  expansion names `RawCatalog`, `RawDevice`, and `RawSelector` through `$crate::_private`,
+  which re-exports them from `esp-agent-entity-resolution`. A device ID is any
+  constant expression. Integer literals are compared by value; other expressions by token text.
+- `target!` passes `$crate::_private::Entity` to `compile_target!`, and
   `vocabulary!` passes `$crate` to `compile_vocabulary!`.
 - The derive finds its library with `library_path()`: `esp-agent-turns` when the
   crate being compiled depends on it, otherwise the `esp-agent` facade. Keep

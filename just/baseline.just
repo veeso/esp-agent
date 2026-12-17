@@ -127,7 +127,7 @@ test_baseline_s3:
     exit 1
   fi
   default_images=("$out/baseline-default.bin" "$out/run-default.bin" "$out/semantic-search-default.bin")
-  for example in chunker classification home-assistant matcher; do
+  for example in chunker classification entity-resolution home-assistant matcher; do
     CARGO_TARGET_XTENSA_ESP32S3_NONE_ELF_RUNNER="$out/save-default-image" just run_s3 "$example"
     default_images+=("$out/$example-default.bin")
   done

@@ -326,10 +326,10 @@ pub(crate) fn parser_body(
     };
     quote! {
         let #input = #library::_private::#trim(#input);
-        let mut #found: ::core::option::Option<#library::Command<'_, #action_ty>> =
+        let mut #found: ::core::option::Option<#library::_private::ExactParse<'_, #action_ty>> =
             ::core::option::Option::None;
         #(#alternatives)*
-        ::core::convert::From::from(#found)
+        #found.unwrap_or(#library::_private::ExactParse::Missing)
     }
 }
 
@@ -409,10 +409,10 @@ pub(crate) fn alternative(
                 if #found.is_some() {
                     return #library::_private::ExactParse::Ambiguous;
                 }
-                #found = ::core::option::Option::Some(#library::Command {
+                #found = ::core::option::Option::Some(#library::_private::ExactParse::Unique(#library::Command {
                     action: #action,
                     target: #selector,
-                });
+                }));
             }
         };
     }
@@ -422,6 +422,12 @@ pub(crate) fn alternative(
         .iter()
         .any(|capture| capture == TARGET)
         .then(|| quote!(let mut #target = "";));
+    let command = quote!(#library::Command { action: #action, target: #selector });
+    let exact = if target_binding.is_some() {
+        quote!(#library::_private::ExactParse::captured(#command, #target))
+    } else {
+        quote!(#library::_private::ExactParse::Unique(#command))
+    };
     quote! {
         {
             #target_binding
@@ -437,10 +443,7 @@ pub(crate) fn alternative(
                     }
                     // Every field was accepted along this path. Only the first match needs
                     // to move the values, so shared prefixes never require Clone.
-                    #found = ::core::option::Option::Some(#library::Command {
-                        action: #action,
-                        target: #selector,
-                    });
+                    #found = ::core::option::Option::Some(#exact);
                 }
                 #capture_match::Accept
             }) {

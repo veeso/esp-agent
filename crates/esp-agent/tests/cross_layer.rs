@@ -6,15 +6,20 @@ use core::fmt::Debug;
 use esp_agent::Agent;
 use esp_agent::chunker::{ChunkConfig, ChunkError, Chunker};
 use esp_agent::classifier::SemanticClassifier;
+use esp_agent::entity_resolution::{
+    Entity, EntityCatalog, EntityResolver, ResolvePolicy, ResolveScope, TargetCatalog,
+};
 use esp_agent::model::{Embedder, EmbedderConfig, Model, model};
 use esp_agent::ranking::{Query, Ranking};
 use esp_agent::search::Corpus;
-use esp_agent::turns::{Conversation, TargetCatalog, TargetId, TurnCommands, TurnOutcome, targets};
+use esp_agent::turns::{Conversation, TurnCommands, TurnOutcome, targets};
 
 static TINY: Model = model!("../esp-agent-model/tests/fixtures/tiny-2d");
 
-static LAMPS: TargetCatalog = targets! {
-    device Desk = 1, "desk lamp" { replies ["desk"]; }
+type TargetId = u32;
+
+static LAMPS: TargetCatalog<TargetId> = targets! {
+    device Desk = 1, "desk lamp" { aliases ["desk"]; }
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, TurnCommands)]
@@ -26,9 +31,9 @@ enum Action {
 
 /// Runs `input` and returns what ran, or the outcome when nothing did.
 fn say(
-    conversation: &mut Conversation<Action>,
+    conversation: &mut Conversation<Action, TargetId>,
     input: &str,
-) -> TurnOutcome<(Action, Vec<TargetId>), core::convert::Infallible> {
+) -> TurnOutcome<(Action, Vec<TargetId>), core::convert::Infallible, TargetId> {
     let mut handler = Action::handler(&LAMPS, |action, targets: &[TargetId]| {
         Ok((action, targets.to_vec()))
     });
@@ -58,7 +63,7 @@ fn assert_same<T: Debug>(factory: &T, direct: &T) {
 
 /// Compiles only when the facade's types are the layer crates' types.
 fn takes(
-    _: &esp_agent_turns::Conversation<Action>,
+    _: &esp_agent_turns::Conversation<Action, TargetId>,
     _: &esp_agent_retrieval::Corpus<u32>,
     _: &esp_agent_model::Model,
     _: &esp_agent_classifier::SemanticClassifier<u8>,
@@ -110,11 +115,14 @@ fn factory_and_direct_construction_agree() {
         &SemanticClassifier::new(&embedder),
     );
     assert_same(
-        &agent.conversation::<Action>(),
+        &agent.conversation::<Action, TargetId>(),
         &Conversation::new(embedder),
     );
     assert_same(
-        &agent.conversation_builder().context(4).build::<Action>(),
+        &agent
+            .conversation_builder()
+            .context(4)
+            .build::<Action, TargetId>(),
         &Conversation::builder(embedder).context(4).build(),
     );
     assert_same(
@@ -126,6 +134,26 @@ fn factory_and_direct_construction_agree() {
         agent.chunker(recursive(9)).unwrap_err(),
         ChunkError::MaxAboveEmbedderLimit
     );
+
+    let lamps = || {
+        let mut catalog = EntityCatalog::<u8, ()>::new();
+        catalog
+            .insert(Entity::new(1, "desk").with_description("hello"))
+            .unwrap();
+        catalog
+            .insert(Entity::new(2, "floor").with_description("world"))
+            .unwrap();
+        catalog
+    };
+    let factory = agent.entity_resolver(lamps()).unwrap();
+    let direct = EntityResolver::new(&embedder, lamps(), ResolvePolicy::DEFAULT).unwrap();
+    assert_same(&factory, &direct);
+    for text in ["hello", "world", "fox", "desk"] {
+        assert_eq!(
+            factory.resolve(Query::new(text), ResolveScope::Global),
+            direct.resolve(Query::new(text), ResolveScope::Global)
+        );
+    }
 }
 
 #[test]

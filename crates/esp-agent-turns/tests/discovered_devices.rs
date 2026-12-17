@@ -4,12 +4,12 @@
 use core::convert::Infallible;
 use std::collections::BTreeMap;
 
+use esp_agent_entity_resolution::{CatalogError, EntityCatalog};
 use esp_agent_model::{Model, model};
 use esp_agent_ranking::{Query, Ranking};
 use esp_agent_turns::{
-    CatalogError, Command, CommandHandler, Conversation, DynamicTargetCatalog, Embedder,
-    RuntimeVocabulary, TargetId, TargetSelector, TurnCommands, TurnOutcome, Vocabulary,
-    VocabularyError, target,
+    Command, CommandHandler, Conversation, Embedder, RuntimeVocabulary, TargetSelector,
+    TurnCommands, TurnOutcome, Vocabulary, VocabularyError, target,
 };
 
 static TINY: Model = model!("../esp-agent-model/tests/fixtures/tiny-2d");
@@ -27,11 +27,11 @@ enum Action {
 
 // ANCHOR: discovery
 /// The ID and name of every device, as a coordinator would report them.
-const DISCOVERED: &[(TargetId, &str)] = &[(42, "Luna")];
+const DISCOVERED: &[(u32, &str)] = &[(42, "Luna")];
 
 /// Fills a catalog with the discovered devices.
-fn catalog_from(devices: &[(TargetId, &str)]) -> Result<DynamicTargetCatalog, CatalogError> {
-    let mut catalog = DynamicTargetCatalog::new();
+fn catalog_from(devices: &[(u32, &str)]) -> Result<EntityCatalog<u32, ()>, CatalogError<u32>> {
+    let mut catalog = EntityCatalog::new();
     for &(id, name) in devices {
         catalog.insert(target!(id, name))?;
     }
@@ -73,10 +73,10 @@ fn english(input: &str) -> Option<Command<'_, Action>> {
 
 // ANCHOR: dispatch
 /// The action and the devices it acted on.
-type Done = (Action, Vec<TargetId>);
+type Done = (Action, Vec<u32>);
 
 /// Sends the action to the devices. Real firmware talks to them here.
-fn switch(action: Action, ids: &[TargetId]) -> Result<Done, Infallible> {
+fn switch(action: Action, ids: &[u32]) -> Result<Done, Infallible> {
     Ok((action, ids.to_vec()))
 }
 // ANCHOR_END: dispatch
@@ -85,8 +85,8 @@ fn switch(action: Action, ids: &[TargetId]) -> Result<Done, Infallible> {
 /// Writes the text the firmware sends back, in the selected language.
 fn reply(
     language: &str,
-    catalog: &DynamicTargetCatalog,
-    outcome: &TurnOutcome<Done, Infallible>,
+    catalog: &EntityCatalog<u32, ()>,
+    outcome: &TurnOutcome<Done, Infallible, u32>,
 ) -> String {
     let TurnOutcome::Executed((action, ids)) = outcome else {
         return match language {

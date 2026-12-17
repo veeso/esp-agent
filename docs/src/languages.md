@@ -29,6 +29,9 @@ provides the default vocabulary, which is English here.
 ```
 
 ```rust
+use esp_agent::entity_resolution::TargetCatalog;
+use esp_agent::turns::targets;
+
 {{#include ../../crates/esp-agent-turns/tests/vocabulary.rs:catalog}}
 ```
 

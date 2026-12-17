@@ -11,22 +11,23 @@ use alloc::vec::Vec;
 use core::fmt;
 use core::marker::PhantomData;
 
+use esp_agent_entity_resolution::TargetLookup;
 use esp_agent_model::{Embedder, Scratch, cosine_similarity};
 use esp_agent_patterns::MAX_CAPTURES;
 use esp_agent_ranking::_private::{LexicalFingerprint, Ties, best_rows, rank_rows};
 use esp_agent_ranking::{LexicalConfig, LexicalIndex, LexicalScratch, Ranking, SearchError};
 use unicase::UniCase;
 
-use crate::catalog::TargetLookup;
 use crate::commands::{CaptureMatch, selector, split, trim_vocabulary};
 use crate::context::{Command, TargetSelector, TurnQuery};
+use crate::spelling::offset;
 
 /// The slot of a capture that names the target, rather than a field of the action.
 #[doc(hidden)]
 pub const TARGET_SLOT: usize = usize::MAX;
 
 /// The most words of a line that are ranked. A longer line is not a command.
-const MAX_WORDS: usize = 32;
+pub(crate) const MAX_WORDS: usize = 32;
 /// The maximum starts or ends kept by the ordinary target scan.
 const MAX_TARGET_EDGES: usize = 2 * MAX_WORDS;
 /// The span and catalog lookup budgets for a filtered scan after edge overflow.
@@ -46,16 +47,27 @@ pub enum ExactParse<'a, T> {
     Missing,
     /// Exactly one phrase and split spell the line, with valid fields.
     Unique(Command<'a, T>),
+    /// An exact command with a previous-target reference captured from the input.
+    CapturedPrevious(Command<'a, T>, &'a str),
     /// More than one phrase or split spells the line.
     Ambiguous,
 }
 
 impl<'a, T> ExactParse<'a, T> {
+    /// Retains the capture when it identifies the previous target.
+    #[must_use]
+    pub fn captured(command: Command<'a, T>, capture: &'a str) -> Self {
+        match command.target {
+            TargetSelector::Previous => Self::CapturedPrevious(command, capture),
+            TargetSelector::Explicit(_) => Self::Unique(command),
+        }
+    }
+
     /// Returns the command only when the line is spelled uniquely.
     #[must_use]
     pub fn into_option(self) -> Option<Command<'a, T>> {
         match self {
-            Self::Unique(command) => Some(command),
+            Self::Unique(command) | Self::CapturedPrevious(command, _) => Some(command),
             Self::Missing | Self::Ambiguous => None,
         }
     }
@@ -413,6 +425,12 @@ pub(crate) fn parse_turn<'a, T>(
     }
     match exact() {
         ExactParse::Unique(command) => Ok(Some(command)),
+        ExactParse::CapturedPrevious(command, capture) => {
+            if let Some(previous_capture) = query.previous_capture {
+                previous_capture.set(offset(input, capture).map(|start| (start, capture.len())));
+            }
+            Ok(Some(command))
+        }
         ExactParse::Ambiguous => Ok(None),
         // Only a line that a phrase spells reaches the score 1.0, even if a reordered or
         // corrected line embeds to the same vector.
@@ -559,7 +577,7 @@ fn find_target<T>(
         let name = &text[target.0..target.1];
         Some(
             recognized_selector(name, phrases.previous(), |name| {
-                targets.contains_selector(name)
+                targets.recognizes_selector(name)
             })
             .is_some()
                 && (!check_edges
@@ -647,7 +665,7 @@ fn scan_filtered_targets<T>(
         let name = &text[target.0..target.1];
         let found = recognized_selector(name, phrases.previous(), |name| {
             lookups = lookups.and_then(|remaining| remaining.checked_sub(1));
-            lookups.is_some() && targets.contains_selector(name)
+            lookups.is_some() && targets.recognizes_selector(name)
         });
         lookups.map(|_| found.is_some())
     })
@@ -987,7 +1005,7 @@ fn rank<'a, T>(
         Some((start, end)) => {
             let Some(selector) =
                 recognized_selector(&text[start..end], phrases.previous(), |name| {
-                    targets.contains_selector(name)
+                    targets.recognizes_selector(name)
                 })
             else {
                 return Ok(None);

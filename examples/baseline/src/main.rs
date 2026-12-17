@@ -10,6 +10,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use esp_agent::Agent;
 use esp_agent::model::{Embedder, Model, Scratch};
 use esp_agent::ranking::Query;
 use esp_agent::search::{Corpus, Hit, LexicalScratch};
@@ -298,7 +299,7 @@ fn turn_pass(model: Model, verdicts: &mut [bool; TURN_CASES.len()]) -> Pass {
         let mut conversation = Conversation::builder(Embedder::new(model))
             .context(CONTEXT_TARGETS)
             .build();
-        let mut home = Home::new();
+        let mut home = Home::new(&Agent::new(model));
         let mut last = None;
         for text in case.lines {
             let line = SubmittedLine::Complete(String::from(*text));

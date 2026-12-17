@@ -1,10 +1,12 @@
 //! Exercises the declarative catalog and command macros the way firmware uses them.
 
-use esp_agent_ranking::{Query as RankQuery, Ranking};
-use esp_agent_turns::{
-    CatalogError, DynamicTarget, DynamicTargetCatalog, TargetCatalog, TargetLookup, TargetMatch,
-    TurnQuery, target, targets,
+use esp_agent_entity_resolution::{
+    Entity, EntityCatalog, TargetCatalog, TargetLookup, TargetMatch,
 };
+use esp_agent_ranking::{Query as RankQuery, Ranking};
+use esp_agent_turns::{TurnQuery, target, targets};
+
+type TargetId = u32;
 
 static TINY: esp_agent_model::Model =
     esp_agent_model::model!("../esp-agent-model/tests/fixtures/tiny-2d");
@@ -13,12 +15,14 @@ fn embedder() -> esp_agent_turns::Embedder {
     esp_agent_turns::Embedder::new(TINY)
 }
 
-static LIGHTS: TargetCatalog = targets! {
-    device Desk = 1, "desk lamp" { replies ["near", "desk one"]; }
-    device Floor = 2, "floor lamp" { replies ["near"]; }
+static LIGHTS: TargetCatalog<TargetId> = targets! {
+    device Desk = 1, "desk lamp" { aliases ["near", "desk one"]; }
+    device Floor = 2, "floor lamp" { aliases ["near"]; }
     choose "lamp" from [Desk, Floor];
     group ["room", "room lights"] = [Desk, Floor];
 };
+
+static DESK_ONLY: TargetCatalog<TargetId> = targets! { device Desk = 1, "desk lamp" {} };
 
 #[test]
 fn catalog_distinguishes_commands_from_replies() {
@@ -128,7 +132,7 @@ fn adapter_preserves_callback_errors_and_rejects_unrelated_input() {
 fn adapter_accepts_concrete_and_erased_catalog_references() {
     let catalog = LIGHTS;
     let reference = &catalog;
-    let adapter = Op::handler::<_, (), ()>(&reference, |_, _| Ok(()));
+    let adapter = Op::handler::<_, _, (), ()>(&reference, |_, _| Ok(()));
     assert_eq!(
         adapter.resolve_targets("desk lamp"),
         TargetMatch::Resolved(vec![1])
@@ -137,7 +141,7 @@ fn adapter_accepts_concrete_and_erased_catalog_references() {
         Op::handler(&&catalog, |_, _| Ok::<(), ()>(())).resolve_targets("floor lamp"),
         TargetMatch::Resolved(vec![2])
     );
-    let lookup: &dyn TargetLookup = &catalog;
+    let lookup: &dyn TargetLookup<Target = TargetId> = &catalog;
     assert_eq!(
         Op::handler(lookup, |_, _| Ok::<(), ()>(())).resolve_targets("desk lamp"),
         TargetMatch::Resolved(vec![1])
@@ -219,21 +223,23 @@ fn derived_commands_do_not_shadow_a_firmware_vocabulary() {
 #[test]
 fn default_handler_does_not_store_a_parser_pointer() {
     let fixed = Op::handler(&LIGHTS, |_, _: &[u32]| Ok::<_, ()>(()));
-    assert_eq!(core::mem::size_of_val(&fixed), size_of::<&TargetCatalog>());
+    assert_eq!(
+        core::mem::size_of_val(&fixed),
+        size_of::<&TargetCatalog<TargetId>>()
+    );
 }
 
 #[test]
 fn manual_turn_commands_can_override_the_handler() {
-    use esp_agent_turns::TargetId;
-
     struct Select;
     struct CustomHandler<'a, C: ?Sized, F>(&'a C, F);
 
     impl<C, F, S, E> TurnHandler<Select> for CustomHandler<'_, C, F>
     where
         C: TargetLookup + ?Sized,
-        F: FnMut(Select, &[TargetId]) -> Result<S, E>,
+        F: FnMut(Select, &[C::Target]) -> Result<S, E>,
     {
+        type Target = C::Target;
         type Success = S;
         type Error = E;
 
@@ -250,15 +256,15 @@ fn manual_turn_commands_can_override_the_handler() {
             }))
         }
 
-        fn resolve_targets(&self, selector: &str) -> TargetMatch {
+        fn resolve_targets(&self, selector: &str) -> TargetMatch<C::Target> {
             self.0.resolve_targets(selector)
         }
 
-        fn matches_target(&self, target: TargetId, reply: &str) -> bool {
+        fn matches_target(&self, target: C::Target, reply: &str) -> bool {
             self.0.matches_target(target, reply)
         }
 
-        fn dispatch(&mut self, action: Select, targets: &[TargetId]) -> Result<S, E> {
+        fn dispatch(&mut self, action: Select, targets: &[C::Target]) -> Result<S, E> {
             (self.1)(action, targets)
         }
     }
@@ -271,12 +277,13 @@ fn manual_turn_commands_can_override_the_handler() {
             })
         }
 
-        fn handler<F, S, E>(
-            catalog: &(impl TargetLookup + ?Sized),
+        fn handler<C, F, S, E>(
+            catalog: &C,
             dispatch: F,
-        ) -> impl TurnHandler<Self, Success = S, Error = E>
+        ) -> impl TurnHandler<Self, Target = C::Target, Success = S, Error = E>
         where
-            F: FnMut(Self, &[TargetId]) -> Result<S, E>,
+            C: TargetLookup + ?Sized,
+            F: FnMut(Self, &[C::Target]) -> Result<S, E>,
         {
             CustomHandler(catalog, dispatch)
         }
@@ -512,11 +519,11 @@ fn discovered() -> Vec<Discovered> {
 }
 
 /// Builds the runtime twin of `LIGHTS` from discovery results in any order.
-fn runtime_lights(devices: impl IntoIterator<Item = Discovered>) -> DynamicTargetCatalog {
-    let mut catalog = DynamicTargetCatalog::new();
+fn runtime_lights(devices: impl IntoIterator<Item = Discovered>) -> EntityCatalog<TargetId, ()> {
+    let mut catalog = EntityCatalog::<TargetId, ()>::new();
     for device in devices {
         catalog
-            .insert(target!(device.id, device.name, replies = device.aliases))
+            .insert(target!(device.id, device.name, aliases = device.aliases))
             .unwrap();
     }
     catalog.insert_choice(String::from("lamp"), [1, 2]).unwrap();
@@ -528,7 +535,7 @@ fn runtime_lights(devices: impl IntoIterator<Item = Discovered>) -> DynamicTarge
 
 #[test]
 fn runtime_catalog_answers_like_the_static_one() {
-    let empty = DynamicTargetCatalog::default();
+    let empty = EntityCatalog::<TargetId, ()>::default();
     let lights = runtime_lights(discovered());
     for selector in [
         " THE DESK LAMP?! ",
@@ -579,16 +586,19 @@ fn runtime_catalog_answers_like_the_static_one() {
         }
     }
 
-    let static_overlap = targets! {
-        device Desk = 1, "desk lamp" { replies ["desk one"]; }
+    let static_overlap: TargetCatalog<TargetId> = targets! {
+        device Desk = 1, "desk lamp" { aliases ["desk one"]; }
         device Other = 2, "desk one" {}
     };
-    let mut runtime_overlap = DynamicTargetCatalog::new();
+    let mut runtime_overlap = EntityCatalog::<TargetId, ()>::new();
     runtime_overlap
-        .insert(target!(1, "desk lamp", replies = ["desk one"]))
+        .insert(target!(1, "desk lamp", aliases = ["desk one"]))
         .unwrap();
     runtime_overlap.insert(target!(2, "desk one")).unwrap();
-    for catalog in [&static_overlap as &dyn TargetLookup, &runtime_overlap] {
+    for catalog in [
+        &static_overlap as &dyn TargetLookup<Target = TargetId>,
+        &runtime_overlap,
+    ] {
         assert_eq!(
             catalog.resolve_targets("desk one"),
             TargetMatch::Resolved(vec![2])
@@ -598,189 +608,12 @@ fn runtime_catalog_answers_like_the_static_one() {
 }
 
 #[test]
-fn runtime_catalog_rejects_conflicts_and_keeps_its_entries() {
-    use CatalogError::{
-        ConflictingSelector, DuplicateId, DuplicateMember, EmptyReply, EmptySelector, NoMembers,
-        NoPhrases, UnknownMember,
-    };
-    let mut lights = runtime_lights(discovered());
-    let probes = [
-        "",
-        "desk lamp",
-        "floor lamp",
-        "lamp",
-        "room",
-        "room lights",
-        "garage",
-        "hall",
-        "hall lights",
-        "porch",
-    ];
-    let snapshot = |lights: &DynamicTargetCatalog| {
-        (
-            probes.map(|probe| lights.resolve_targets(probe)),
-            [1, 2, 9].map(|id| lights.name(id).map(String::from)),
-            lights.matches_target(1, "desk one"),
-        )
-    };
-    let before = snapshot(&lights);
-    let conflict =
-        |phrase: &str| -> Result<(), CatalogError> { Err(ConflictingSelector(phrase.into())) };
-    type Insert = fn(&mut DynamicTargetCatalog) -> Result<(), CatalogError>;
-    let cases: [(Insert, _); _] = [
-        (
-            |lights| lights.insert(DynamicTarget::new(1, "garage")),
-            Err(DuplicateId(1)),
-        ),
-        (
-            |lights| lights.insert(DynamicTarget::new(9, "The Desk Lamp.")),
-            conflict("desk lamp"),
-        ),
-        (
-            |lights| lights.insert(DynamicTarget::new(9, "Desk Lamp ! ?")),
-            conflict("desk lamp"),
-        ),
-        (
-            |lights| lights.insert(DynamicTarget::new(9, "ROOM lights")),
-            conflict("room lights"),
-        ),
-        (
-            |lights| lights.insert(DynamicTarget::new(9, "The Lamp")),
-            conflict("lamp"),
-        ),
-        (
-            |lights| lights.insert(DynamicTarget::new(9, " ?! ")),
-            Err(EmptySelector),
-        ),
-        (
-            |lights| lights.insert(DynamicTarget::new(9, "garage").with_replies(["!"])),
-            Err(EmptyReply),
-        ),
-        (
-            |lights| lights.insert_choice("THE LAMP", [1]),
-            conflict("lamp"),
-        ),
-        (
-            |lights| lights.insert_choice("The Room Lights!", [1]),
-            conflict("room lights"),
-        ),
-        (
-            |lights| lights.insert_choice("THE FLOOR LAMP", [1]),
-            conflict("floor lamp"),
-        ),
-        (|lights| lights.insert_choice("", [1]), Err(EmptySelector)),
-        (|lights| lights.insert_choice("porch", []), Err(NoMembers)),
-        (
-            |lights| lights.insert_choice("porch", [2, 2]),
-            Err(DuplicateMember(2)),
-        ),
-        (
-            |lights| lights.insert_choice("porch", [1, 9]),
-            Err(UnknownMember(9)),
-        ),
-        (
-            |lights| lights.insert_group(["hall", "the HALL"], [1]),
-            conflict("hall"),
-        ),
-        (
-            |lights| lights.insert_group(["hall", "floor lamp"], [1]),
-            conflict("floor lamp"),
-        ),
-        (
-            |lights| lights.insert_group(["hall", "lamp"], [1]),
-            conflict("lamp"),
-        ),
-        (
-            |lights| lights.insert_group(["hall", "The Room Lights!"], [2]),
-            conflict("room lights"),
-        ),
-        (
-            |lights| lights.insert_group(["hall", "hall lights"], [1, 9]),
-            Err(UnknownMember(9)),
-        ),
-        (|lights| lights.insert_group([""], [1]), Err(EmptySelector)),
-        (
-            |lights| lights.insert_group(Vec::<&str>::new(), [1]),
-            Err(NoPhrases),
-        ),
-        (|lights| lights.insert_group(["hall"], []), Err(NoMembers)),
-        (
-            |lights| lights.insert_group(["hall"], [2, 2]),
-            Err(DuplicateMember(2)),
-        ),
-    ];
-    for (index, (insert, expected)) in cases.into_iter().enumerate() {
-        assert_eq!(insert(&mut lights), expected, "case {index}");
-        assert_eq!(snapshot(&lights), before, "case {index}");
-    }
-    assert!(lights.remove(2).is_some());
-    assert_eq!(lights.resolve_targets("floor lamp"), TargetMatch::Missing);
-}
-
-#[test]
-fn runtime_catalog_stops_at_a_conflicting_group_phrase() {
-    let mut lights = runtime_lights(discovered());
-    let phrases = ["hall", "the FLOOR LAMP"]
-        .into_iter()
-        .chain(core::iter::once_with(|| {
-            panic!("polled past conflicting phrase")
-        }));
-    let members = core::iter::once_with(|| panic!("polled members after rejecting a phrase"));
-    assert_eq!(
-        lights.insert_group(phrases, members),
-        Err(CatalogError::ConflictingSelector("floor lamp".into()))
-    );
-    assert_eq!(lights.resolve_targets("hall"), TargetMatch::Missing);
-    assert_eq!(
-        lights.resolve_targets("floor lamp"),
-        TargetMatch::Resolved(vec![2])
-    );
-}
-
-#[test]
-fn runtime_catalog_stops_at_an_unknown_member() {
-    let mut lights = runtime_lights(discovered());
-    let members = || {
-        [1, 9].into_iter().chain(core::iter::once_with(|| {
-            panic!("polled past unknown member")
-        }))
-    };
-    assert_eq!(
-        lights.insert_choice("porch", members()),
-        Err(CatalogError::UnknownMember(9))
-    );
-    assert_eq!(
-        lights.insert_group(["hall"], members()),
-        Err(CatalogError::UnknownMember(9))
-    );
-    assert_eq!(lights.resolve_targets("porch"), TargetMatch::Missing);
-    assert_eq!(lights.resolve_targets("hall"), TargetMatch::Missing);
-    assert_eq!(
-        lights.resolve_targets("lamp"),
-        TargetMatch::Ambiguous(vec![1, 2])
-    );
-    assert_eq!(
-        lights.resolve_targets("room"),
-        TargetMatch::Resolved(vec![1, 2])
-    );
-}
-
-#[test]
-fn repeated_group_phrase_diagnostic_does_not_claim_it_is_already_cataloged() {
-    let mut lights = runtime_lights(discovered());
-    let error = lights.insert_group(["hall", "the HALL"], [1]).unwrap_err();
-    assert!(!lights.contains_selector("hall"));
-    let diagnostic = error.to_string();
-    assert!(diagnostic.contains("repeated"), "{diagnostic}");
-}
-
-#[test]
 fn runtime_catalog_dispatches_names_and_groups_through_the_handler() {
     use esp_agent_model::{Model, model};
     use esp_agent_turns::{Conversation, Embedder, TurnOutcome};
     static MODEL: Model = model!("../esp-agent-model/tests/fixtures/tiny-2d");
     let mut conversation = Conversation::new(Embedder::new(MODEL));
-    let mut lights = DynamicTargetCatalog::new();
+    let mut lights = EntityCatalog::<TargetId, ()>::new();
     for (id, name) in [
         (0, "entrée lamp"),
         (u32::MAX, "floor lamp"),
@@ -888,7 +721,7 @@ fn runtime_catalog_removes_and_clears_entries() {
     );
     assert_eq!(
         lights.remove(1),
-        Some(DynamicTarget::new(1, "desk lamp").with_replies(["near", "desk one"]))
+        Some(Entity::new(1, "desk lamp").with_aliases(["near", "desk one"]))
     );
     assert_eq!(lights.remove(1), None);
     for (selector, expected) in [
@@ -908,7 +741,7 @@ fn runtime_catalog_removes_and_clears_entries() {
     lights.insert_choice("reading lamp", [2]).unwrap();
     assert_eq!(lights.resolve_targets("reading lamp"), Ambiguous(vec![2]));
     // The ID, the name, and the phrase of the dropped group are free again.
-    lights.insert(DynamicTarget::new(1, "desk lamp")).unwrap();
+    lights.insert(Entity::new(1, "desk lamp")).unwrap();
     lights.insert_group(["desk corner"], [1]).unwrap();
     assert_eq!(lights.resolve_targets("desk corner"), Resolved(vec![1]));
     lights.clear();
@@ -921,7 +754,7 @@ fn runtime_catalog_removes_and_clears_entries() {
             .all(|&id| lights.name(id).is_none() && !lights.matches_target(id, "near"))
     );
     // A cleared catalog accepts the same entries again.
-    lights.insert(DynamicTarget::new(2, "floor lamp")).unwrap();
+    lights.insert(Entity::new(2, "floor lamp")).unwrap();
     lights.insert_choice("lamp", [2]).unwrap();
     assert_eq!(lights.resolve_targets("lamp"), Ambiguous(vec![2]));
 }
@@ -931,7 +764,7 @@ fn refreshing_a_device_replaces_and_clears_its_reply_aliases() {
     let mut lights = runtime_lights(discovered());
     assert!(lights.matches_target(1, "desk one"));
 
-    let desk = lights.remove(1).unwrap().with_replies(["bureau"]);
+    let desk = lights.remove(1).unwrap().with_aliases(["bureau"]);
     lights.insert(desk).unwrap();
     assert!(lights.matches_target(1, "bureau"));
     assert!(!lights.matches_target(1, "desk one"));
@@ -939,14 +772,14 @@ fn refreshing_a_device_replaces_and_clears_its_reply_aliases() {
     let desk = lights
         .remove(1)
         .unwrap()
-        .with_replies(core::iter::empty::<&str>());
+        .with_aliases(core::iter::empty::<&str>());
     lights.insert(desk).unwrap();
     assert!(!lights.matches_target(1, "bureau"));
     assert!(lights.matches_target(1, "desk lamp"));
 }
 
-fn three_lamps() -> DynamicTargetCatalog {
-    let mut lights = DynamicTargetCatalog::new();
+fn three_lamps() -> EntityCatalog<TargetId, ()> {
+    let mut lights = EntityCatalog::<TargetId, ()>::new();
     lights.insert(target!(1, "desk lamp")).unwrap();
     lights.insert(target!(2, "floor lamp")).unwrap();
     lights
@@ -1080,7 +913,46 @@ fn remembered_group_only_offers_members_that_are_still_available() {
 }
 
 #[test]
-fn removed_remembered_device_reaches_the_callback_for_rejection() {
+fn remembered_device_must_be_in_the_current_static_catalog() {
+    use esp_agent_turns::{Conversation, TurnOutcome};
+
+    for (line, id, expected, expected_dispatches) in [
+        ("select desk lamp", 1, TurnOutcome::Executed(()), vec![1, 1]),
+        ("select floor lamp", 2, TurnOutcome::NeedTarget, vec![2]),
+    ] {
+        let mut conversation = Conversation::builder(embedder()).context(2).build();
+        let mut dispatched = Vec::new();
+        let mut dispatch = |_, ids: &[TargetId]| {
+            dispatched.extend_from_slice(ids);
+            Ok::<_, ()>(())
+        };
+        assert_eq!(
+            conversation
+                .turn(
+                    RankQuery::new(line).with_ranking(Ranking::word_overlap()),
+                    1.0,
+                    &mut Op::handler(&LIGHTS, &mut dispatch),
+                )
+                .unwrap(),
+            TurnOutcome::Executed(())
+        );
+        assert_eq!(
+            conversation
+                .turn(
+                    RankQuery::new("select that").with_ranking(Ranking::word_overlap()),
+                    1.0,
+                    &mut Op::handler(&DESK_ONLY, &mut dispatch),
+                )
+                .unwrap(),
+            expected,
+            "remembered target {id}"
+        );
+        assert_eq!(dispatched, expected_dispatches);
+    }
+}
+
+#[test]
+fn removed_remembered_device_needs_a_target() {
     use esp_agent_model::{Model, model};
     use esp_agent_turns::{Conversation, Embedder, TurnOutcome};
     static MODEL: Model = model!("../esp-agent-model/tests/fixtures/tiny-2d");
@@ -1102,11 +974,8 @@ fn removed_remembered_device_reaches_the_callback_for_rejection() {
     drop(handler);
 
     lights.remove(2).unwrap();
-    let mut handler = Op::handler(&lights, |action, ids| {
-        assert_eq!(action, Op::Select);
-        assert_eq!(ids, [2]);
-        assert_eq!(lights.name(ids[0]), None);
-        Err::<(), _>("offline")
+    let mut handler = Op::handler(&lights, |_, _| -> Result<(), &str> {
+        panic!("a removed device is never dispatched")
     });
     assert_eq!(
         conversation
@@ -1116,7 +985,7 @@ fn removed_remembered_device_reaches_the_callback_for_rejection() {
                 &mut handler
             )
             .unwrap(),
-        TurnOutcome::Failed("offline")
+        TurnOutcome::NeedTarget
     );
 }
 
@@ -1144,7 +1013,7 @@ fn rediscovered_device_does_not_rejoin_a_narrowed_pending_question() {
     );
     // The floor lamp disappears from the network before the user answers.
     let floor = lights.remove(2).unwrap();
-    let lookup: &dyn TargetLookup = &lights;
+    let lookup: &dyn TargetLookup<Target = TargetId> = &lights;
     assert_eq!(
         conversation
             .turn(
@@ -1192,7 +1061,7 @@ fn sentence_punctuation_does_not_dispatch_to_a_device_named_like_the_previous_wo
     let mut conversation = Conversation::builder(Embedder::new(MODEL))
         .context(2)
         .build();
-    let mut catalog = DynamicTargetCatalog::new();
+    let mut catalog = EntityCatalog::<TargetId, ()>::new();
     catalog.insert(target!(1, "desk")).unwrap();
     catalog.insert(target!(2, "it")).unwrap();
     let mut handler = Action::handler(&catalog, |_, ids| Ok::<_, ()>(ids.to_vec()));
@@ -1232,7 +1101,7 @@ fn configured_previous_punctuation_is_preserved_before_trailing_marks() {
     let mut conversation = Conversation::builder(Embedder::new(MODEL))
         .context(1)
         .build();
-    let mut catalog = DynamicTargetCatalog::new();
+    let mut catalog = EntityCatalog::<TargetId, ()>::new();
     catalog.insert(target!(1, "desk")).unwrap();
     catalog.insert(target!(2, "it")).unwrap();
     catalog.insert(target!(3, "ité")).unwrap();
@@ -1274,7 +1143,7 @@ fn ranked_turns_respect_punctuation_in_the_previous_target_word() {
     let mut conversation = Conversation::builder(Embedder::new(MODEL))
         .context(1)
         .build();
-    let mut catalog = DynamicTargetCatalog::new();
+    let mut catalog = EntityCatalog::<TargetId, ()>::new();
     catalog.insert(target!(1, "desk")).unwrap();
     catalog.insert(target!(2, "floor")).unwrap();
     let mut handler = Action::handler(&catalog, |_, ids| Ok::<_, ()>(ids.to_vec()));
@@ -1344,11 +1213,10 @@ fn removing_all_dynamic_choices_clears_the_pending_question() {
 }
 
 #[test]
-fn switching_static_catalogs_does_not_prune_pending_choices() {
+fn switching_static_catalogs_prunes_unavailable_pending_choices() {
     use esp_agent_model::{Model, model};
     use esp_agent_turns::{Conversation, Embedder, TurnOutcome};
     static MODEL: Model = model!("../esp-agent-model/tests/fixtures/tiny-2d");
-    static DESK_ONLY: TargetCatalog = targets! { device Desk = 1, "desk lamp" {} };
     let mut conversation = Conversation::builder(Embedder::new(MODEL))
         .context(2)
         .build();
@@ -1371,7 +1239,7 @@ fn switching_static_catalogs_does_not_prune_pending_choices() {
                 &mut Op::handler(&DESK_ONLY, dispatch)
             )
             .unwrap(),
-        TurnOutcome::Clarify(vec![1, 2])
+        TurnOutcome::Clarify(vec![1])
     );
 }
 
@@ -1381,9 +1249,9 @@ fn target_macro_owns_borrowed_temporary_arguments() {
     let entry = target!(
         id,
         format!("lamp {id}").as_str(),
-        replies = [format!("alias {id}")].iter(),
+        aliases = [format!("alias {id}")].iter(),
     );
-    let mut catalog = DynamicTargetCatalog::new();
+    let mut catalog = EntityCatalog::<TargetId, ()>::new();
     catalog.insert(entry).unwrap();
     assert_eq!(catalog.name(id), Some("lamp 8"));
     assert!(catalog.matches_target(id, "alias 8"));
@@ -1393,27 +1261,27 @@ fn target_macro_owns_borrowed_temporary_arguments() {
 fn target_macro_accepts_positional_and_named_fields() {
     let hall = String::from("hall light");
     let hall_aliases = vec![String::from("hall one")];
-    let mut catalog = DynamicTargetCatalog::new();
+    let mut catalog = EntityCatalog::<TargetId, ()>::new();
     for entry in [
         target!(1, "desk lamp", ["desk one"]),
         target!(2, "floor lamp"),
-        target!(3, &hall, replies = &hall_aliases),
+        target!(3, &hall, aliases = &hall_aliases),
         target!(
-            replies = vec!["porch one"],
+            aliases = vec!["porch one"],
             name = String::from("porch light"),
             id = 4,
         ),
-        target!(5, name = "attic light", replies = ["attic one"]),
+        target!(5, name = "attic light", aliases = ["attic one"]),
         target!(id = 6, name = "cellar light"),
         target!(
-            replies = [&String::from("garden one")],
+            aliases = [&String::from("garden one")],
             id = 7,
             name = "garden light"
         ),
         target!(
             r#name = "kitchen light",
             r#id = 8,
-            r#replies = ["kitchen one"]
+            r#aliases = ["kitchen one"]
         ),
     ] {
         catalog.insert(entry).unwrap();
@@ -1447,8 +1315,8 @@ fn target_macro_evaluates_arguments_once_in_source_order() {
     let id = Cell::new(8);
     let mut calls = Vec::new();
     let entry = target!(
-        replies = {
-            calls.push("replies");
+        aliases = {
+            calls.push("aliases");
             ["second one"]
         },
         name = {
@@ -1461,9 +1329,9 @@ fn target_macro_evaluates_arguments_once_in_source_order() {
             id.get()
         },
     );
-    let mut catalog = DynamicTargetCatalog::new();
+    let mut catalog = EntityCatalog::<TargetId, ()>::new();
     catalog.insert(entry).unwrap();
-    assert_eq!(calls, ["replies", "name", "id"]);
+    assert_eq!(calls, ["aliases", "name", "id"]);
     assert_eq!(
         catalog.resolve_targets("second lamp"),
         TargetMatch::Resolved(vec![9])
@@ -1476,11 +1344,11 @@ fn target_macro_evaluates_arguments_once_in_source_order() {
 fn target_macro_does_not_resolve_its_bindings_to_caller_constants() {
     const id: u32 = 17;
     const name: &str = "desk";
-    const replies: &str = "desk one";
+    const aliases: &str = "desk one";
 
-    let mut catalog = DynamicTargetCatalog::new();
+    let mut catalog = EntityCatalog::<TargetId, ()>::new();
     catalog
-        .insert(target!(id - 16, format!("{name} lamp"), [replies]))
+        .insert(target!(id - 16, format!("{name} lamp"), [aliases]))
         .unwrap();
     assert_eq!(catalog.name(1), Some("desk lamp"));
     assert!(catalog.matches_target(1, "desk one"));
@@ -1493,7 +1361,7 @@ fn target_macro_preserves_the_callers_dynamic_target_name() {
         const ID: u32 = 17;
     }
 
-    let mut catalog = DynamicTargetCatalog::new();
+    let mut catalog = EntityCatalog::<TargetId, ()>::new();
     catalog
         .insert(target!(DynamicTarget::ID, "desk lamp"))
         .unwrap();

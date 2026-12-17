@@ -1,0 +1,87 @@
+[package]
+name = "entity-resolution"
+version.workspace = true
+build = "../common/linker/build.rs"
+edition.workspace = true
+homepage.workspace = true
+license.workspace = true
+publish = false
+repository.workspace = true
+rust-version.workspace = true
+description = "Example firmware: resolve lamp references within a scope"
+
+[features]
+default = ["esp32s3"]
+esp32 = [
+  "esp-backtrace/esp32",
+  "esp-bootloader-esp-idf/esp32",
+  "esp-hal/esp32",
+  "example-common/esp32",
+]
+esp32c2 = [
+  "esp-backtrace/esp32c2",
+  "esp-bootloader-esp-idf/esp32c2",
+  "esp-hal/esp32c2",
+  "example-common/esp32c2",
+]
+esp32c3 = [
+  "esp-backtrace/esp32c3",
+  "esp-bootloader-esp-idf/esp32c3",
+  "esp-hal/esp32c3",
+  "example-common/esp32c3",
+]
+esp32c5 = [
+  "esp-backtrace/esp32c5",
+  "esp-bootloader-esp-idf/esp32c5",
+  "esp-hal/esp32c5",
+  "example-common/esp32c5",
+]
+esp32c6 = [
+  "esp-backtrace/esp32c6",
+  "esp-bootloader-esp-idf/esp32c6",
+  "esp-hal/esp32c6",
+  "example-common/esp32c6",
+]
+esp32c61 = [
+  "esp-backtrace/esp32c61",
+  "esp-bootloader-esp-idf/esp32c61",
+  "esp-hal/esp32c61",
+  "example-common/esp32c61",
+]
+esp32h2 = [
+  "esp-backtrace/esp32h2",
+  "esp-bootloader-esp-idf/esp32h2",
+  "esp-hal/esp32h2",
+  "example-common/esp32h2",
+]
+esp32p4 = [
+  "esp-backtrace/esp32p4",
+  "esp-bootloader-esp-idf/esp32p4",
+  "esp-hal/esp32p4",
+  "example-common/esp32p4",
+]
+esp32s2 = [
+  "esp-backtrace/esp32s2",
+  "esp-bootloader-esp-idf/esp32s2",
+  "esp-hal/esp32s2",
+  "example-common/esp32s2",
+]
+esp32s3 = [
+  "esp-backtrace/esp32s3",
+  "esp-bootloader-esp-idf/esp32s3",
+  "esp-hal/esp32s3",
+  "example-common/esp32s3",
+]
+esp32s31 = [
+  "esp-backtrace/esp32s31",
+  "esp-bootloader-esp-idf/esp32s31",
+  "esp-hal/esp32s31",
+  "example-common/esp32s31",
+]
+
+[dependencies]
+esp-agent = { workspace = true, features = ["entity-resolution", "int8"] }
+esp-backtrace = { workspace = true, features = ["log-04", "panic-handler"] }
+esp-bootloader-esp-idf = { workspace = true, features = ["log-04"] }
+esp-hal = { workspace = true, features = ["log-04"] }
+example-common = { workspace = true }

@@ -45,7 +45,7 @@ and the `Agent` factory, which creates independent components from one
 configured model. It adds stored-text search as its `search` module through the
 default `search` feature. Enable `turns` to add the `turns` module for
 conversations, or turn off default features to leave search out. You can
-also depend directly on the layers you need. Retrieval, classification, and conversations share the ranking and
+also depend directly on the layers you need. Retrieval, classification, entity resolution, and conversations share the ranking and
 model layers and can be used independently or together. See the [crate guide](https://esp-agent.veeso.dev/crates.html).
 
 Each firmware chooses which [static embedding models](#embedding-models) to
@@ -130,13 +130,14 @@ refers to the same model data in flash. The direct constructors, such as
 types. The agent does not route requests or keep memory: your firmware decides
 how to combine the components.
 
-| Factory method                 | Feature      | Direct constructor                                           |
-| ------------------------------ | ------------ | ------------------------------------------------------------ |
-| `agent.corpus()`               | `search`     | `Corpus::new`, `Corpus::with_capacity`                       |
-| `agent.classifier()`           | `classifier` | `SemanticClassifier::new`, `SemanticClassifier::with_limits` |
-| `agent.conversation()`         | `turns`      | `Conversation::new`                                          |
-| `agent.conversation_builder()` | `turns`      | `Conversation::builder`                                      |
-| `agent.chunker(config)`        | `chunker`    | `Chunker::new`                                               |
+| Factory method                   | Feature             | Direct constructor                                           |
+| -------------------------------- | ------------------- | ------------------------------------------------------------ |
+| `agent.corpus()`                 | `search`            | `Corpus::new`, `Corpus::with_capacity`                       |
+| `agent.classifier()`             | `classifier`        | `SemanticClassifier::new`, `SemanticClassifier::with_limits` |
+| `agent.entity_resolver(catalog)` | `entity-resolution` | `EntityResolver::new`, `EntityResolver::with_limits`         |
+| `agent.conversation()`           | `turns`             | `Conversation::new`                                          |
+| `agent.conversation_builder()`   | `turns`             | `Conversation::builder`                                      |
+| `agent.chunker(config)`          | `chunker`           | `Chunker::new`                                               |
 
 Then store texts in a `Corpus` and search them with a `Query`:
 
@@ -321,6 +322,68 @@ Run the
 [document splitting example](https://esp-agent.veeso.dev/chunker.html) on an ESP32-S3 with
 `just run_chunker`.
 
+### Resolve entities
+
+An `EntityResolver` turns an informal reference such as "the standing lamp" or "main
+light" into the ID that your firmware chose for an entity, within a scope such as a
+room. It needs the `entity-resolution` feature, which `turns` enables. The ID type and the
+scope type are yours, for example enums. Create the resolver from the agent with
+`agent.entity_resolver(catalog)`. For other limits, call
+`EntityResolver::with_limits(agent.embedder(), catalog, policy, limits)`.
+
+```rust
+use esp_agent::Agent;
+use esp_agent::entity_resolution::{Entity, EntityCatalog, Resolution, ResolveScope};
+use esp_agent::ranking::Query;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lamp { Couch, Ceiling, Kitchen }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Room { Living, Kitchen }
+
+let mut catalog = EntityCatalog::new();
+catalog.insert(
+    Entity::new(Lamp::Couch, "floor lamp")
+        .with_alias("standing lamp")
+        .with_description("A floor lamp next to the couch")
+        .with_scope(Room::Living),
+)?;
+catalog.insert(Entity::new(Lamp::Ceiling, "ceiling lamp").with_alias("main light").with_scope(Room::Living))?;
+catalog.insert(Entity::new(Lamp::Kitchen, "kitchen lamp").with_alias("main light").with_scope(Room::Kitchen))?;
+
+let agent = Agent::new(USEM);
+let mut resolver = agent.entity_resolver(catalog)?;
+
+// A unique alias in the scope resolves to its ID.
+let living = ResolveScope::Within(Room::Living);
+assert_eq!(
+    resolver.resolve(Query::new("the standing lamp"), living)?,
+    Resolution::Resolved(vec![Lamp::Couch])
+);
+// A reference that fits two entities is ambiguous, until the scope decides.
+assert_eq!(
+    resolver.resolve(Query::new("main light"), ResolveScope::Global)?,
+    Resolution::Ambiguous(vec![Lamp::Ceiling, Lamp::Kitchen])
+);
+let kitchen = ResolveScope::Within(Room::Kitchen);
+assert_eq!(
+    resolver.resolve(Query::new("main light"), kitchen)?,
+    Resolution::Resolved(vec![Lamp::Kitchen])
+);
+// Removing a lamp updates the next global lookup.
+resolver.remove(Lamp::Ceiling);
+assert_eq!(
+    resolver.resolve(Query::new("main light"), ResolveScope::Global)?,
+    Resolution::Resolved(vec![Lamp::Kitchen])
+);
+```
+
+The resolver tries the exact name, a group, a choice, and the aliases, then the meaning of the
+names, aliases, and descriptions. A group phrase selects all its members in any scope. The
+[Resolving Entities guide](https://esp-agent.veeso.dev/entity-resolution.html) covers the order
+of lookups, the policy, and the cache.
+
 ### Hold a conversation
 
 A `Conversation` dispatches recognized commands to a firmware handler and
@@ -365,11 +428,12 @@ commands on your action enum with `#[derive(TurnCommands)]`. The ordinary
 adapter then forwards each parsed action to your firmware:
 
 ```rust
-use esp_agent::turns::{TargetCatalog, TurnCommands, targets};
+use esp_agent::entity_resolution::TargetCatalog;
+use esp_agent::turns::{TurnCommands, targets};
 
-static LAMPS: TargetCatalog = targets! {
-    device Desk = 1, "desk lamp" { replies ["desk", "desk one"]; }
-    device Floor = 2, "floor lamp" { replies ["floor", "floor one"]; }
+static LAMPS: TargetCatalog<u32> = targets! {
+    device Desk = 1, "desk lamp" { aliases ["desk", "desk one"]; }
+    device Floor = 2, "floor lamp" { aliases ["floor", "floor one"]; }
     choose "lamp" from [Desk, Floor];
     group ["living room", "living room lights"] = [Desk, Floor];
 };
@@ -389,8 +453,8 @@ let mut handler = Action::handler(&LAMPS, |action, ids| home.dispatch(action, id
 let outcome = conversation.turn(Query::new("Dim the lamp to 37%"), 0.20, &mut handler)?;
 ```
 
-"Lamp" is a `choose` phrase, so the conversation asks which lamp and `desk one` is a
-reply alias that only answers that question. "Living room lights" is a `group`,
+"Lamp" is a `choose` phrase, so the conversation asks which lamp and `desk one` is an
+alias that only answers that question. "Living room lights" is a `group`,
 so one dispatch acts on both lamps. The patterns match the whole line and
 convert each value with its `FromStr`, so "Dim it to 150%" is not a command.
 Both macros check their declarations at build time. The exact matcher borrows
@@ -625,19 +689,20 @@ guarantee it will fit. Rebuild any stored embeddings when you switch models.
 
 The library is split into layer crates, and `esp-agent` re-exports them all:
 
-| Crate                    | What it holds                                                                                                                        |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `esp-agent-model`        | `Model`, the WordPiece tokenizer, `Embedder`, and `model!`                                                                           |
-| `esp-agent-chunker`      | `Chunker`, `ChunkConfig`, `Passage`, and `Section` for splitting documents into passages                                             |
-| `esp-agent-classifier`   | `SemanticClassifier`, `RankedLabel`, `MatchPolicy`, and `ClassifierLimits` for classification and routing                            |
-| `esp-agent-ranking`      | `Ranking`, `Query`, `Index`, and `LexicalIndex`, the ranking that search, classification, and turns share                            |
-| `esp-agent-retrieval`    | `Corpus` and `TextHit`, the stored-text search                                                                                       |
-| `esp-agent-turns`        | `Conversation`, catalogs, vocabularies, `targets!`, `target!`, and `vocabulary!`                                                     |
-| `esp-agent`              | The facade: the `Agent` factory, the `model`, `ranking`, `chunker`, `classifier`, `search`, and `turns` modules, and the crate guide |
-| `esp-agent-model-macros` | The build-time helper of `model!`                                                                                                    |
-| `esp-agent-turns-macros` | Build-time helpers for the turn macros and the `TurnCommands` derive                                                                 |
-| `esp-agent-patterns`     | The command pattern rules the turn crates share                                                                                      |
-| `esp-agent-pack`         | The model compiler and the `esp-agent-pack` command                                                                                  |
+| Crate                         | What it holds                                                                                                                                             |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `esp-agent-model`             | `Model`, the WordPiece tokenizer, `Embedder`, and `model!`                                                                                                |
+| `esp-agent-chunker`           | `Chunker`, `ChunkConfig`, `Passage`, and `Section` for splitting documents into passages                                                                  |
+| `esp-agent-classifier`        | `SemanticClassifier`, `RankedLabel`, `MatchPolicy`, and `ClassifierLimits` for classification and routing                                                 |
+| `esp-agent-entity-resolution` | `EntityCatalog`, `EntityResolver`, `ResolveScope`, `TargetCatalog`, and `TargetLookup`: your entities and the resolution of references to their IDs       |
+| `esp-agent-ranking`           | `Ranking`, `Query`, `Index`, and `LexicalIndex`, the ranking that search, classification, and turns share                                                 |
+| `esp-agent-retrieval`         | `Corpus` and `TextHit`, the stored-text search                                                                                                            |
+| `esp-agent-turns`             | `Conversation`, vocabularies, `targets!`, `target!`, and `vocabulary!`                                                                                    |
+| `esp-agent`                   | The facade: the `Agent` factory, the `model`, `ranking`, `chunker`, `classifier`, `entity_resolution`, `search`, and `turns` modules, and the crate guide |
+| `esp-agent-model-macros`      | The build-time helper of `model!`                                                                                                                         |
+| `esp-agent-turns-macros`      | Build-time helpers for the turn macros and the `TurnCommands` derive                                                                                      |
+| `esp-agent-patterns`          | The command pattern rules the turn crates share                                                                                                           |
+| `esp-agent-pack`              | The model compiler and the `esp-agent-pack` command                                                                                                       |
 
 - `crates/esp-agent/src/agent.rs` is `Agent`, which holds one `Embedder` and creates corpora, classifiers, conversations, and chunkers through the constructors of their layers.
 - `crates/esp-agent-model/src/lib.rs` defines the public `model!` macro. Its
@@ -652,7 +717,8 @@ The library is split into layer crates, and `esp-agent` re-exports them all:
 - `crates/esp-agent-ranking` holds the ranking that the next three crates share: `Ranking` and `Query` (`src/ranking.rs`, `src/query.rs`), `Index` (`src/index.rs`), the BM25 `LexicalIndex` (`src/lexical.rs`), `HybridIndex` (`src/hybrid.rs`), and the fusion of the scores (`src/fusion.rs`).
 - `crates/esp-agent-classifier/src/classifier.rs` is `SemanticClassifier`, which embeds the examples of each label once and ranks labels for a `Query` by their best example, and `src/policy.rs` holds `MatchPolicy`, `Evidence`, and `MatchDecision`, which `decide` returns.
 - `crates/esp-agent-retrieval/src/corpus.rs` is `Corpus`, which pairs an `Embedder` with an `Index` of `esp-agent-ranking`, keeps the original texts, and searches them for the closest ones with a `Query`.
-- `crates/esp-agent-turns/src/conversation.rs` is `Conversation`, which runs conversation turns. `crates/esp-agent-turns/src/context.rs` holds its bounded memory and the `TurnHandler` types. `crates/esp-agent-turns/src/catalog.rs` is `TargetCatalog`, the read-only device catalog that `targets!` builds, and the `TargetLookup` trait that it shares with `DynamicTargetCatalog`, the owned catalog that firmware fills at runtime and that lives in `crates/esp-agent-turns/src/catalog/dynamic.rs`. `crates/esp-agent-turns/src/commands.rs` is the `TurnCommands` trait, the switchable `CommandHandler` and its `Vocabulary`, and the matching helpers. `crates/esp-agent-turns/src/runtime_vocabulary.rs` is `RuntimeVocabulary`, the vocabulary that firmware builds from strings at runtime. `crates/esp-agent-turns/src/semantic.rs` ranks the active phrases against a line with the ranking, filter, and hint of the query and reads the target and values of the winner from the original text. `crates/esp-agent-turns/src/spelling.rs` corrects typing mistakes toward the words of the commands and devices. `crates/esp-agent-patterns` holds the pattern rules that the turn crate and the macros share. `crates/esp-agent-turns-macros/src/catalog.rs` and `commands.rs` compile the static catalog and command declarations, `target.rs` compiles the arguments of `target!`, and `vocabulary.rs` compiles `vocabulary!`.
+- `crates/esp-agent-entity-resolution/src/lookup.rs` is the `TargetLookup` trait and `TargetMatch`, `src/catalog.rs` is `TargetCatalog<T>`, the read-only catalog that `targets!` builds, `src/entity.rs` is `EntityCatalog<T, S>`, the owned catalog that firmware fills at runtime, with `Entity<T, S>`, and `src/resolver.rs` is `EntityResolver`, which owns a catalog, caches the embedded prototypes of its entities, and resolves a reference within a scope by name, alias, and meaning.
+- `crates/esp-agent-turns/src/conversation.rs` is `Conversation`, which runs conversation turns. `crates/esp-agent-turns/src/context.rs` holds its bounded memory and the `TurnHandler` types. `crates/esp-agent-turns/src/commands.rs` is the `TurnCommands` trait, the switchable `CommandHandler` and its `Vocabulary`, and the matching helpers. `crates/esp-agent-turns/src/runtime_vocabulary.rs` is `RuntimeVocabulary`, the vocabulary that firmware builds from strings at runtime. `crates/esp-agent-turns/src/semantic.rs` ranks the active phrases against a line with the ranking, filter, and hint of the query and reads the target and values of the winner from the original text. `crates/esp-agent-turns/src/spelling.rs` corrects typing mistakes toward the words of the commands and devices. `crates/esp-agent-patterns` holds the pattern rules that the turn crate and the macros share. `crates/esp-agent-turns-macros/src/catalog.rs` and `commands.rs` compile the static catalog and command declarations, `target.rs` compiles the arguments of `target!`, and `vocabulary.rs` compiles `vocabulary!`.
 - `examples/` holds one firmware crate per example, plus the code they share:
   - `examples/semantic-search` embeds the usem-500k-en model, indexes sample
     sentences in a `Corpus`, and runs an interactive serial search
@@ -660,6 +726,8 @@ The library is split into layer crates, and `esp-agent` re-exports them all:
   - `examples/chunker` splits a SQLite CLI guide into passages with `Chunker`, indexes them in a `Corpus`, and traces each search result back to its section and bytes.
   - `examples/classification` ranks mechanical and electrical faults entered at the serial prompt.
   - `examples/matcher` matches, clarifies, or rejects requests entered at the serial prompt with `SemanticClassifier::decide`.
+  - [`examples/entity-resolution`](https://esp-agent.veeso.dev/entity-resolution.html#run-the-entity-resolution-example)
+    is a serial console for resolving lamp references by name, alias, or description in a room.
   - `examples/home-assistant` drives two simulated lamps through `Conversation::turn`.
     Its catalog, vocabulary, and brightness question live in `src/home.rs`.
   - `examples/baseline` runs the frozen baseline workload once and prints its
@@ -778,7 +846,7 @@ cargo install mdbook-mermaid --version 0.17.1 --locked
 ## Run the example
 
 The build and run recipes target the example firmware crates `semantic-search`,
-`chunker`, `classification`, `matcher`, `home-assistant`, and `baseline`, and for the ESP32-S3 also
+`chunker`, `classification`, `matcher`, `entity-resolution`, `home-assistant`, and `baseline`, and for the ESP32-S3 also
 `partition-model`. Select exactly one chip per build. Every command goes
 through a `just` recipe:
 recipes with the suffix `_s3`, `_s31`, `_c5`, `_c6`, `_p4`, `_esp32`, `_s2`, `_c2`, `_c3`, `_c61`, or `_h2` run for one chip.
@@ -856,6 +924,7 @@ The run recipes take the demo as their first argument. Without it they flash
 just run_chunker
 just run_classification
 just run_matcher
+just run_s3 entity-resolution
 just run_s3 home-assistant
 just run_s31 home-assistant
 just run_s3 semantic-search

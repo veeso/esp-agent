@@ -43,26 +43,31 @@
 //! * `classifier` re-exports `esp-agent-classifier`, which ranks firmware-defined labels by
 //!   meaning and decides on the ranking with `SemanticClassifier`, `MatchPolicy`,
 //!   `ClassifierLimits`, and `ClassifierError`. It exists only with the `classifier` feature.
+//! * `entity_resolution` re-exports `esp-agent-entity-resolution`, which holds the catalogs of
+//!   the entities a firmware knows and resolves informal references to their identifiers:
+//!   `Entity`, `EntityCatalog`, `EntityResolver`, `Resolution`, and `ResolveScope`. It exists
+//!   only with the `entity-resolution` feature, which `turns` enables.
 //! * `turns` re-exports [`esp-agent-turns`](esp_agent_turns), which holds conversations:
-//!   [`Conversation`](turns::Conversation), the catalogs, the vocabularies, and the turn
-//!   macros. It exists only with the `turns` feature.
+//!   [`Conversation`](turns::Conversation), the vocabularies, and the turn macros. It exists
+//!   only with the `turns` feature.
 //!
-//! Retrieval, turns, the chunker, and the classifier all build on the model crate. Firmware can use any
+//! Retrieval, entity resolution, turns, the chunker, and the classifier all build on the model crate. Firmware can use any
 //! of them independently or combine them, with a different type for search payloads and
 //! command actions. To use a subset of the facade, pick one of the feature sets below,
 //! or depend directly on the layer crates you need.
 //!
 //! # Feature flags
 //!
-//! | name           | description                                                                                                          | default   |
-//! | -------------- | -------------------------------------------------------------------------------------------------------------------- | --------- |
-//! | `search`       | Enable the `search` module: corpora of texts, and the search of them.                                                | ✔         |
-//! | `turns`        | Enable the `turns` module: conversations, catalogs, and vocabularies.                                                |           |
-//! | `ranking`      | Enable the `ranking` module for shared queries and candidate ranking. `search`, `classifier`, and `turns` enable it. |           |
-//! | `chunker`      | Enable the `chunker` module: splitting documents into traceable passages.                                            |           |
-//! | `classifier`   | Enable the `classifier` module: classification and routing by meaning.                                               |           |
-//! | `f16`          | Pool model tables of `f16` weights.                                                                                  |           |
-//! | `int8`         | Pool model tables of 8-bit codes.                                                                                    |           |
+//! | name                | description                                                                                                                       | default |
+//! | ------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ------- |
+//! | `search`            | Enable the `search` module: corpora of texts, and the search of them.                                                             | ✔       |
+//! | `turns`             | Enable the `turns` module: conversations and vocabularies. It enables `entity-resolution`.                                        |         |
+//! | `entity-resolution` | Enable the `entity_resolution` module: entity catalogs and the resolution of references to their identifiers. `turns` enables it. |         |
+//! | `ranking`           | Enable the `ranking` module. `search`, `classifier`, `entity-resolution`, and `turns` enable it.                                   |         |
+//! | `chunker`           | Enable the `chunker` module: splitting documents into traceable passages.                                                         |         |
+//! | `classifier`        | Enable the `classifier` module: classification and routing by meaning.                                                            |         |
+//! | `f16`               | Pool model tables of `f16` weights.                                                                                               |         |
+//! | `int8`              | Pool model tables of 8-bit codes.                                                                                                 |         |
 //!
 //! The model layer is always available. The examples below use `usem-500k-en`
 //! with the `int8` feature. For classifier-only firmware, add this entry under
@@ -72,15 +77,16 @@
 //! esp-agent = { version = "0.9", default-features = false, features = ["classifier", "int8"] }
 //! ```
 //!
-//! | Configuration   | Default features | Additional features                      | Exposes                                                |
-//! | --------------- | ---------------- | ---------------------------------------- | ------------------------------------------------------ |
-//! | search only     | enabled          | `int8`                                   | model, ranking, and search                             |
-//! | model only      | disabled         | `int8`                                   | model                                                  |
-//! | ranking only    | disabled         | `int8`, `ranking`                        | model and ranking                                      |
-//! | turns only      | disabled         | `int8`, `turns`                          | model, ranking, and turns                              |
-//! | chunker only    | disabled         | `chunker`, `int8`                        | model and chunker                                      |
-//! | classifier only | disabled         | `classifier`, `int8`                     | model, ranking, and classifier                         |
-//! | combined        | enabled          | `chunker`, `classifier`, `int8`, `turns` | model, ranking, search, turns, classifier, and chunker |
+//! | Configuration          | Default features | Additional features                      | Exposes                                                                   |
+//! | ---------------------- | ---------------- | ---------------------------------------- | ------------------------------------------------------------------------- |
+//! | search only            | enabled          | `int8`                                   | model, ranking, and search                                                |
+//! | model only             | disabled         | `int8`                                   | model                                                                     |
+//! | ranking only           | disabled         | `int8`, `ranking`                        | model and ranking                                                         |
+//! | turns only             | disabled         | `int8`, `turns`                          | model, ranking, entity resolution, and turns                              |
+//! | entity resolution only | disabled         | `entity-resolution`, `int8`              | model, ranking, and entity resolution                                     |
+//! | chunker only           | disabled         | `chunker`, `int8`                        | model and chunker                                                         |
+//! | classifier only        | disabled         | `classifier`, `int8`                     | model, ranking, and classifier                                            |
+//! | combined               | enabled          | `chunker`, `classifier`, `int8`, `turns` | model, ranking, search, entity resolution, turns, classifier, and chunker |
 //!
 //! A layer whose feature is off is not compiled. `f16` and `int8` add no layer, only the
 //! pooling of their [encodings](model::Encoding), and combine with any configuration.
@@ -102,13 +108,14 @@
 //! let hits = manual.search(Query::new("Why did the motor stop?"), 3)?;
 //! ```
 //!
-//! | Factory method                 | Feature      | Direct constructor                                           |
-//! | ------------------------------ | ------------ | ------------------------------------------------------------ |
-//! | `agent.corpus()`               | `search`     | `Corpus::new`, `Corpus::with_capacity`                       |
-//! | `agent.classifier()`           | `classifier` | `SemanticClassifier::new`, `SemanticClassifier::with_limits` |
-//! | `agent.conversation()`         | `turns`      | `Conversation::new`                                          |
-//! | `agent.conversation_builder()` | `turns`      | `Conversation::builder`                                      |
-//! | `agent.chunker(config)`        | `chunker`    | `Chunker::new`                                               |
+//! | Factory method                   | Feature             | Direct constructor                                           |
+//! | -------------------------------- | ------------------- | ------------------------------------------------------------ |
+//! | `agent.corpus()`                 | `search`            | `Corpus::new`, `Corpus::with_capacity`                       |
+//! | `agent.classifier()`             | `classifier`        | `SemanticClassifier::new`, `SemanticClassifier::with_limits` |
+//! | `agent.entity_resolver(catalog)` | `entity-resolution` | `EntityResolver::new`, `EntityResolver::with_limits`         |
+//! | `agent.conversation()`           | `turns`             | `Conversation::new`                                          |
+//! | `agent.conversation_builder()`   | `turns`             | `Conversation::builder`                                      |
+//! | `agent.chunker(config)`          | `chunker`           | `Chunker::new`                                               |
 //!
 //! Both paths return the same type: the factory calls the direct constructor over the embedder
 //! of the agent, and the direct constructors stay public for firmware that wants one component
@@ -401,18 +408,19 @@
 //!
 //! # Declaring devices and commands
 //!
-//! A handler can be written by hand, or declared. [`targets!`](turns::targets!) builds a [`TargetCatalog`](turns::TargetCatalog)
-//! of devices, the phrases that name them, and the replies that pick one out of a
+//! A handler can be written by hand, or declared. [`targets!`](turns::targets!) builds a `TargetCatalog`
+//! of devices, the phrases that name them, and the aliases that pick one out of a
 //! question. `#[derive(TurnCommands)]` turns `#[command("..")]` patterns on an action enum
 //! into [`TurnCommands::parse_command`](turns::TurnCommands::parse_command). [`TurnCommands::handler`](turns::TurnCommands::handler) joins the two with a
 //! callback that runs the action on the firmware's devices:
 //!
 //! ```rust,ignore
-//! use esp_agent::turns::{TargetCatalog, TurnCommands, targets};
+//! use esp_agent::entity_resolution::TargetCatalog;
+//! use esp_agent::turns::{TurnCommands, targets};
 //!
-//! static LAMPS: TargetCatalog = targets! {
-//!     device Desk = 1, "desk lamp" { replies ["desk", "desk one"]; }
-//!     device Floor = 2, "floor lamp" { replies ["floor", "floor one"]; }
+//! static LAMPS: TargetCatalog<u32> = targets! {
+//!     device Desk = 1, "desk lamp" { aliases ["desk", "desk one"]; }
+//!     device Floor = 2, "floor lamp" { aliases ["floor", "floor one"]; }
 //!     choose "lamp" from [Desk, Floor];
 //!     group ["living room"] = [Desk, Floor];
 //! };
@@ -433,9 +441,9 @@
 //! ```
 //!
 //! Devices that firmware learns after startup, from a scan or a coordinator, go into a
-//! [`DynamicTargetCatalog`](turns::DynamicTargetCatalog) instead. Build each entry with [`target!`](turns::target!), insert it, and pass
+//! `EntityCatalog` instead. Build each `Entity` with [`target!`](turns::target!), insert it, and pass
 //! the catalog to [`TurnCommands::handler`](turns::TurnCommands::handler) exactly like a `targets!` catalog. The handler
-//! accepts any [`TargetLookup`](turns::TargetLookup).
+//! accepts any `TargetLookup`.
 //!
 //! A device with a language setting can switch its commands at run time. [`vocabulary!`](turns::vocabulary!)
 //! declares the phrases of one language, including `previous` phrases such as the Italian
@@ -515,6 +523,101 @@
 //! Field conversions and handwritten parsers can allocate. Ranking allocates temporary buffers.
 //! Both macros check their declarations while the firmware compiles.
 //!
+//! # Resolving entities
+//!
+//! An `Entity` is something the firmware knows by an identifier of its
+//! own type `T`, such as an enum: a lamp, a subsystem, a manual section, or an error code. It has
+//! a name, aliases, an optional description, and an optional scope `S`, such as a room. An
+//! `EntityCatalog` holds them, with groups that select several
+//! entities at once and choices that ask which one the user means.
+//! With the `entity-resolution` feature, `Agent::entity_resolver` creates an `EntityResolver` that
+//! owns the catalog and turns an informal reference into identifiers the firmware already
+//! trusts:
+//!
+//! ```rust,ignore
+//! use esp_agent::Agent;
+//! use esp_agent::entity_resolution::{Entity, EntityCatalog, Resolution, ResolveScope};
+//! use esp_agent::ranking::Query;
+//!
+//! #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+//! enum Lamp { Couch, Ceiling, Kitchen }
+//!
+//! #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+//! enum Room { Living, Kitchen }
+//!
+//! let mut catalog = EntityCatalog::new();
+//! catalog.insert(
+//!     Entity::new(Lamp::Couch, "floor lamp")
+//!         .with_alias("standing lamp")
+//!         .with_description("A floor lamp next to the couch")
+//!         .with_scope(Room::Living),
+//! )?;
+//! catalog.insert(
+//!     Entity::new(Lamp::Ceiling, "ceiling lamp")
+//!         .with_alias("main light")
+//!         .with_scope(Room::Living),
+//! )?;
+//! catalog.insert(
+//!     Entity::new(Lamp::Kitchen, "kitchen lamp")
+//!         .with_alias("main light")
+//!         .with_scope(Room::Kitchen),
+//! )?;
+//!
+//! let agent = Agent::new(USEM);
+//! let mut resolver = agent.entity_resolver(catalog)?;
+//! let living = ResolveScope::Within(Room::Living);
+//! assert_eq!(
+//!     resolver.resolve(Query::new("the standing lamp"), living)?,
+//!     Resolution::Resolved(vec![Lamp::Couch])
+//! );
+//! ```
+//!
+//! For advanced configuration, call
+//! `EntityResolver::with_limits(agent.embedder(), catalog, policy, limits)`.
+//!
+//! A reference resolves in this order: the exact name, a group phrase, a choice phrase, an alias,
+//! then the meaning of the names, aliases, and descriptions. A `ResolveScope`
+//! keeps only the entities of one scope, and an entity without a scope matches only
+//! `ResolveScope::Global`. A group phrase selects all its members in any scope. A reference that
+//! fits several entities is `Resolution::Ambiguous` instead of a guess, and the scope can remove the
+//! ambiguity:
+//!
+//! ```rust,ignore
+//! // "main light" names the ceiling lamp and the kitchen lamp, so the user must choose.
+//! assert_eq!(
+//!     resolver.resolve(Query::new("main light"), ResolveScope::Global)?,
+//!     Resolution::Ambiguous(vec![Lamp::Ceiling, Lamp::Kitchen])
+//! );
+//! // In the kitchen, it names one lamp.
+//! assert_eq!(
+//!     resolver.resolve(Query::new("main light"), ResolveScope::Within(Room::Kitchen))?,
+//!     Resolution::Resolved(vec![Lamp::Kitchen])
+//! );
+//! ```
+//!
+//! The resolver embeds the name, each alias, and the description of every entity once. Change the
+//! catalog through the resolver, with `insert`, `update`, `remove`, and `clear`, and it re-embeds
+//! only the entities that changed, so it never returns an identifier it no longer holds:
+//!
+//! ```rust,ignore
+//! resolver.remove(Lamp::Couch);
+//! resolver.update(
+//!     Entity::new(Lamp::Kitchen, "kitchen lamp")
+//!         .with_alias("main light")
+//!         .with_alias("pantry light")
+//!         .with_scope(Room::Kitchen),
+//! )?;
+//! ```
+//!
+//! A `ResolvePolicy` sets the minimum similarity and the margin
+//! within which entities stay ambiguous, and `ResolverLimits`
+//! bound the entities and the cached prototypes. The defaults are starting points to measure again
+//! for each model. The resolver is a `TargetLookup`, so `TurnCommands::handler` accepts it and
+//! descriptions resolve by meaning inside a conversation. Set the scope that conversation lookups use
+//! with `set_scope`. Pending choices and remembered targets must still be in scope when used;
+//! an explicit group still selects all its members. The firmware keeps the authority over identity
+//! and capabilities: it validates and authorizes every action on the identifiers that come back.
+//!
 //! # Reusing buffers
 //!
 //! The one-call methods allocate fresh buffers on every call. A firmware loop can keep a
@@ -562,6 +665,9 @@ pub mod chunker;
 #[cfg(feature = "classifier")]
 #[cfg_attr(docsrs, doc(cfg(feature = "classifier")))]
 pub mod classifier;
+#[cfg(feature = "entity-resolution")]
+#[cfg_attr(docsrs, doc(cfg(feature = "entity-resolution")))]
+pub mod entity_resolution;
 pub mod model;
 #[cfg(feature = "ranking")]
 #[cfg_attr(docsrs, doc(cfg(feature = "ranking")))]

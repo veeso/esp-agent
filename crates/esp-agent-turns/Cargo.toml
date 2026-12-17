@@ -22,6 +22,7 @@ rust-version.workspace = true
 description = "Conversation turns for esp-agent: command recognition, target catalogs, vocabularies, and memory on bare-metal ESP32 chips"
 
 [dependencies]
+esp-agent-entity-resolution = { workspace = true }
 esp-agent-model = { workspace = true }
 esp-agent-patterns = { workspace = true }
 esp-agent-ranking = { workspace = true }

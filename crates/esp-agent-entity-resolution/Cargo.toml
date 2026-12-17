@@ -1,0 +1,33 @@
+[package]
+name = "esp-agent-entity-resolution"
+version.workspace = true
+categories = [
+  "artificial-intelligence",
+  "embedded",
+  "no-std",
+  "text-processing",
+]
+edition.workspace = true
+exclude = ["/tests"]
+homepage.workspace = true
+keywords = ["bare-metal", "entities", "esp32", "resolution", "smart-home"]
+license.workspace = true
+readme = "README.md"
+repository.workspace = true
+rust-version.workspace = true
+description = "Entity resolution for esp-agent: catalogs of firmware entities and scoped resolution of informal references on bare-metal ESP32 chips"
+
+[dependencies]
+esp-agent-model = { workspace = true }
+esp-agent-ranking = { workspace = true }
+
+[dev-dependencies]
+esp-agent-model = { workspace = true, features = ["int8"] }
+
+[lints.clippy]
+missing_errors_doc = "warn"
+missing_panics_doc = "warn"
+
+[lints.rust]
+missing_debug_implementations = "warn"
+missing_docs = "warn"

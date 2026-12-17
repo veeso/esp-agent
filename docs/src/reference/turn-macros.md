@@ -2,7 +2,7 @@
 
 Three macros declare the vocabulary of a conversation. `targets!` builds a
 catalog of devices that are known when the firmware builds. `target!` builds one
-device entry for a `DynamicTargetCatalog`, which serves catalogs that come from
+entity for an `EntityCatalog`, which serves catalogs that come from
 the outside world at runtime: a radio scan, a Zigbee or Matter coordinator, or a
 configuration fetched over the network. `#[derive(TurnCommands)]` builds a typed
 parser for an action enum. Use any of them alone or together. The
@@ -10,18 +10,26 @@ parser for an action enum. Use any of them alone or together. The
 
 ## targets!
 
-`targets!` evaluates to a `TargetCatalog` that can initialize a `static`.
+`targets!` evaluates to a `TargetCatalog<T>` that can initialize a local binding
+or a `static`. The target type `T` is yours: an integer, an enum, or any `Copy + Eq`
+type that the ID expressions of the devices have. Import the catalog types from
+`esp_agent::entity_resolution`.
 
 ```rust
-{{#include ../../../examples/home-assistant/src/home.rs:catalog}}
+use esp_agent::entity_resolution::TargetCatalog;
+use esp_agent::turns::targets;
+
+type TargetId = u32;
+
+{{#include ../../../crates/esp-agent-turns/tests/conversation.rs:targets}}
 ```
 
-| Declaration                               | Meaning                                                                               |
-| ----------------------------------------- | ------------------------------------------------------------------------------------- |
-| `device Name = id, "display name" { .. }` | A device with a stable `TargetId`, a display name, and optional reply aliases.        |
-| `replies ["alias", ..];`                  | Phrases that pick this device out of a clarification only.                            |
-| `choose "phrase" from [Name, ..];`        | A phrase that names several devices, so the conversation asks the user to choose one. |
-| `group ["phrase", ..] = [Name, ..];`      | Phrases that select every member at once, in one dispatch.                            |
+| Declaration                               | Meaning                                                                                                                          |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `device Name = id, "display name" { .. }` | A device with a stable ID, a display name, and optional aliases. The ID is any constant expression, such as `1` or `Lamp::Desk`. |
+| `aliases ["alias", ..];`                  | Phrases that pick this device out of a clarification only.                                                                       |
+| `choose "phrase" from [Name, ..];`        | A phrase that names several devices, so the conversation asks the user to choose one.                                            |
+| `group ["phrase", ..] = [Name, ..];`      | Phrases that select every member at once, in one dispatch.                                                                       |
 
 ### Three kinds of phrase
 
@@ -30,15 +38,15 @@ parser for an action enum. Use any of them alone or together. The
 - A `choose` phrase makes `resolve_targets` return `Ambiguous` with the
   members. A `group` phrase returns `Resolved` with every member. These are the
   two meanings of a selector with several IDs: choose one, or act on all.
-- A reply alias is only compared inside `matches_target`, among the devices a
+- An alias is only compared inside `matches_target`, among the devices a
   clarification offered. “Desk one” answers the question but is not a command
   target, so `resolve_targets("desk one")` is `Missing`.
 
 Use `contains_selector(text)` in a handwritten parser to check whether a device
 name, choice, or group matches without allocating a target list.
 
-Two devices can share a reply alias. If a reply matches both, the question
-stays open. Use `name(id)` to turn a `TargetId` back into its display name.
+Two devices can share an alias. If a reply matches both, the question
+stays open. Use `name(id)` to turn an ID back into its display name.
 
 ### How a conversation uses the catalog
 
@@ -63,7 +71,7 @@ sequenceDiagram
     User->>Conversation: The desk one
     Note over Conversation: Not a command, so it answers the question
     Conversation->>Catalog: matches_target(1, "The desk one")
-    Catalog-->>Conversation: true, the reply alias "desk one"
+    Catalog-->>Conversation: true, the alias "desk one"
     Conversation->>Catalog: matches_target(2, "The desk one")
     Catalog-->>Conversation: false
     Conversation->>Callback: dispatch(SetBrightness 37, [1])
@@ -78,13 +86,13 @@ sequenceDiagram
 
     User->>Conversation: Turn on desk one
     Conversation->>Catalog: resolve_targets("desk one")
-    Note right of Catalog: a reply alias is not a command target
+    Note right of Catalog: an alias is not a command target
     Catalog-->>Conversation: Missing
     Conversation-->>User: Please give the full command and name a lamp.
 ```
 
 A `choose` phrase sends the user back a question, a `group` phrase runs one
-dispatch on every member, and a reply alias only works as an answer.
+dispatch on every member, and an alias only works as an answer.
 
 ### Normalization
 
@@ -100,12 +108,16 @@ The macro fails the build, pointing at the declaration, for a duplicate ID or
 device name, a selector that collides with another after normalization, an
 empty selector, a member that is not a declared device or is listed twice, and
 a `choose` or `group` with no members. Each group needs at least one phrase.
-Each reply alias must contain text after normalization. Devices may share an alias.
+Each alias must contain text after normalization. Devices may share an alias.
+
+The macro compares integer literals by value, so `1` and `0x1` are duplicates.
+For other IDs, it compares the text of the expressions. Distinct constant
+expressions that evaluate to the same ID may not be detected.
 
 ## target! and runtime catalogs
 
 When the devices are not known until the firmware runs, build a
-`DynamicTargetCatalog` instead. It starts empty, owns its strings, and answers
+`EntityCatalog<T, S>` instead. It starts empty, owns its strings, and answers
 the same lookups as a `targets!` catalog. `target!` builds one device entry from
 the values a discovery result gives you. This snippet goes in firmware that
 already declares `extern crate alloc` at its crate root.
@@ -113,13 +125,14 @@ already declares `extern crate alloc` at its crate root.
 ```rust,ignore
 use alloc::vec::Vec;
 use esp_agent::ranking::Query;
-use esp_agent::turns::{DynamicTargetCatalog, TurnCommands, target};
+use esp_agent::entity_resolution::EntityCatalog;
+use esp_agent::turns::{TurnCommands, target};
 
-let mut catalog = DynamicTargetCatalog::new();
+let mut catalog = EntityCatalog::<u32, ()>::new();
 let mut lamp_ids = Vec::new();
 let mut room_ids = Vec::new();
 for device in coordinator.devices() {
-    catalog.insert(target!(device.id, device.name, replies = device.aliases))?;
+    catalog.insert(target!(device.id, device.name, aliases = device.aliases))?;
     room_ids.push(device.id);
     if device.is_lamp {
         lamp_ids.push(device.id);
@@ -137,7 +150,7 @@ let outcome = conversation.turn(Query::new("turn on desk lamp"), 0.20, &mut hand
 ```
 
 If the coordinator reported a device named “desk lamp”, the callback receives its
-ID. A reply alias such as “desk one” picks that device during a clarification.
+ID. An alias such as “desk one” picks that device during a clarification.
 
 If `TurnCommands` configures a previous-target word, the parser checks it
 against the captured target before catalog lookup, ignoring ASCII case and
@@ -150,26 +163,26 @@ phrases, and group phrases against the reserved word before publishing them.
 ### Arguments
 
 `target!` takes the arguments of `format!`: positional ones first, then named
-ones. The positional order is `id`, `name`, `replies`. A raw spelling such as
+ones. The positional order is `id`, `name`, `aliases`. A raw spelling such as
 `r#name` names the same argument as `name`.
 
 | Form                                        | Meaning                                               |
 | ------------------------------------------- | ----------------------------------------------------- |
-| `target!(id, name)`                         | A device without reply aliases.                       |
-| `target!(id, name, replies)`                | A device with reply aliases, all positional.          |
-| `target!(id = .., name = .., replies = ..)` | Named arguments, in any order. `replies` is optional. |
-| `target!(id, name = .., replies = ..)`      | Positional arguments first, then named ones.          |
+| `target!(id, name)`                         | A device without aliases.                             |
+| `target!(id, name, aliases)`                | A device with aliases, all positional.                |
+| `target!(id = .., name = .., aliases = ..)` | Named arguments, in any order. `aliases` is optional. |
+| `target!(id, name = .., aliases = ..)`      | Positional arguments first, then named ones.          |
 
 A trailing comma is allowed, and each expression is evaluated once, in the order
 written. The values can be owned or borrowed. If `aliases` is a `&[&str]`, pass
-`replies = aliases.iter().copied()`: the iterator yields `&str` instead of
+`aliases = aliases.iter().copied()`: the iterator yields `&str` instead of
 `&&str`, without cloning the strings at the call site.
 
 | Argument  | Type                                                                                  |
 | --------- | ------------------------------------------------------------------------------------- |
-| `id`      | `TargetId`.                                                                           |
+| `id`      | The ID of the target type, which the catalog infers.                                  |
 | `name`    | Anything `Into<String>`: `&str`, `String`, or `&String`.                              |
-| `replies` | Any `IntoIterator` of `Into<String>`: an array, a `Vec<String>`, or a `&Vec<String>`. |
+| `aliases` | Any `IntoIterator` of `Into<String>`: an array, a `Vec<String>`, or a `&Vec<String>`. |
 
 ### Choices and groups
 
@@ -186,7 +199,7 @@ a whole group, and the members must already be in the catalog.
 To use choices, [enable conversation memory](../turns.md#conversation-memory)
 with a `.context(n)` limit large enough to hold every member of the choice.
 Otherwise the conversation returns `NeedTarget` instead of asking for clarification, so
-there is no pending question for a reply alias to answer.
+there is no pending question for an alias to answer.
 
 Lookups, normalization, and the three kinds of phrase behave exactly as in
 `targets!`. See [Three kinds of phrase](#three-kinds-of-phrase) and
@@ -203,13 +216,14 @@ Every insertion applies the [build-time checks](#build-time-checks) of
 | `DuplicateId(id)`             | Another device has the ID.                                    |
 | `ConflictingSelector(phrase)` | A normalized selector already exists or repeats in this call. |
 | `EmptySelector`               | A name or phrase is empty after normalization.                |
-| `EmptyReply`                  | A reply alias is empty after normalization.                   |
+| `EmptyAlias`                  | An alias is empty after normalization.                        |
 | `NoPhrases`                   | A group has no phrase.                                        |
 | `NoMembers`                   | A choice or group has no member.                              |
 | `UnknownMember(id)`           | A member is not a device of the catalog.                      |
+| `UnknownId(id)`               | `replace` found no device with the ID.                        |
 | `DuplicateMember(id)`         | A member is listed twice.                                     |
 
-A failed call leaves the catalog unchanged, so the entries from before stay
+The scope of an entity is set with `.with_scope(..)` on the result of `target!`. A failed call leaves the catalog unchanged, so the entries from before stay
 usable. Mistakes in the argument list of `target!`, such as a missing ID or an
 unknown key, remain compile errors.
 
@@ -233,10 +247,14 @@ question when the user replies. The user must still identify one of the
 remaining choices, even if there is only one. If none remain, the conversation returns
 `NeedTarget` without keeping a pending question.
 
-A previous-target command such as `turn on it` can still send a single remembered
-ID to the callback without looking it up again. Before acting, check all IDs against
-the current catalog (with `name(id)`) or device registry, and return an error if
-any device is missing.
+A previous-target command such as `turn on it` first asks the handler whether the single
+remembered ID is still available, and returns `NeedTarget` when it is not. Before acting,
+the callback should still check all IDs against the current catalog (with `name(id)`) or
+device registry, and return an error if any device is missing.
+
+To resolve aliases, scopes, and descriptions instead of exact names, let an
+`EntityResolver` own the catalog and change it through the resolver, which keeps its
+cached meanings fresh. See [Resolving Entities](../entity-resolution.md).
 
 ## #[derive(TurnCommands)]
 
@@ -306,9 +324,10 @@ another ignoring case.
 `Action::handler(&CATALOG, callback)` returns a `TurnHandler` that parses with
 the derived parser, looks targets up in the catalog, and forwards dispatch to
 `callback`, which keeps your success and error types. The catalog can be a
-`TargetCatalog`, a `DynamicTargetCatalog`, or any type that implements
+`TargetCatalog`, an `EntityCatalog`, an `EntityResolver`, or any type that implements
 `TargetLookup`. The adapter uses `TargetLookup::target_available` to check
-pending choices. The default keeps every choice and is used by `TargetCatalog`.
+pending choices and remembered targets. A `TargetCatalog` only accepts IDs it
+contains. The default for custom lookups keeps every target.
 The adapter recognizes the phrases of `TurnCommands::CANCEL`. It has no cancel
 hook, so use `CommandHandler::with_cancel` when your firmware needs one.
 
@@ -335,5 +354,5 @@ matcher borrows its input. Field conversions can allocate. Semantic ranking
 allocates temporary buffers. `resolve_targets` returns an owned list, and so
 does the conversation's `turn`.
 
-A `DynamicTargetCatalog` owns its strings, so inserting allocates. Its lookups
+An `EntityCatalog` owns its strings, so inserting allocates. Its lookups
 allocate only the returned list, as the static catalog's do.
