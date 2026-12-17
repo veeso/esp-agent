@@ -8,12 +8,16 @@ mod console;
 #[path = "../../../examples/home-assistant/src/home.rs"]
 mod home;
 
+use esp_agent::Agent;
+use esp_agent::entity_resolution::TargetCatalog;
 use esp_agent::model::{Embedder, Model, model};
 use esp_agent::ranking::{LexicalConfig, Query, Ranking};
 use esp_agent::turns::{
-    CommandCandidate, CommandHandler, Conversation, RuntimeVocabulary, TargetCatalog, TargetId,
-    TurnCommands, TurnOutcome, targets,
+    CommandCandidate, CommandHandler, Conversation, RuntimeVocabulary, TurnCommands, TurnOutcome,
+    targets,
 };
+
+type TargetId = u32;
 
 static USEM: Model = model!("../../examples/common/model", encoding = "int8-row");
 
@@ -28,13 +32,16 @@ fn react(lines: &[&str]) -> Reaction {
     let mut conversation = Conversation::builder(Embedder::new(USEM))
         .context(2)
         .build();
-    let mut home = home::Home::new();
+    let mut home = home::Home::new(&Agent::new(USEM));
     let mut reply = None;
     for line in lines {
         let line = console::SubmittedLine::Complete((*line).into());
         reply = home.respond(&mut conversation, &line);
     }
-    (reply, [home.state(home::DESK), home.state(home::FLOOR)])
+    (
+        reply,
+        [home.state(home::Lamp::Desk), home.state(home::Lamp::Floor)],
+    )
 }
 
 /// Returns `line` with each letter missing, doubled, swapped, or replaced by a neighbor key.
@@ -109,7 +116,7 @@ fn rejected_phrases_cannot_make_fallback_spelling_ambiguous() {
         Off,
     }
 
-    static LIGHTS: TargetCatalog = targets! {
+    static LIGHTS: TargetCatalog<TargetId> = targets! {
         device Lights = 1, "the lights" {}
     };
 

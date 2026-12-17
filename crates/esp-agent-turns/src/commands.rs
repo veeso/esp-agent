@@ -4,11 +4,12 @@
 use core::fmt;
 use core::marker::PhantomData;
 
+use esp_agent_entity_resolution::_private::trim_target_suffix;
+use esp_agent_entity_resolution::{TargetLookup, TargetMatch};
 use esp_agent_model::Embedder;
 use esp_agent_ranking::{LexicalConfig, LexicalIndex, Ranking, SearchError};
 
-use crate::catalog::{TargetCatalog, TargetLookup, trim_target_suffix};
-use crate::context::{Command, TargetId, TargetMatch, TargetSelector, TurnHandler, TurnQuery};
+use crate::context::{Command, TargetSelector, TurnHandler, TurnQuery};
 use crate::runtime_vocabulary::{RuntimeVocabulary, VocabularyError};
 use crate::semantic::{
     Declared, ExactParse, PhraseRef, PhraseSpec, Phrases, build_lexical_index, check_ranking,
@@ -104,20 +105,23 @@ pub trait TurnCommands: Sized {
     /// for non-exact input when the similarity threshold permits. It looks up targets in
     /// `catalog` and forwards each command to `dispatch`.
     ///
-    /// The catalog is any [`TargetLookup`], such as a [`TargetCatalog`](crate::TargetCatalog)
-    /// that `targets!` declares or a [`DynamicTargetCatalog`](crate::DynamicTargetCatalog)
-    /// that firmware fills at run time.
+    /// The catalog is any [`TargetLookup`], such as a
+    /// [`TargetCatalog`](esp_agent_entity_resolution::TargetCatalog) that `targets!` declares,
+    /// an [`EntityCatalog`](esp_agent_entity_resolution::EntityCatalog) that firmware fills at
+    /// run time, or an [`EntityResolver`](esp_agent_entity_resolution::EntityResolver) that
+    /// also resolves aliases and descriptions.
     ///
-    /// The callback runs the action on the firmware's devices and its result is
+    /// The callback runs the action on the firmware's targets and its result is
     /// the turn's success or failure. For a dynamic catalog, the callback must reject IDs for
-    /// devices that are no longer present: a previous-target command can reuse a remembered ID
-    /// without a new lookup.
-    fn handler<F, S, E>(
-        catalog: &(impl TargetLookup + ?Sized),
+    /// targets that are no longer present: the conversation asks the catalog before it reuses a
+    /// remembered ID, but a callback that acts on stale IDs is still a bug.
+    fn handler<C, F, S, E>(
+        catalog: &C,
         dispatch: F,
-    ) -> impl TurnHandler<Self, Success = S, Error = E>
+    ) -> impl TurnHandler<Self, Target = C::Target, Success = S, Error = E>
     where
-        F: FnMut(Self, &[TargetId]) -> Result<S, E>,
+        C: TargetLookup + ?Sized,
+        F: FnMut(Self, &[C::Target]) -> Result<S, E>,
     {
         Handler {
             catalog,
@@ -532,14 +536,7 @@ impl<T> fmt::Debug for ActiveVocabulary<T> {
 /// The `INDEXED` parameter is set by [`with_lexical_index`](CommandHandler::with_lexical_index).
 /// An indexed handler uses [`try_set_vocabulary`](CommandHandler::try_set_vocabulary) to
 /// replace its vocabulary, and an unindexed handler uses [`set_vocabulary`](CommandHandler::set_vocabulary).
-pub struct CommandHandler<
-    'c,
-    T,
-    F,
-    C: ?Sized = TargetCatalog,
-    G = fn(Option<T>),
-    const INDEXED: bool = false,
-> {
+pub struct CommandHandler<'c, T, F, C: ?Sized, G = fn(Option<T>), const INDEXED: bool = false> {
     handler: Handler<'c, C, ActiveVocabulary<T>, F>,
     cancel: Option<G>,
     /// The postings of the vocabulary, when the handler serves lexical and hybrid rankings.
@@ -562,7 +559,7 @@ impl<'c, T, F, C: TargetLookup + ?Sized> CommandHandler<'c, T, F, C> {
         dispatch: F,
     ) -> Self
     where
-        F: FnMut(T, &[TargetId]) -> Result<S, E>,
+        F: FnMut(T, &[C::Target]) -> Result<S, E>,
     {
         Self {
             handler: Handler {
@@ -641,10 +638,11 @@ impl<T, F, C: TargetLookup + ?Sized, G> CommandHandler<'_, T, F, C, G> {
     /// An indexed handler uses [`try_set_vocabulary`](CommandHandler::try_set_vocabulary).
     ///
     /// ```compile_fail
-    /// use esp_agent_turns::{CommandHandler, TargetCatalog, Vocabulary};
+    /// use esp_agent_entity_resolution::TargetCatalog;
+    /// use esp_agent_turns::{CommandHandler, Vocabulary};
     ///
     /// fn replace<T, F>(
-    ///     handler: &mut CommandHandler<'_, T, F, TargetCatalog, fn(Option<T>), true>,
+    ///     handler: &mut CommandHandler<'_, T, F, TargetCatalog<u32>, fn(Option<T>), true>,
     ///     vocabulary: Vocabulary<T>,
     /// ) {
     ///     handler.set_vocabulary(vocabulary);
@@ -700,9 +698,10 @@ impl<T, F, C, G, S, E, const INDEXED: bool> TurnHandler<T>
     for CommandHandler<'_, T, F, C, G, INDEXED>
 where
     C: TargetLookup + ?Sized,
-    F: FnMut(T, &[TargetId]) -> Result<S, E>,
+    F: FnMut(T, &[C::Target]) -> Result<S, E>,
     G: FnMut(Option<T>),
 {
+    type Target = C::Target;
     type Success = S;
     type Error = E;
 
@@ -736,7 +735,7 @@ where
         }
     }
 
-    fn resolve_targets(&self, selector: &str) -> TargetMatch {
+    fn resolve_targets(&self, selector: &str) -> TargetMatch<Self::Target> {
         self.handler.resolve_targets(selector)
     }
 
@@ -744,15 +743,27 @@ where
         self.handler.visit_words(visit);
     }
 
-    fn target_available(&self, target: TargetId) -> bool {
+    fn names_target(&self, selector: &str) -> bool {
+        self.handler.names_target(selector)
+    }
+
+    fn recognizes_target(&self, selector: &str) -> bool {
+        self.handler.recognizes_target(selector)
+    }
+
+    fn target_available(&self, target: Self::Target) -> bool {
         self.handler.target_available(target)
     }
 
-    fn matches_target(&self, target: TargetId, reply: &str) -> bool {
+    fn matches_target_name(&self, target: Self::Target, reply: &str) -> bool {
+        self.handler.matches_target_name(target, reply)
+    }
+
+    fn matches_target(&self, target: Self::Target, reply: &str) -> bool {
         self.handler.matches_target(target, reply)
     }
 
-    fn dispatch(&mut self, action: T, targets: &[TargetId]) -> Result<S, E> {
+    fn dispatch(&mut self, action: T, targets: &[Self::Target]) -> Result<S, E> {
         self.handler.dispatch(action, targets)
     }
 }
@@ -840,8 +851,9 @@ impl<C, T, P, F, S, E> TurnHandler<T> for Handler<'_, C, P, F>
 where
     C: TargetLookup + ?Sized,
     P: ParseInput<T>,
-    F: FnMut(T, &[TargetId]) -> Result<S, E>,
+    F: FnMut(T, &[C::Target]) -> Result<S, E>,
 {
+    type Target = C::Target;
     type Success = S;
     type Error = E;
 
@@ -864,7 +876,7 @@ where
         self.parse.cancels_input(input)
     }
 
-    fn resolve_targets(&self, selector: &str) -> TargetMatch {
+    fn resolve_targets(&self, selector: &str) -> TargetMatch<Self::Target> {
         self.catalog.resolve_targets(selector)
     }
 
@@ -873,15 +885,27 @@ where
         self.catalog.visit_words(visit);
     }
 
-    fn target_available(&self, target: TargetId) -> bool {
+    fn names_target(&self, selector: &str) -> bool {
+        self.catalog.contains_exact_selector(selector)
+    }
+
+    fn recognizes_target(&self, selector: &str) -> bool {
+        self.catalog.recognizes_selector(selector)
+    }
+
+    fn target_available(&self, target: Self::Target) -> bool {
         self.catalog.target_available(target)
     }
 
-    fn matches_target(&self, target: TargetId, reply: &str) -> bool {
+    fn matches_target_name(&self, target: Self::Target, reply: &str) -> bool {
+        self.catalog.matches_target_name(target, reply)
+    }
+
+    fn matches_target(&self, target: Self::Target, reply: &str) -> bool {
         self.catalog.matches_target(target, reply)
     }
 
-    fn dispatch(&mut self, action: T, targets: &[TargetId]) -> Result<S, E> {
+    fn dispatch(&mut self, action: T, targets: &[Self::Target]) -> Result<S, E> {
         (self.dispatch)(action, targets)
     }
 }

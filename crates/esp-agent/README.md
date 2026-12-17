@@ -116,13 +116,14 @@ refers to the same model data in flash. The direct constructors, such as
 types. The agent does not route requests or keep memory: your firmware decides
 how to combine the components.
 
-| Factory method                 | Feature      | Direct constructor                                           |
-| ------------------------------ | ------------ | ------------------------------------------------------------ |
-| `agent.corpus()`               | `search`     | `Corpus::new`, `Corpus::with_capacity`                       |
-| `agent.classifier()`           | `classifier` | `SemanticClassifier::new`, `SemanticClassifier::with_limits` |
-| `agent.conversation()`         | `turns`      | `Conversation::new`                                          |
-| `agent.conversation_builder()` | `turns`      | `Conversation::builder`                                      |
-| `agent.chunker(config)`        | `chunker`    | `Chunker::new`                                               |
+| Factory method                   | Feature             | Direct constructor                                           |
+| -------------------------------- | ------------------- | ------------------------------------------------------------ |
+| `agent.corpus()`                 | `search`            | `Corpus::new`, `Corpus::with_capacity`                       |
+| `agent.classifier()`             | `classifier`        | `SemanticClassifier::new`, `SemanticClassifier::with_limits` |
+| `agent.entity_resolver(catalog)` | `entity-resolution` | `EntityResolver::new`, `EntityResolver::with_limits`         |
+| `agent.conversation()`           | `turns`             | `Conversation::new`                                          |
+| `agent.conversation_builder()`   | `turns`             | `Conversation::builder`                                      |
+| `agent.chunker(config)`          | `chunker`           | `Chunker::new`                                               |
 
 Then store texts in a `Corpus` and search them with a `Query`:
 
@@ -234,6 +235,68 @@ prototype-based, so it does not guarantee zero-shot generalization. See
 the [technical fault console](https://esp-agent.veeso.dev/classification.html#classify-a-technical-fault),
 which you can run on an ESP32-S3 with `just run_classification`.
 
+### Resolve entities
+
+An `EntityResolver` turns an informal reference such as "the standing lamp" or "main
+light" into the ID that your firmware chose for an entity, within a scope such as a
+room. It needs the `entity-resolution` feature, which `turns` enables. The ID type and the
+scope type are yours, for example enums. Create the resolver from the agent with
+`agent.entity_resolver(catalog)`. For other limits, call
+`EntityResolver::with_limits(agent.embedder(), catalog, policy, limits)`.
+
+```rust
+use esp_agent::Agent;
+use esp_agent::entity_resolution::{Entity, EntityCatalog, Resolution, ResolveScope};
+use esp_agent::ranking::Query;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lamp { Couch, Ceiling, Kitchen }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Room { Living, Kitchen }
+
+let mut catalog = EntityCatalog::new();
+catalog.insert(
+    Entity::new(Lamp::Couch, "floor lamp")
+        .with_alias("standing lamp")
+        .with_description("A floor lamp next to the couch")
+        .with_scope(Room::Living),
+)?;
+catalog.insert(Entity::new(Lamp::Ceiling, "ceiling lamp").with_alias("main light").with_scope(Room::Living))?;
+catalog.insert(Entity::new(Lamp::Kitchen, "kitchen lamp").with_alias("main light").with_scope(Room::Kitchen))?;
+
+let agent = Agent::new(USEM);
+let mut resolver = agent.entity_resolver(catalog)?;
+
+// A unique alias in the scope resolves to its ID.
+let living = ResolveScope::Within(Room::Living);
+assert_eq!(
+    resolver.resolve(Query::new("the standing lamp"), living)?,
+    Resolution::Resolved(vec![Lamp::Couch])
+);
+// A reference that fits two entities is ambiguous, until the scope decides.
+assert_eq!(
+    resolver.resolve(Query::new("main light"), ResolveScope::Global)?,
+    Resolution::Ambiguous(vec![Lamp::Ceiling, Lamp::Kitchen])
+);
+let kitchen = ResolveScope::Within(Room::Kitchen);
+assert_eq!(
+    resolver.resolve(Query::new("main light"), kitchen)?,
+    Resolution::Resolved(vec![Lamp::Kitchen])
+);
+// Removing a lamp updates the next global lookup.
+resolver.remove(Lamp::Ceiling);
+assert_eq!(
+    resolver.resolve(Query::new("main light"), ResolveScope::Global)?,
+    Resolution::Resolved(vec![Lamp::Kitchen])
+);
+```
+
+The resolver tries the exact name, a group, a choice, and the aliases, then the meaning of the
+names, aliases, and descriptions. A group phrase selects all its members in any scope. The
+[Resolving Entities guide](https://esp-agent.veeso.dev/entity-resolution.html) covers the order
+of lookups, the policy, and the cache.
+
 ### Hold a conversation
 
 A `Conversation` dispatches recognized commands to a firmware handler and
@@ -278,11 +341,12 @@ commands on your action enum with `#[derive(TurnCommands)]`. The ordinary
 adapter then forwards each parsed action to your firmware:
 
 ```rust
-use esp_agent::turns::{TargetCatalog, TurnCommands, targets};
+use esp_agent::entity_resolution::TargetCatalog;
+use esp_agent::turns::{TurnCommands, targets};
 
-static LAMPS: TargetCatalog = targets! {
-    device Desk = 1, "desk lamp" { replies ["desk", "desk one"]; }
-    device Floor = 2, "floor lamp" { replies ["floor", "floor one"]; }
+static LAMPS: TargetCatalog<u32> = targets! {
+    device Desk = 1, "desk lamp" { aliases ["desk", "desk one"]; }
+    device Floor = 2, "floor lamp" { aliases ["floor", "floor one"]; }
     choose "lamp" from [Desk, Floor];
     group ["living room", "living room lights"] = [Desk, Floor];
 };
@@ -302,8 +366,8 @@ let mut handler = Action::handler(&LAMPS, |action, ids| home.dispatch(action, id
 let outcome = conversation.turn(Query::new("Dim the lamp to 37%"), 0.20, &mut handler)?;
 ```
 
-"Lamp" is a `choose` phrase, so the conversation asks which lamp and `desk one` is a
-reply alias that only answers that question. "Living room lights" is a `group`,
+"Lamp" is a `choose` phrase, so the conversation asks which lamp and `desk one` is an
+alias that only answers that question. "Living room lights" is a `group`,
 so one dispatch acts on both lamps. The patterns match the whole line and
 convert each value with its `FromStr`, so "Dim it to 150%" is not a command.
 Both macros check their declarations at build time. The exact matcher borrows

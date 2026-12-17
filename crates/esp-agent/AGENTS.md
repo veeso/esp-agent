@@ -11,15 +11,16 @@ The facade that firmware depends on.
   delegate to the constructors of the layers. One file per
   module re-exports its layer and holds that module's `//!` guide: `src/model.rs` (`esp-agent-model`), `src/chunker.rs`
   (`esp-agent-chunker`), `src/classifier.rs`
-  (`esp-agent-classifier`), `src/search.rs` (`esp-agent-retrieval`), and `src/turns.rs`
+  (`esp-agent-classifier`), `src/entity_resolution.rs` (`esp-agent-entity-resolution`), `src/search.rs` (`esp-agent-retrieval`), and `src/turns.rs`
   (`esp-agent-turns`), and `src/ranking.rs` (`esp-agent-ranking`). `src/turns.rs` also holds the hidden re-export of the turns
   crate's `_private` module that the derive needs.
 - Features: `search` (default) re-exports `esp-agent-retrieval`, `ranking` re-exports
-  `esp-agent-ranking` (`search`, `classifier`, and `turns` enable it), `turns`
+  `esp-agent-ranking` (`search`, `classifier`, and `turns` enable it), `entity-resolution` (`turns` enables it) re-exports `esp-agent-entity-resolution`, `turns`
   re-exports `esp-agent-turns`, `chunker` re-exports `esp-agent-chunker`, and `classifier` re-exports
   `esp-agent-classifier`. The model layer is always re-exported.
 - `tests/`: the tests that span layers or include example firmware code:
-  `agent.rs`, `chunker.rs`, `classifier.rs`, `cross_layer.rs`, `home_assistant.rs`, `typos.rs`,
+  `agent.rs`, `chunker.rs`, `classifier.rs`, `cross_layer.rs`, `entity_resolution.rs`,
+  `home_assistant.rs`, `typos.rs`,
   `default_model.rs`, `diagnostic.rs`, and `features.rs`.
 
 ## Not here
@@ -31,8 +32,8 @@ The facade that firmware depends on.
 ## Dependencies
 
 - The facade depends on `esp-agent-model`. Its optional layer dependencies are
-  `esp-agent-chunker`, `esp-agent-classifier`, `esp-agent-ranking`, `esp-agent-retrieval`, and
-  `esp-agent-turns`.
+  `esp-agent-chunker`, `esp-agent-classifier`, `esp-agent-entity-resolution`,
+  `esp-agent-ranking`, `esp-agent-retrieval`, and `esp-agent-turns`.
 - Never: `esp-hal` or any chip crate, and no cargo features that select chips.
 
 ## `no_std`
@@ -83,6 +84,8 @@ The facade that firmware depends on.
   types are the layer types, that the factory and the direct constructors agree under custom
   settings, that a classifier outlives its agent, that two conversations keep their own memory,
   and that corpus hits stay borrowed during a turn.
+- `entity_resolution.rs` needs `entity-resolution`, embeds usem-500k-en, and holds the excerpts
+  that the Resolving Entities guide includes.
 - `home_assistant.rs`, `typos.rs`, and `default_model.rs` include example firmware
   code, which imports `esp_agent::`, so they live here. `typos.rs` and
   `default_model.rs` embed the usem-500k-en model from `just download_test_model`.
@@ -90,7 +93,7 @@ The facade that firmware depends on.
   declare such needs with `required-features` in `Cargo.toml`.
 - `diagnostic.rs` builds downstream crates that depend only on `esp-agent`.
 - `features.rs` builds a downstream crate for each feature set (minimal,
-  default, ranking-only, turns-only, classifier-only, chunker-only, and combined) and pins the layers each one compiles and
+  default, ranking-only, turns-only, entity-resolution-only, classifier-only, chunker-only, and combined) and pins the layers each one compiles and
   exposes. It also checks that the crate root exports the curated list and that the factory
   methods of unselected capabilities are absent.
 
@@ -108,14 +111,15 @@ just doc_docsrs
 Every new public module extends this inventory and follows this checklist in the change that
 introduces it.
 
-| Module       | Owning crate           | Feature      | Allowed dependencies                                                                   | Construction path                                      |
-| ------------ | ---------------------- | ------------ | -------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| `model`      | `esp-agent-model`      | none         | `esp-agent-model-macros`                                                               | `Agent::new` and `Agent::embedder`                     |
-| `ranking`    | `esp-agent-ranking`    | `ranking`    | `esp-agent-model`                                                                      | none: it holds types that components and queries use   |
-| `search`     | `esp-agent-retrieval`  | `search`     | `esp-agent-model`, `esp-agent-ranking`                                                 | `agent.corpus()`                                       |
-| `classifier` | `esp-agent-classifier` | `classifier` | `esp-agent-model`, `esp-agent-ranking`                                                 | `agent.classifier()`                                   |
-| `turns`      | `esp-agent-turns`      | `turns`      | `esp-agent-model`, `esp-agent-ranking`, `esp-agent-patterns`, `esp-agent-turns-macros` | `agent.conversation()`, `agent.conversation_builder()` |
-| `chunker`    | `esp-agent-chunker`    | `chunker`    | `esp-agent-model`                                                                      | `agent.chunker(config)`                                |
+| Module              | Owning crate                  | Feature             | Allowed dependencies                                                                                                  | Construction path                                      |
+| ------------------- | ----------------------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `model`             | `esp-agent-model`             | none                | `esp-agent-model-macros`                                                                                              | `Agent::new` and `Agent::embedder`                     |
+| `ranking`           | `esp-agent-ranking`           | `ranking`           | `esp-agent-model`                                                                                                     | none: it holds types that components and queries use   |
+| `search`            | `esp-agent-retrieval`         | `search`            | `esp-agent-model`, `esp-agent-ranking`                                                                                | `agent.corpus()`                                       |
+| `classifier`        | `esp-agent-classifier`        | `classifier`        | `esp-agent-model`, `esp-agent-ranking`                                                                                | `agent.classifier()`                                   |
+| `turns`             | `esp-agent-turns`             | `turns`             | `esp-agent-entity-resolution`, `esp-agent-model`, `esp-agent-ranking`, `esp-agent-patterns`, `esp-agent-turns-macros` | `agent.conversation()`, `agent.conversation_builder()` |
+| `chunker`           | `esp-agent-chunker`           | `chunker`           | `esp-agent-model`                                                                                                     | `agent.chunker(config)`                                |
+| `entity_resolution` | `esp-agent-entity-resolution` | `entity-resolution` | `esp-agent-model`, `esp-agent-ranking`                                                                                | `agent.entity_resolver(catalog)`                       |
 
 1. Record the module, owning crate, feature, allowed dependencies and construction path. Add or
    update the owning crate's `AGENTS.md` to define its responsibilities. A capability that fits

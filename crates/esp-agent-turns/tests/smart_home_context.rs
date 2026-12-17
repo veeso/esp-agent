@@ -2,12 +2,14 @@
 
 use core::cell::Cell;
 
+use esp_agent_entity_resolution::TargetMatch;
 use esp_agent_model::{Model, model};
 use esp_agent_ranking::{Query, Ranking, SearchError};
 use esp_agent_turns::{
-    Command, Conversation, Embedder, TargetId, TargetMatch, TargetSelector, TurnHandler,
-    TurnOutcome, TurnQuery,
+    Command, Conversation, Embedder, TargetSelector, TurnHandler, TurnOutcome, TurnQuery,
 };
+
+type TargetId = u32;
 
 static TINY: Model = model!("../esp-agent-model/tests/fixtures/tiny-2d");
 const DESK: TargetId = 1;
@@ -65,6 +67,7 @@ fn read(input: &str) -> Option<Command<'_, Action>> {
 }
 
 impl TurnHandler<Action> for House {
+    type Target = TargetId;
     type Success = Action;
     type Error = &'static str;
 
@@ -79,7 +82,7 @@ impl TurnHandler<Action> for House {
         Ok(read(input))
     }
 
-    fn resolve_targets(&self, selector: &str) -> TargetMatch {
+    fn resolve_targets(&self, selector: &str) -> TargetMatch<TargetId> {
         match selector {
             "lamp" => TargetMatch::Ambiguous(vec![DESK, FLOOR]),
             "desk lamp" => TargetMatch::Resolved(vec![DESK]),
@@ -124,7 +127,7 @@ impl TurnHandler<Action> for House {
     }
 }
 
-fn contextual(max_targets: usize) -> Conversation<Action> {
+fn contextual(max_targets: usize) -> Conversation<Action, TargetId> {
     Conversation::builder(Embedder::new(TINY))
         .context(max_targets)
         .build()

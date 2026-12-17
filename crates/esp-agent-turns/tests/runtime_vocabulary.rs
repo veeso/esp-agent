@@ -1,17 +1,20 @@
 //! Checks that firmware can build command vocabularies from strings it received at run time.
 
+use esp_agent_entity_resolution::TargetCatalog;
 use esp_agent_model::{Model, cosine_similarity, model};
 use esp_agent_ranking::{Query, Ranking};
 use esp_agent_turns::{
     ActionSpec, ActiveVocabulary, Command, CommandHandler, Conversation, Embedder, NamedActions,
-    RuntimeVocabulary, TargetCatalog, TargetId, TargetSelector, TurnCommands, TurnOutcome,
-    TurnQuery, Vocabulary, VocabularyError, VocabularyLimits, targets, vocabulary,
+    RuntimeVocabulary, TargetSelector, TurnCommands, TurnOutcome, TurnQuery, Vocabulary,
+    VocabularyError, VocabularyLimits, targets, vocabulary,
 };
+
+type TargetId = u32;
 use serde_json::Value;
 
 static TINY: Model = model!("../esp-agent-model/tests/fixtures/tiny-2d");
 
-static LAMPS: TargetCatalog = targets! {
+static LAMPS: TargetCatalog<TargetId> = targets! {
     device Luna = 1, "Luna" {}
     device Sole = 2, "Sole" {}
     choose "lamp" from [Luna, Sole];
@@ -659,13 +662,13 @@ fn run(action: Action, ids: &[TargetId]) -> Result<Done, ()> {
     Ok((action, ids.to_vec()))
 }
 
-fn done(action: Action, ids: &[TargetId]) -> TurnOutcome<Done, ()> {
+fn done(action: Action, ids: &[TargetId]) -> TurnOutcome<Done, (), TargetId> {
     TurnOutcome::Executed((action, ids.to_vec()))
 }
 
 /// Installs the new language once every phrase in the payload has been accepted.
 fn install_language<F>(
-    handler: &mut CommandHandler<'_, Action, F>,
+    handler: &mut CommandHandler<'_, Action, F, TargetCatalog<TargetId>>,
     payload: &str,
 ) -> Result<(), Box<dyn core::error::Error>> {
     handler.set_vocabulary(vocabulary_from(payload)?);

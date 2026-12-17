@@ -9,6 +9,7 @@ mod console;
 #[path = "../../../examples/home-assistant/src/home.rs"]
 mod home;
 
+use esp_agent::Agent;
 use esp_agent::model::{Embedder, Model, model};
 use esp_agent::ranking::{Query, Ranking};
 use esp_agent::turns::{Conversation, TurnQuery};
@@ -19,7 +20,7 @@ static TINY: Model = model!("../esp-agent-model/tests/fixtures/tiny-2d");
 fn parsing_short_dim_commands_does_not_allocate() {
     use esp_agent::turns::TurnHandler;
 
-    let home = home::Home::new();
+    let home = home::Home::new(&Agent::new(TINY));
     let embedder = Embedder::new(TINY);
     for input in ["dim desk lamp", "dim the lamp", "dim living room lights"] {
         let allocations = allocation_counter::allocations_during(|| {
@@ -38,9 +39,40 @@ fn parsing_short_dim_commands_does_not_allocate() {
     }
 }
 
+#[test]
+fn short_dim_reuses_the_description_match_from_the_spelling_probe() {
+    use esp_agent::entity_resolution::TargetMatch;
+    use esp_agent::turns::{TargetSelector, TurnHandler};
+
+    static USEM: Model = model!("../../examples/common/model", encoding = "int8-row");
+    let agent = Agent::new(USEM);
+    let home = home::Home::new(&agent);
+    let input = "dim the lamp next to the couch";
+    let query = TurnQuery::new(Ranking::word_overlap());
+    home.parse(input, agent.embedder(), 1.0, &query)
+        .unwrap()
+        .unwrap();
+
+    let allocations = allocation_counter::allocations_during(|| {
+        let command = home
+            .parse(input, agent.embedder(), 0.20, &query)
+            .unwrap()
+            .unwrap();
+        assert_eq!(command.action, home::Action::BeginDim);
+        let TargetSelector::Explicit(selector) = command.target else {
+            panic!("the short command should name a lamp");
+        };
+        let TargetMatch::Resolved(targets) = home.resolve_targets(selector) else {
+            panic!("the description should resolve");
+        };
+        assert_eq!(targets, [home::Lamp::Floor]);
+    });
+    assert_eq!(allocations, 0);
+}
+
 fn say(
     home: &mut home::Home,
-    conversation: &mut Conversation<home::Action>,
+    conversation: &mut Conversation<home::Action, home::Lamp>,
     input: &str,
 ) -> String {
     home.respond(
@@ -54,9 +86,9 @@ fn say(
 fn brightness_question_allocates_only_the_returned_reply() {
     use esp_agent::turns::{TurnHandler, TurnOutcome};
 
-    let mut home = home::Home::new();
+    let mut home = home::Home::new(&Agent::new(TINY));
     let done = home
-        .dispatch(home::Action::BeginDim, &[home::DESK])
+        .dispatch(home::Action::BeginDim, &[home::Lamp::Desk])
         .unwrap();
     let outcome = TurnOutcome::Executed(done);
     let allocations = allocation_counter::allocations_during(|| {
@@ -70,7 +102,7 @@ fn firmware_home_runs_the_serial_walkthrough() {
     let mut conversation = Conversation::builder(Embedder::new(TINY))
         .context(2)
         .build();
-    let mut home = home::Home::new();
+    let mut home = home::Home::new(&Agent::new(TINY));
     for (input, reply, desk, floor) in [
         (
             "Dim it to 30 percent",
@@ -146,8 +178,8 @@ fn firmware_home_runs_the_serial_walkthrough() {
         ),
     ] {
         assert_eq!(say(&mut home, &mut conversation, input), reply, "{input}");
-        assert_eq!(home.state(home::DESK), Some(desk), "{input}");
-        assert_eq!(home.state(home::FLOOR), Some(floor), "{input}");
+        assert_eq!(home.state(home::Lamp::Desk), Some(desk), "{input}");
+        assert_eq!(home.state(home::Lamp::Floor), Some(floor), "{input}");
     }
 }
 
@@ -156,7 +188,7 @@ fn empty_line_cancels_both_questions() {
     let mut conversation = Conversation::builder(Embedder::new(TINY))
         .context(2)
         .build();
-    let mut home = home::Home::new();
+    let mut home = home::Home::new(&Agent::new(TINY));
     let empty = console::SubmittedLine::Complete(String::new());
 
     assert_eq!(home.respond(&mut conversation, &empty), None);
@@ -181,13 +213,13 @@ fn empty_line_cancels_both_questions() {
         say(&mut home, &mut conversation, "37 percent"),
         "Sorry, I did not understand. Try \"Turn on the lamp\"."
     );
-    assert_eq!(home.state(home::DESK), Some((false, 100)));
+    assert_eq!(home.state(home::Lamp::Desk), Some((false, 100)));
     assert_eq!(
         say(&mut home, &mut conversation, "Turn it on"),
         "The desk lamp is on."
     );
-    assert_eq!(home.state(home::DESK), Some((true, 100)));
-    assert_eq!(home.state(home::FLOOR), Some((false, 100)));
+    assert_eq!(home.state(home::Lamp::Desk), Some((true, 100)));
+    assert_eq!(home.state(home::Lamp::Floor), Some((false, 100)));
 }
 
 #[test]
@@ -198,22 +230,25 @@ fn brightness_question_belongs_to_one_session() {
             .build()
     };
     let (mut a, mut b) = (make_conversation(), make_conversation());
-    let (mut first, mut second) = (home::Home::new(), home::Home::new());
+    let (mut first, mut second) = (
+        home::Home::new(&Agent::new(TINY)),
+        home::Home::new(&Agent::new(TINY)),
+    );
     assert!(say(&mut first, &mut a, "Dim the lamp").starts_with("Which lamp"));
     assert!(say(&mut first, &mut a, "unrelated").starts_with("Which lamp"));
     for input in ["The desk one", "150 percent"] {
         assert_eq!(say(&mut first, &mut a, input), "To what brightness?");
-        assert_eq!(first.state(home::DESK), Some((false, 100)));
+        assert_eq!(first.state(home::Lamp::Desk), Some((false, 100)));
     }
     say(&mut second, &mut b, "37 percent");
-    assert_eq!(second.state(home::DESK), Some((false, 100)));
+    assert_eq!(second.state(home::Lamp::Desk), Some((false, 100)));
     assert_eq!(
         say(&mut first, &mut a, "37 percent"),
         "The desk lamp is at 37 percent."
     );
-    assert_eq!(first.state(home::FLOOR), Some((false, 100)));
+    assert_eq!(first.state(home::Lamp::Floor), Some((false, 100)));
     say(&mut first, &mut a, "52 percent");
-    assert_eq!(first.state(home::DESK), Some((false, 37)));
+    assert_eq!(first.state(home::Lamp::Desk), Some((false, 37)));
 }
 
 #[test]
@@ -226,12 +261,12 @@ fn brightness_question_can_only_finish_for_its_selected_device() {
         let mut a = Conversation::builder(Embedder::new(TINY))
             .context(2)
             .build();
-        let mut h = home::Home::new();
+        let mut h = home::Home::new(&Agent::new(TINY));
         assert_eq!(say(&mut h, &mut a, "dim desk lamp"), "To what brightness?");
         say(&mut h, &mut a, line);
         say(&mut h, &mut a, "37 percent");
-        assert_eq!(h.state(home::DESK), Some((false, 100)));
-        assert_eq!(h.state(home::FLOOR).unwrap().1, 100);
+        assert_eq!(h.state(home::Lamp::Desk), Some((false, 100)));
+        assert_eq!(h.state(home::Lamp::Floor).unwrap().1, 100);
     }
     for line in [
         "dim the floor lamp to 150%",
@@ -241,17 +276,17 @@ fn brightness_question_can_only_finish_for_its_selected_device() {
         let mut a = Conversation::builder(Embedder::new(TINY))
             .context(2)
             .build();
-        let mut h = home::Home::new();
+        let mut h = home::Home::new(&Agent::new(TINY));
         assert_eq!(say(&mut h, &mut a, "dim desk lamp"), "To what brightness?");
         assert_ne!(say(&mut h, &mut a, line), "To what brightness?");
         say(&mut h, &mut a, "50 percent");
-        assert_eq!(h.state(home::DESK), Some((false, 100)), "{line}");
-        assert_eq!(h.state(home::FLOOR), Some((false, 100)), "{line}");
+        assert_eq!(h.state(home::Lamp::Desk), Some((false, 100)), "{line}");
+        assert_eq!(h.state(home::Lamp::Floor), Some((false, 100)), "{line}");
     }
     let mut conversation = Conversation::builder(Embedder::new(TINY))
         .context(2)
         .build();
-    let mut home = home::Home::new();
+    let mut home = home::Home::new(&Agent::new(TINY));
     for (line, reply) in [
         (
             "dim desk lamp to 150%",
@@ -261,8 +296,8 @@ fn brightness_question_can_only_finish_for_its_selected_device() {
     ] {
         assert_eq!(say(&mut home, &mut conversation, line), reply);
         say(&mut home, &mut conversation, "37 percent");
-        assert_eq!(home.state(home::DESK), Some((false, 100)));
-        assert_eq!(home.state(home::FLOOR), Some((false, 100)));
+        assert_eq!(home.state(home::Lamp::Desk), Some((false, 100)));
+        assert_eq!(home.state(home::Lamp::Floor), Some((false, 100)));
     }
     assert_eq!(
         say(
@@ -272,7 +307,7 @@ fn brightness_question_can_only_finish_for_its_selected_device() {
         ),
         "The living room lights are at 29 percent."
     );
-    for id in [home::DESK, home::FLOOR] {
+    for id in [home::Lamp::Desk, home::Lamp::Floor] {
         assert_eq!(home.state(id), Some((false, 29)));
     }
 }
@@ -291,7 +326,7 @@ fn truncated_serial_input_cancels_brightness_only_for_commands() {
         let mut conversation = Conversation::builder(Embedder::new(TINY))
             .context(2)
             .build();
-        let mut home = home::Home::new();
+        let mut home = home::Home::new(&Agent::new(TINY));
         let mut editor = console::LineEditor::new();
         let mut submit = |input: &str| {
             for byte in input.bytes() {
@@ -309,11 +344,15 @@ fn truncated_serial_input_cancels_brightness_only_for_commands() {
         );
         submit("37 percent");
         assert_eq!(
-            home.state(home::DESK),
+            home.state(home::Lamp::Desk),
             Some((false, expected_level)),
             "{prefix}"
         );
-        assert_eq!(home.state(home::FLOOR), Some((false, 100)), "{prefix}");
+        assert_eq!(
+            home.state(home::Lamp::Floor),
+            Some((false, 100)),
+            "{prefix}"
+        );
     }
 }
 
@@ -323,7 +362,7 @@ fn paraphrase_supersedes_brightness_question() {
     let mut conversation = Conversation::builder(Embedder::new(USEM))
         .context(2)
         .build();
-    let mut home = home::Home::new();
+    let mut home = home::Home::new(&Agent::new(USEM));
     assert_eq!(
         say(&mut home, &mut conversation, "dim desk lamp"),
         "To what brightness?"
@@ -333,8 +372,8 @@ fn paraphrase_supersedes_brightness_question() {
         "The floor lamp is on."
     );
     say(&mut home, &mut conversation, "37 percent");
-    assert_eq!(home.state(home::DESK), Some((false, 100)));
-    assert_eq!(home.state(home::FLOOR), Some((true, 100)));
+    assert_eq!(home.state(home::Lamp::Desk), Some((false, 100)));
+    assert_eq!(home.state(home::Lamp::Floor), Some((true, 100)));
     assert_eq!(
         say(&mut home, &mut conversation, "dim desk lamp"),
         "To what brightness?"
@@ -346,7 +385,150 @@ fn paraphrase_supersedes_brightness_question() {
             "{line}"
         );
     }
-    assert_eq!(home.state(home::DESK), Some((false, 100)));
+    assert_eq!(home.state(home::Lamp::Desk), Some((false, 100)));
+}
+
+#[test]
+fn a_description_names_the_lamp_by_meaning() {
+    static USEM: Model = model!("../../examples/common/model", encoding = "int8-row");
+    let mut conversation = Conversation::builder(Embedder::new(USEM))
+        .context(2)
+        .build();
+    let mut home = home::Home::new(&Agent::new(USEM));
+    assert_eq!(
+        say(
+            &mut home,
+            &mut conversation,
+            "turn on the lamp by the couch"
+        ),
+        "The floor lamp is on."
+    );
+    assert_eq!(home.state(home::Lamp::Floor), Some((true, 100)));
+    assert_eq!(home.state(home::Lamp::Desk), Some((false, 100)));
+}
+
+#[test]
+fn a_clause_or_trailing_rejection_does_not_switch_a_lamp() {
+    static USEM: Model = model!("../../examples/common/model", encoding = "int8-row");
+    let agent = Agent::new(USEM);
+    let mut conversation = agent.conversation_builder().context(2).build();
+    let mut home = home::Home::new(&agent);
+    for line in [
+        "turn on the desk lamp? no",
+        "turn on the desk lamp not",
+        "turn on the desk lamp; turn it off",
+        "turn on the lamp next to the couch, no thanks",
+        "turn on the lamp next to the couch and the desk lamp",
+    ] {
+        assert_eq!(
+            say(&mut home, &mut conversation, line),
+            r#"Sorry, I did not understand. Try "Turn on the lamp"."#,
+            "{line}"
+        );
+        assert_eq!(home.state(home::Lamp::Desk), Some((false, 100)), "{line}");
+        assert_eq!(home.state(home::Lamp::Floor), Some((false, 100)), "{line}");
+    }
+}
+
+#[test]
+fn short_dim_accepts_a_whole_alias_or_description() {
+    static USEM: Model = model!("../../examples/common/model", encoding = "int8-row");
+    let agent = Agent::new(USEM);
+    for (line, lamp, other, reply) in [
+        (
+            "dim desk",
+            home::Lamp::Desk,
+            home::Lamp::Floor,
+            "The desk lamp is at 37 percent.",
+        ),
+        (
+            "dmi desk one",
+            home::Lamp::Desk,
+            home::Lamp::Floor,
+            "The desk lamp is at 37 percent.",
+        ),
+        (
+            "dim the lamp by the couch",
+            home::Lamp::Floor,
+            home::Lamp::Desk,
+            "The floor lamp is at 37 percent.",
+        ),
+        (
+            "dim the lamp next to the couch",
+            home::Lamp::Floor,
+            home::Lamp::Desk,
+            "The floor lamp is at 37 percent.",
+        ),
+    ] {
+        let mut conversation = agent.conversation_builder().context(2).build();
+        let mut home = home::Home::new(&agent);
+        assert_eq!(
+            say(&mut home, &mut conversation, line),
+            "To what brightness?",
+            "{line}"
+        );
+        assert_eq!(home.state(lamp), Some((false, 100)), "{line}");
+        assert_eq!(
+            say(&mut home, &mut conversation, "37 percent"),
+            reply,
+            "{line}"
+        );
+        assert_eq!(home.state(lamp), Some((false, 37)), "{line}");
+        assert_eq!(home.state(other), Some((false, 100)), "{line}");
+    }
+}
+
+#[test]
+fn a_short_dim_does_not_consume_brightness_arguments() {
+    static USEM: Model = model!("../../examples/common/model", encoding = "int8-row");
+    let agent = Agent::new(USEM);
+    let mut conversation = agent.conversation_builder().context(2).build();
+    let mut home = home::Home::new(&agent);
+    for (line, reply, desk, floor) in [
+        (
+            "dim desk to 24 percent",
+            "The desk lamp is at 24 percent.",
+            24,
+            100,
+        ),
+        (
+            "dim the lamp next to the couch to 52%",
+            "The floor lamp is at 52 percent.",
+            24,
+            52,
+        ),
+        (
+            "dim desk lamp to 53 %",
+            "The desk lamp is at 53 percent.",
+            53,
+            52,
+        ),
+    ] {
+        assert_eq!(say(&mut home, &mut conversation, line), reply, "{line}");
+        assert_eq!(home.state(home::Lamp::Desk), Some((false, desk)), "{line}");
+        assert_eq!(
+            home.state(home::Lamp::Floor),
+            Some((false, floor)),
+            "{line}"
+        );
+    }
+    let unknown = r#"Sorry, I did not understand. Try "Turn on the lamp"."#;
+    for line in [
+        "dim desk lamp to 150%",
+        "dim desk lamp to three percent",
+        "dim desk lamp to three",
+        "dim desk lamp to 30",
+        "dim desk lamp to",
+    ] {
+        assert_eq!(say(&mut home, &mut conversation, line), unknown, "{line}");
+        assert_eq!(
+            say(&mut home, &mut conversation, "37 percent"),
+            unknown,
+            "{line}"
+        );
+        assert_eq!(home.state(home::Lamp::Desk), Some((false, 53)), "{line}");
+        assert_eq!(home.state(home::Lamp::Floor), Some((false, 52)), "{line}");
+    }
 }
 
 #[test]
@@ -355,7 +537,7 @@ fn home_understands_paraphrases_with_the_pinned_model() {
     let mut conversation = Conversation::builder(Embedder::new(USEM))
         .context(2)
         .build();
-    let mut home = home::Home::new();
+    let mut home = home::Home::new(&Agent::new(USEM));
     // ANCHOR: paraphrases
     let outcome = conversation
         .turn(
@@ -384,8 +566,8 @@ fn home_understands_paraphrases_with_the_pinned_model() {
     ] {
         assert_eq!(say(&mut home, &mut conversation, line), reply, "{line}");
     }
-    assert_eq!(home.state(home::DESK), Some((false, 25)));
-    assert_eq!(home.state(home::FLOOR), Some((true, 40)));
+    assert_eq!(home.state(home::Lamp::Desk), Some((false, 25)));
+    assert_eq!(home.state(home::Lamp::Floor), Some((true, 40)));
 }
 
 #[test]
@@ -420,7 +602,7 @@ fn home_understands_misspelled_commands_and_lamps() {
         let mut conversation = Conversation::builder(Embedder::new(USEM))
             .context(2)
             .build();
-        let mut home = home::Home::new();
+        let mut home = home::Home::new(&Agent::new(USEM));
         assert_eq!(say(&mut home, &mut conversation, line), reply, "{line}");
     }
 }
@@ -431,7 +613,7 @@ fn home_corrects_answers_and_follow_ups() {
     let mut conversation = Conversation::builder(Embedder::new(USEM))
         .context(2)
         .build();
-    let mut home = home::Home::new();
+    let mut home = home::Home::new(&Agent::new(USEM));
     let which = "Which lamp, the desk lamp or the floor lamp?";
     for (line, reply) in [
         ("Tuna no the lamp", which),
@@ -451,7 +633,7 @@ fn serial_command_requires_the_entire_line() {
     let mut conversation = Conversation::builder(Embedder::new(TINY))
         .context(2)
         .build();
-    let mut home = home::Home::new();
+    let mut home = home::Home::new(&Agent::new(TINY));
     let mut editor = console::LineEditor::new();
     let command = "Turn on the desk lamp";
     let padded = format!("{command:>width$}", width = console::MAX_LINE_BYTES);
@@ -472,8 +654,8 @@ fn serial_command_requires_the_entire_line() {
             home.respond(&mut conversation, &line).as_deref(),
             Some(expected)
         );
-        assert_eq!(home.state(home::DESK), Some((desk_on, 100)));
-        assert_eq!(home.state(home::FLOOR), Some((false, 100)));
+        assert_eq!(home.state(home::Lamp::Desk), Some((desk_on, 100)));
+        assert_eq!(home.state(home::Lamp::Floor), Some((false, 100)));
     }
 }
 
@@ -482,7 +664,7 @@ fn never_mind_drops_the_brightness_question() {
     let mut conversation = Conversation::builder(Embedder::new(TINY))
         .context(2)
         .build();
-    let mut home = home::Home::new();
+    let mut home = home::Home::new(&Agent::new(TINY));
 
     assert!(say(&mut home, &mut conversation, "Dim the lamp").starts_with("Which lamp"));
     assert_eq!(
@@ -501,5 +683,5 @@ fn never_mind_drops_the_brightness_question() {
         say(&mut home, &mut conversation, "37 percent"),
         "Sorry, I did not understand. Try \"Turn on the lamp\"."
     );
-    assert_eq!(home.state(home::DESK), Some((false, 100)));
+    assert_eq!(home.state(home::Lamp::Desk), Some((false, 100)));
 }

@@ -2,18 +2,14 @@
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
+use core::cell::Cell;
 use core::fmt;
 
+use esp_agent_entity_resolution::TargetMatch;
 use esp_agent_model::Embedder;
 use esp_agent_ranking::{LexicalIndex, Ranking, SearchError};
 
 use crate::semantic::{CommandCandidate, check_ranking};
-
-/// A stable identifier of one device that firmware can act on.
-///
-/// The firmware assigns identifiers from its own catalog. They are the only form in which
-/// the library keeps targets between turns, so the handler resolves them back to names.
-pub type TargetId = u32;
 
 /// How a command names the targets it acts on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,26 +29,15 @@ pub struct Command<'a, T> {
     pub target: TargetSelector<'a>,
 }
 
-/// The catalog entries a selector refers to.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TargetMatch {
-    /// The selector names exactly these targets, which the command acts on together.
-    Resolved(Vec<TargetId>),
-    /// The selector could name any one of these targets, so the user must choose.
-    Ambiguous(Vec<TargetId>),
-    /// The selector names nothing in the catalog.
-    Missing,
-}
-
 /// The result of one [`Conversation::turn`](crate::Conversation::turn).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TurnOutcome<Success, Error> {
+pub enum TurnOutcome<Success, Error, Target> {
     /// The handler ran the action and returned this result.
     Executed(Success),
     /// The handler ran the action and it failed. The last successful targets stay remembered.
     Failed(Error),
     /// The user must choose one of these targets, and the next turn can answer.
-    Clarify(Vec<TargetId>),
+    Clarify(Vec<Target>),
     /// The user must give a complete command naming a more specific target.
     NeedTarget,
     /// The text is neither a command nor an answer to a pending question.
@@ -85,6 +70,8 @@ pub struct TurnQuery<'q> {
     hint: Option<CandidateTest<'q>>,
     lexical: Option<&'q LexicalIndex>,
     lexical_matches_vocabulary: bool,
+    /// The captured previous-target reference from the current exact parse, if any.
+    pub(crate) previous_capture: Option<&'q Cell<Option<(usize, usize)>>>,
 }
 
 impl<'q> TurnQuery<'q> {
@@ -97,6 +84,7 @@ impl<'q> TurnQuery<'q> {
             hint: None,
             lexical: None,
             lexical_matches_vocabulary: false,
+            previous_capture: None,
         }
     }
 
@@ -193,9 +181,15 @@ impl fmt::Debug for TurnQuery<'_> {
 /// handler owns every decision about meaning. `parse` receives the conversation's embedder and
 /// the minimum similarity of the turn, and must check the original input, including every
 /// argument, before it returns a command. The handler gives each target one distinct
-/// [`TargetId`] and `dispatch` must reject an identifier that the current catalog no
-/// longer holds.
-pub trait TurnHandler<T> {
+/// [`Target`](Self::Target) identifier and `dispatch` must reject an identifier that the
+/// current catalog no longer holds.
+pub trait TurnHandler<A> {
+    /// The identifier of one target that firmware can act on.
+    ///
+    /// The firmware assigns identifiers from its own catalog, for example an enum. They are
+    /// the only form in which the library keeps targets between turns, so the handler resolves
+    /// them back to names.
+    type Target: Copy + Eq;
     /// What a successful dispatch returns.
     type Success;
     /// What a failed dispatch returns.
@@ -219,7 +213,7 @@ pub trait TurnHandler<T> {
     /// [`Conversation::forget`](crate::Conversation::forget). The conversation's question is
     /// already gone, and `forget` would also drop the remembered targets that a cancel keeps. The
     /// default does nothing.
-    fn on_cancel(&mut self, _pending: Option<T>) {}
+    fn on_cancel(&mut self, _pending: Option<A>) {}
 
     /// Extracts a command from `input`, or returns `None` if it is not one.
     ///
@@ -246,7 +240,7 @@ pub trait TurnHandler<T> {
         embedder: &Embedder,
         min_similarity: f32,
         query: &TurnQuery<'_>,
-    ) -> Result<Option<Command<'a, T>>, SearchError>;
+    ) -> Result<Option<Command<'a, A>>, SearchError>;
 
     /// Checks that `ranking` can run before a turn changes anything.
     ///
@@ -272,7 +266,7 @@ pub trait TurnHandler<T> {
     /// corrects them toward these words. It then calls [`parse`](Self::parse) several times
     /// in one turn, so `parse` must not change any state. A handwritten handler can delegate
     /// to [`Vocabulary::visit_words`](crate::Vocabulary::visit_words) and
-    /// [`TargetLookup::visit_words`](crate::TargetLookup::visit_words). The default visits
+    /// [`TargetLookup::visit_words`](esp_agent_entity_resolution::TargetLookup::visit_words). The default visits
     /// none, which turns the correction off.
     fn visit_words(&self, _visit: &mut dyn FnMut(&str)) {}
 
@@ -280,19 +274,49 @@ pub trait TurnHandler<T> {
     ///
     /// For a group such as a room, return [`TargetMatch::Resolved`] with one ID for
     /// each matching device. The conversation uses these IDs as choices for later clarification.
-    fn resolve_targets(&self, selector: &str) -> TargetMatch;
+    fn resolve_targets(&self, selector: &str) -> TargetMatch<Self::Target>;
+
+    /// Returns whether `selector` names a target exactly, with no guess at its meaning.
+    ///
+    /// The conversation asks it to decide whether a line is understood or has typing mistakes
+    /// to correct. A handler that resolves descriptions by meaning must answer `false` for
+    /// a selector that only the meaning resolves, so that a misspelled name is corrected
+    /// first. The default accepts every selector that [`resolve_targets`](Self::resolve_targets)
+    /// does not report as [`TargetMatch::Missing`].
+    fn names_target(&self, selector: &str) -> bool {
+        !matches!(self.resolve_targets(selector), TargetMatch::Missing)
+    }
+
+    /// Returns whether the written selector is declared, even when ineligible.
+    ///
+    /// Spelling correction preserves such a selector and leaves eligibility to
+    /// [`resolve_targets`](Self::resolve_targets). The default delegates to
+    /// [`names_target`](Self::names_target).
+    fn recognizes_target(&self, selector: &str) -> bool {
+        self.names_target(selector)
+    }
 
     /// Returns whether `target` can still be offered in a clarification.
     ///
-    /// The conversation asks before offering remembered group members or matching a reply, and
-    /// drops any choice for which this returns `false`. The default keeps every choice.
-    /// This does not replace validation in [`Self::dispatch`].
-    fn target_available(&self, _target: TargetId) -> bool {
+    /// The conversation asks before offering remembered group members, matching a reply, or
+    /// acting on the single remembered target of a follow-up such as "turn it off". It drops
+    /// any choice for which this returns `false`, and a follow-up to an unavailable target
+    /// needs a new one. The default keeps every choice. This does not replace validation in
+    /// [`Self::dispatch`].
+    fn target_available(&self, _target: Self::Target) -> bool {
         true
     }
 
+    /// Returns whether `reply` is the canonical name of `target`, not an alias.
+    ///
+    /// The conversation checks canonical names of available choices before calling
+    /// [`matches_target`](Self::matches_target). The default reports no canonical name match.
+    fn matches_target_name(&self, _target: Self::Target, _reply: &str) -> bool {
+        false
+    }
+
     /// Tells whether `reply` picks `target` out of the choices a clarification offered.
-    fn matches_target(&self, target: TargetId, reply: &str) -> bool;
+    fn matches_target(&self, target: Self::Target, reply: &str) -> bool;
 
     /// Runs `action` once on all of `targets`.
     ///
@@ -300,14 +324,18 @@ pub trait TurnHandler<T> {
     ///
     /// Returns the handler's error when the action cannot run. The conversation then remembers
     /// no new targets.
-    fn dispatch(&mut self, action: T, targets: &[TargetId]) -> Result<Self::Success, Self::Error>;
+    fn dispatch(
+        &mut self,
+        action: A,
+        targets: &[Self::Target],
+    ) -> Result<Self::Success, Self::Error>;
 }
 
 /// A command waiting for the user to choose among its possible targets.
 #[derive(Debug, Clone)]
-pub(crate) struct Pending<T> {
-    pub(crate) action: T,
-    pub(crate) choices: Vec<TargetId>,
+pub(crate) struct Pending<A, T> {
+    pub(crate) action: A,
+    pub(crate) choices: Vec<T>,
 }
 
 /// The bounded memory of one conversation.
@@ -315,13 +343,13 @@ pub(crate) struct Pending<T> {
 /// Holds at most `max_targets` choices of one pending command and `max_targets` targets
 /// of the last successful command. Only identifiers and structured arguments are kept.
 #[derive(Debug, Clone)]
-pub(crate) struct Context<T> {
+pub(crate) struct Context<A, T> {
     pub(crate) max_targets: usize,
-    pub(crate) pending: Option<Box<Pending<T>>>,
-    pub(crate) last: Vec<TargetId>,
+    pub(crate) pending: Option<Box<Pending<A, T>>>,
+    pub(crate) last: Vec<T>,
 }
 
-impl<T> Context<T> {
+impl<A, T> Context<A, T> {
     /// Creates an empty context that keeps up to `max_targets` targets per list.
     pub(crate) const fn new(max_targets: usize) -> Self {
         Self {

@@ -10,6 +10,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use esp_agent::Agent;
 use esp_agent::model::{Embedder, Model, Scratch};
 use esp_agent::ranking::{Query, Ranking};
 use esp_agent::search::{Corpus, LexicalConfig, LexicalScratch};
@@ -101,7 +102,7 @@ fn allocations(bench: &BenchModel) -> String {
     });
 
     let mut conversation = Conversation::builder(embedder).context(2).build();
-    let mut home = Home::new();
+    let mut home = Home::new(&Agent::new(model));
     let line = SubmittedLine::Complete(String::from("turn on the desk lamp"));
     let turn = first_and_warmed(|| {
         let _ = home.respond(&mut conversation, &line);

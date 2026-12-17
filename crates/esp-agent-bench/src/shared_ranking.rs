@@ -9,12 +9,14 @@
 use std::convert::Infallible;
 
 use esp_agent::classifier::SemanticClassifier;
+use esp_agent::entity_resolution::TargetCatalog;
 use esp_agent::model::{Embedder, Model};
 use esp_agent::ranking::{LexicalConfig, Query, Ranking, SearchError};
 use esp_agent::turns::{
-    CommandCandidate, CommandHandler, Conversation, TargetCatalog, TargetId, TurnCommands,
-    TurnOutcome, Vocabulary, targets,
+    CommandCandidate, CommandHandler, Conversation, TurnCommands, TurnOutcome, Vocabulary, targets,
 };
+
+type TargetId = u32;
 
 /// The examples of the classifier fixture: the label and one example text each.
 ///
@@ -152,7 +154,7 @@ pub enum Lamp {
     Off,
 }
 
-static LIGHTS: TargetCatalog = targets! {
+static LIGHTS: TargetCatalog<TargetId> = targets! {
     device Lights = 1, "the lights" {}
 };
 
@@ -176,7 +178,7 @@ pub type LampHandler<const INDEXED: bool = false> = CommandHandler<
     'static,
     Lamp,
     fn(Lamp, &[TargetId]) -> Result<Lamp, Infallible>,
-    TargetCatalog,
+    TargetCatalog<TargetId>,
     fn(Option<Lamp>),
     INDEXED,
 >;

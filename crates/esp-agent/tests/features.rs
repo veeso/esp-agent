@@ -36,16 +36,26 @@ pub fn factory_corpus(agent: &Agent) -> Corpus<u32> { agent.corpus() }
 
 const TURNS: &str = r#"
 pub use esp_agent::turns::{
-    ActionSpec, ActiveVocabulary, CatalogError, Command, CommandHandler, Conversation,
-    ConversationBuilder, DynamicTarget, DynamicTargetCatalog, NamedActions, RuntimeVocabulary,
-    TargetCatalog, TargetId, TargetLookup, TargetMatch, TargetSelector, TurnCommands, TurnHandler,
-    TurnOutcome, Vocabulary, VocabularyError, VocabularyLimits, target, targets, vocabulary,
+    ActionSpec, ActiveVocabulary, Command, CommandHandler, Conversation, ConversationBuilder,
+    NamedActions, RuntimeVocabulary, TargetSelector, TurnCommands, TurnHandler, TurnOutcome,
+    Vocabulary, VocabularyError, VocabularyLimits, target, targets, vocabulary,
 };
 #[derive(Clone, Debug, PartialEq, Eq, TurnCommands)]
 pub enum Action { #[command("turn on {target}")] TurnOn }
-pub fn conversation(model: Model) -> Conversation<Action> { Conversation::new(Embedder::new(model)) }
-pub fn factory_conversation(agent: &Agent) -> Conversation<Action> { agent.conversation() }
-pub fn factory_memory(agent: &Agent) -> Conversation<Action> { agent.conversation_builder().context(4).build() }
+pub fn conversation(model: Model) -> Conversation<Action, u8> { Conversation::new(Embedder::new(model)) }
+pub fn factory_conversation(agent: &Agent) -> Conversation<Action, u8> { agent.conversation() }
+pub fn factory_memory(agent: &Agent) -> Conversation<Action, u8> { agent.conversation_builder().context(4).build() }
+"#;
+
+const ENTITY_RESOLUTION: &str = r#"
+pub use esp_agent::entity_resolution::{
+    CatalogError, Entity, EntityCatalog, EntityResolver, Resolution, ResolveError, ResolvePolicy,
+    ResolveScope, ResolverError, ResolverLimits, TargetCatalog, TargetLookup, TargetMatch,
+    UnresolvedReason,
+};
+pub fn factory_resolver(agent: &Agent) -> Result<EntityResolver<u8, ()>, ResolverError<u8>> {
+    agent.entity_resolver(EntityCatalog::new())
+}
 "#;
 
 const CHUNKER: &str = r#"
@@ -84,6 +94,8 @@ const MINIMAL: &str = ", default-features = false";
 const DEFAULT: &str = "";
 const RANKING_ONLY: &str = r#", default-features = false, features = ["ranking"]"#;
 const TURNS_ONLY: &str = r#", default-features = false, features = ["turns"]"#;
+const ENTITY_RESOLUTION_ONLY: &str =
+    r#", default-features = false, features = ["entity-resolution"]"#;
 const CLASSIFIER_ONLY: &str = r#", default-features = false, features = ["classifier"]"#;
 const SEARCH_AND_TURNS: &str = r#", features = ["turns"]"#;
 const CHUNKER_ONLY: &str = r#", default-features = false, features = ["chunker"]"#;
@@ -98,13 +110,14 @@ struct Case {
     absent: &'static [&'static str],
 }
 
-const CASES: [Case; 8] = [
+const CASES: [Case; 9] = [
     Case {
         name: "minimal",
         attributes: MINIMAL,
         sources: &[MODEL],
         present: &["esp-agent-model"],
         absent: &[
+            "esp-agent-entity-resolution",
             "esp-agent-ranking",
             "esp-agent-chunker",
             "esp-agent-classifier",
@@ -124,6 +137,7 @@ const CASES: [Case; 8] = [
             "esp-agent-retrieval",
         ],
         absent: &[
+            "esp-agent-entity-resolution",
             "esp-agent-chunker",
             "esp-agent-classifier",
             "esp-agent-turns",
@@ -137,6 +151,7 @@ const CASES: [Case; 8] = [
         sources: &[MODEL, RANKING],
         present: &["esp-agent-model", "esp-agent-ranking"],
         absent: &[
+            "esp-agent-entity-resolution",
             "esp-agent-chunker",
             "esp-agent-classifier",
             "esp-agent-retrieval",
@@ -148,8 +163,9 @@ const CASES: [Case; 8] = [
     Case {
         name: "turns-only",
         attributes: TURNS_ONLY,
-        sources: &[MODEL, RANKING, TURNS],
+        sources: &[MODEL, RANKING, ENTITY_RESOLUTION, TURNS],
         present: &[
+            "esp-agent-entity-resolution",
             "esp-agent-model",
             "esp-agent-ranking",
             "esp-agent-turns",
@@ -159,6 +175,24 @@ const CASES: [Case; 8] = [
             "esp-agent-chunker",
             "esp-agent-classifier",
             "esp-agent-retrieval",
+            "esp-agent-pack",
+        ],
+    },
+    Case {
+        name: "entity-resolution-only",
+        attributes: ENTITY_RESOLUTION_ONLY,
+        sources: &[MODEL, RANKING, ENTITY_RESOLUTION],
+        present: &[
+            "esp-agent-model",
+            "esp-agent-ranking",
+            "esp-agent-entity-resolution",
+        ],
+        absent: &[
+            "esp-agent-chunker",
+            "esp-agent-classifier",
+            "esp-agent-retrieval",
+            "esp-agent-turns",
+            "esp-agent-patterns",
             "esp-agent-pack",
         ],
     },
@@ -172,6 +206,7 @@ const CASES: [Case; 8] = [
             "esp-agent-classifier",
         ],
         absent: &[
+            "esp-agent-entity-resolution",
             "esp-agent-chunker",
             "esp-agent-retrieval",
             "esp-agent-turns",
@@ -185,6 +220,7 @@ const CASES: [Case; 8] = [
         sources: &[MODEL, CHUNKER],
         present: &["esp-agent-model", "esp-agent-chunker"],
         absent: &[
+            "esp-agent-entity-resolution",
             "esp-agent-ranking",
             "esp-agent-classifier",
             "esp-agent-retrieval",
@@ -196,8 +232,9 @@ const CASES: [Case; 8] = [
     Case {
         name: "search-and-turns",
         attributes: SEARCH_AND_TURNS,
-        sources: &[MODEL, RANKING, SEARCH, TURNS],
+        sources: &[MODEL, RANKING, SEARCH, ENTITY_RESOLUTION, TURNS],
         present: &[
+            "esp-agent-entity-resolution",
             "esp-agent-model",
             "esp-agent-ranking",
             "esp-agent-retrieval",
@@ -212,8 +249,17 @@ const CASES: [Case; 8] = [
     Case {
         name: "all-features",
         attributes: ALL_FEATURES,
-        sources: &[MODEL, RANKING, SEARCH, TURNS, CLASSIFIER, CHUNKER],
+        sources: &[
+            MODEL,
+            RANKING,
+            SEARCH,
+            ENTITY_RESOLUTION,
+            TURNS,
+            CLASSIFIER,
+            CHUNKER,
+        ],
         present: &[
+            "esp-agent-entity-resolution",
             "esp-agent-model",
             "esp-agent-ranking",
             "esp-agent-chunker",
@@ -286,42 +332,56 @@ fn root_vocabulary_initializes_a_static_agent() {
 }
 
 #[test]
-fn search_module_is_absent_without_the_search_feature() {
+fn modules_are_absent_without_their_feature() {
     let suite = tempfile::tempdir().unwrap();
     let target = suite.path().join("target");
-    for (name, attributes) in [("minimal", MINIMAL), ("turns-only", TURNS_ONLY)] {
-        let root = suite.path().join(name);
-        write_consumer(&root, attributes, "pub use esp_agent::search;\n");
-        let output = check(&root, &target, true);
-        let stdout = String::from_utf8(output.stdout).unwrap();
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            !output.status.success(),
-            "{name}: the search module must not resolve\n{stdout}\n{stderr}"
-        );
-        let unresolved = stdout
-            .lines()
-            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-            .filter_map(|event| event.get("message").cloned())
-            .any(|diagnostic| {
-                diagnostic["level"] == "error"
-                    && diagnostic["message"] == "unresolved import `esp_agent::search`"
-            });
-        assert!(
-            unresolved,
-            "{name}: missing the unresolved import error for the search module\n{stdout}\n{stderr}"
-        );
+    let cases: [(&str, [(&str, &str); 2]); 2] = [
+        ("search", [("minimal", MINIMAL), ("turns-only", TURNS_ONLY)]),
+        (
+            "entity_resolution",
+            [("default", DEFAULT), ("classifier-only", CLASSIFIER_ONLY)],
+        ),
+    ];
+    for (module, sets) in cases {
+        for (name, attributes) in sets {
+            let root = suite.path().join(format!("{module}-{name}"));
+            write_consumer(
+                &root,
+                attributes,
+                &format!("pub use esp_agent::{module};\n"),
+            );
+            let output = check(&root, &target, true);
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                !output.status.success(),
+                "{name}: the {module} module must not resolve\n{stdout}\n{stderr}"
+            );
+            let expected = format!("unresolved import `esp_agent::{module}`");
+            let unresolved = stdout
+                .lines()
+                .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                .filter_map(|event| event.get("message").cloned())
+                .any(|diagnostic| {
+                    diagnostic["level"] == "error" && diagnostic["message"] == expected.as_str()
+                });
+            assert!(
+                unresolved,
+                "{name}: missing the unresolved import error for the {module} module\n{stdout}\n{stderr}"
+            );
+        }
     }
     suite.close().expect("remove feature test directory");
 }
 
 /// Every factory method with a call that needs no argument types.
-const FACTORY_METHODS: [(&str, &str); 5] = [
+const FACTORY_METHODS: [(&str, &str); 6] = [
     ("chunker", "agent.chunker(());"),
     ("classifier", "agent.classifier::<u8>();"),
-    ("conversation", "agent.conversation::<u8>();"),
+    ("conversation", "agent.conversation::<u8, u8>();"),
     ("conversation_builder", "agent.conversation_builder();"),
     ("corpus", "agent.corpus::<u8>();"),
+    ("entity_resolver", "agent.entity_resolver::<u8, ()>(());"),
 ];
 
 #[test]
@@ -329,7 +389,7 @@ fn unselected_capabilities_leave_the_factory_and_the_root() {
     let suite = tempfile::tempdir().unwrap();
     let target = suite.path().join("target");
     // Each feature set with the factory methods it must not have, and whether it has ranking.
-    let cases: [(&str, &str, &[&str], bool); 6] = [
+    let cases: [(&str, &str, &[&str], bool); 7] = [
         (
             "minimal",
             MINIMAL,
@@ -339,6 +399,7 @@ fn unselected_capabilities_leave_the_factory_and_the_root() {
                 "conversation",
                 "conversation_builder",
                 "corpus",
+                "entity_resolver",
             ],
             false,
         ),
@@ -350,6 +411,7 @@ fn unselected_capabilities_leave_the_factory_and_the_root() {
                 "classifier",
                 "conversation",
                 "conversation_builder",
+                "entity_resolver",
             ],
             true,
         ),
@@ -362,6 +424,7 @@ fn unselected_capabilities_leave_the_factory_and_the_root() {
                 "conversation",
                 "conversation_builder",
                 "corpus",
+                "entity_resolver",
             ],
             true,
         ),
@@ -372,9 +435,27 @@ fn unselected_capabilities_leave_the_factory_and_the_root() {
             true,
         ),
         (
+            "entity-resolution-only",
+            ENTITY_RESOLUTION_ONLY,
+            &[
+                "chunker",
+                "classifier",
+                "conversation",
+                "conversation_builder",
+                "corpus",
+            ],
+            true,
+        ),
+        (
             "classifier-only",
             CLASSIFIER_ONLY,
-            &["chunker", "conversation", "conversation_builder", "corpus"],
+            &[
+                "chunker",
+                "conversation",
+                "conversation_builder",
+                "corpus",
+                "entity_resolver",
+            ],
             true,
         ),
         (
@@ -385,6 +466,7 @@ fn unselected_capabilities_leave_the_factory_and_the_root() {
                 "conversation",
                 "conversation_builder",
                 "corpus",
+                "entity_resolver",
             ],
             false,
         ),
@@ -512,10 +594,11 @@ fn specialized_items_stay_in_their_modules() {
         "Conversation",
         "ConversationBuilder",
         "Corpus",
-        "DynamicTarget",
-        "DynamicTargetCatalog",
         "Embedder",
         "Encoding",
+        "Entity",
+        "EntityCatalog",
+        "EntityResolver",
         "Evidence",
         "FusionConfig",
         "Hit",
@@ -534,6 +617,12 @@ fn specialized_items_stay_in_their_modules() {
         "Predicate",
         "QueryParts",
         "RankedLabel",
+        "Resolution",
+        "ResolveError",
+        "ResolvePolicy",
+        "ResolveScope",
+        "ResolverError",
+        "ResolverLimits",
         "RuntimeVocabulary",
         "Scratch",
         "SearchError",
@@ -541,7 +630,6 @@ fn specialized_items_stay_in_their_modules() {
         "Section",
         "SemanticClassifier",
         "TargetCatalog",
-        "TargetId",
         "TargetLookup",
         "TargetMatch",
         "TargetSelector",
@@ -551,6 +639,7 @@ fn specialized_items_stay_in_their_modules() {
         "TurnOutcome",
         "TurnQuery",
         "UnknownReason",
+        "UnresolvedReason",
         "Unset",
         "Vocabulary",
         "VocabularyError",

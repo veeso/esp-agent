@@ -34,18 +34,19 @@
 //!
 //! # Declaring devices and commands
 //!
-//! A handler can be written by hand, or declared. [`targets!`] builds a [`TargetCatalog`] of
-//! devices, the phrases that name them, and the replies that pick one out of a question.
+//! A handler can be written by hand, or declared. [`targets!`] builds a `TargetCatalog` of
+//! devices, the phrases that name them, and the aliases that pick one out of a question.
 //! `#[derive(TurnCommands)]` turns `#[command("..")]` patterns on an action enum into
 //! [`TurnCommands::parse_command`]. [`TurnCommands::handler`] joins the two with a callback
 //! that runs the action on the firmware's devices:
 //!
 //! ```rust,ignore
-//! use esp_agent::turns::{TargetCatalog, TurnCommands, targets};
+//! use esp_agent::entity_resolution::TargetCatalog;
+//! use esp_agent::turns::{TurnCommands, targets};
 //!
-//! static LAMPS: TargetCatalog = targets! {
-//!     device Desk = 1, "desk lamp" { replies ["desk", "desk one"]; }
-//!     device Floor = 2, "floor lamp" { replies ["floor", "floor one"]; }
+//! static LAMPS: TargetCatalog<u32> = targets! {
+//!     device Desk = 1, "desk lamp" { aliases ["desk", "desk one"]; }
+//!     device Floor = 2, "floor lamp" { aliases ["floor", "floor one"]; }
 //!     choose "lamp" from [Desk, Floor];
 //!     group ["living room"] = [Desk, Floor];
 //! };
@@ -65,10 +66,11 @@
 //! let outcome = conversation.turn(Query::new("Dim it to 12%"), 0.20, &mut handler)?;
 //! ```
 //!
-//! Devices that firmware learns after startup, from a scan or a coordinator, go into a
-//! [`DynamicTargetCatalog`] instead. Build each [`DynamicTarget`] with [`target!`], insert it,
-//! and pass the catalog to [`TurnCommands::handler`] exactly like a `targets!` catalog. The
-//! handler accepts any [`TargetLookup`].
+//! The target type is the firmware's own: an integer, an enum, or any `Copy + Eq` type.
+//! Devices that firmware learns after startup, from a scan or a coordinator, go into an
+//! `EntityCatalog` instead. Build each `Entity` with [`target!`], insert it, and pass the
+//! catalog to [`TurnCommands::handler`] exactly like a `targets!` catalog. The handler accepts
+//! any `TargetLookup`.
 //!
 //! # Switching languages
 //!
@@ -156,9 +158,8 @@
 pub use esp_agent_turns::_private;
 #[doc(inline)]
 pub use esp_agent_turns::{
-    ActionSpec, ActiveVocabulary, CatalogError, Command, CommandCandidate, CommandHandler,
-    Conversation, ConversationBuilder, DynamicTarget, DynamicTargetCatalog, NamedActions,
-    RuntimeVocabulary, TargetCatalog, TargetId, TargetLookup, TargetMatch, TargetSelector,
-    TurnCommands, TurnHandler, TurnOutcome, TurnQuery, Vocabulary, VocabularyError,
-    VocabularyLimits, target, targets, vocabulary,
+    ActionSpec, ActiveVocabulary, Command, CommandCandidate, CommandHandler, Conversation,
+    ConversationBuilder, NamedActions, RuntimeVocabulary, TargetSelector, TurnCommands,
+    TurnHandler, TurnOutcome, TurnQuery, Vocabulary, VocabularyError, VocabularyLimits, target,
+    targets, vocabulary,
 };

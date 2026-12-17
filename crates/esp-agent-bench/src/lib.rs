@@ -20,10 +20,6 @@ pub mod corpus;
 pub mod exact_terms;
 mod exact_terms_data;
 #[doc(hidden)]
-#[expect(
-    clippy::new_without_default,
-    reason = "the firmware example is included as it is, and `Home` is not a library type"
-)]
 #[path = "../../../examples/home-assistant/src/home.rs"]
 pub mod home;
 pub mod quality;

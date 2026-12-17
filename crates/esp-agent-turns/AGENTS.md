@@ -9,8 +9,6 @@ The turn layer: everything a conversation needs to recognize and run commands.
 - `src/conversation.rs`: `Conversation` and `ConversationBuilder`, which run a
   turn and keep its bounded memory.
 - `src/context.rs`: the memory, `TurnQuery`, and the `TurnHandler` types of a turn.
-- `src/catalog.rs` and `src/catalog/dynamic.rs`: the static and run-time
-  target catalogs.
 - `src/commands.rs`: `TurnCommands`, `CommandHandler`, `Vocabulary`, and the
   exact matchers.
 - `src/runtime_vocabulary.rs`: `RuntimeVocabulary`, built from strings at run
@@ -24,6 +22,8 @@ The turn layer: everything a conversation needs to recognize and run commands.
 ## Not here
 
 - Tokenizing, model loading, and embedding: `esp-agent-model`.
+- Target catalogs (`TargetCatalog`, `EntityCatalog`), the `TargetLookup` trait, and entity
+  resolution: `esp-agent-entity-resolution`.
 - Rankings, queries, and BM25 postings: `esp-agent-ranking`.
 - Stored-text search: `esp-agent-retrieval`.
 - The proc macros themselves: `esp-agent-turns-macros`. Pattern rules shared
@@ -32,8 +32,8 @@ The turn layer: everything a conversation needs to recognize and run commands.
 
 ## Dependencies
 
-- Allowed: `esp-agent-model`, `esp-agent-patterns`, `esp-agent-ranking`, and
-  `esp-agent-turns-macros`.
+- Allowed: `esp-agent-entity-resolution`, `esp-agent-model`, `esp-agent-patterns`,
+  `esp-agent-ranking`, and `esp-agent-turns-macros`.
 - Never: `esp-agent-retrieval`, `esp-agent`, `esp-hal`, or any chip crate. A
   conversation needs no stored texts.
 

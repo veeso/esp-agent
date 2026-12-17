@@ -213,26 +213,36 @@ postings whose ordered rows differ from the active vocabulary's rows.
   `Explicit` carries a device name, alias, or group. `Previous` refers to
   the target of the last successful command, as in “dim it”.
 - `resolve_targets` looks up an explicit selector in your device catalog.
-  Each device has a stable `TargetId`. `TargetMatch::Resolved` names the
+  Each device has a stable ID of the type that your handler names in its
+  associated type `Target`, such as an enum. `TargetMatch::Resolved` names the
   devices that act together, `Ambiguous` offers alternatives for the user to
   choose from, and `Missing` indicates that the selector matched no device.
 - `visit_words` lists the words that typing mistakes are corrected toward. Delegate
   to the `visit_words` methods of your vocabulary and catalog. The default lists
   none, which turns the correction off. The conversation can call `parse` several times in
   one turn, so `parse` must not change any state.
+- `names_target` tells whether a selector names a target exactly, which decides
+  whether a line is understood or has typing mistakes to correct. The default
+  accepts what `resolve_targets` does not report as `Missing`. A handler that
+  also resolves descriptions by meaning answers `false` for a selector that only
+  the meaning resolves, so that a misspelled name is corrected first.
 - `target_available` is an optional check before offering members of a
-  remembered group or matching a clarification reply. The default keeps every
+  remembered group, matching a clarification reply, or acting on the single
+  remembered target of a follow-up such as “turn it off”. The default keeps every
   choice. If your catalog changes, return `false` for missing devices. When no
-  choices remain, the conversation returns `NeedTarget` without keeping a pending
-  question.
+  choices remain, or the remembered target is missing, the conversation returns
+  `NeedTarget` without keeping a pending question.
+- `matches_target_name` checks for a canonical name among the available choices.
+  It is optional. When any canonical name matches, only those matches count.
 - `matches_target` checks whether a clarification reply identifies a device
-  in the choices offered. Exactly one match is needed to continue.
+  in the choices offered when no canonical name matches. Exactly one match is
+  needed to continue.
 - `dispatch` runs the action once on the resolved targets. It checks that
   every target ID still belongs to the catalog and returns a result or error.
 
 ## Outcomes
 
-`Conversation::turn` returns `Result<TurnOutcome<_, _>, SearchError>`. Handle
+`Conversation::turn` returns `Result<TurnOutcome<_, _, _>, SearchError>`. Handle
 ranking configuration errors in `Err`. Use the outcome in `Ok` to respond.
 
 | Outcome        | Meaning                                                           |
@@ -337,18 +347,21 @@ writing `on_cancel`.
 
 You do not need to write the handler by hand. `targets!` declares the devices
 and the phrases that name them, and `#[derive(TurnCommands)]` declares the
-commands on your action enum. The [turn macros reference](reference/turn-macros.md)
-covers every rule. The home assistant firmware declares both. To switch the
-command language at run time, see [Switching languages](languages.md). The
+commands on your action enum. The target type is yours: an integer, an enum, or
+any type that is `Copy + Eq`, and the catalogs live in
+`esp_agent::entity_resolution`. The [turn macros reference](reference/turn-macros.md#targets)
+shows a static catalog declared with `targets!`. To switch the command language
+at run time, see [Switching languages](languages.md). The
 [discovered devices example](#example-with-discovered-devices) builds the catalog
 at run time and switches language during a conversation.
 
 ## Example with the home assistant
 
-The `home-assistant` firmware controls two simulated lamps. It declares the
-commands for turning a lamp on and off and setting its brightness, and it
-understands paraphrases of them. For “Dim the lamp”, the firmware constructs
-`BeginDim` directly.
+The `home-assistant` firmware controls two simulated lamps. It builds an
+`EntityCatalog` at run time and uses an `EntityResolver` to resolve references to
+the lamps. It declares commands for turning a lamp on and off and setting its
+brightness, and understands paraphrases of those commands. For “Dim the lamp”,
+the firmware constructs `BeginDim` directly.
 
 ```rust
 {{#include ../../examples/home-assistant/src/home.rs:examples}}
@@ -361,15 +374,20 @@ room for two targets.
 {{#include ../../examples/home-assistant/src/main.rs:agent_setup}}
 ```
 
-The catalog lists the lamps. “Lamp” is ambiguous and “living room lights” is a
-group containing both lamps.
+The catalog lists the lamps with their aliases and descriptions. “Lamp” is
+ambiguous and “living room lights” is a group containing both lamps. The
+firmware gives its handler an `EntityResolver` over this catalog, so “Turn on
+the lamp by the couch” switches on the floor lamp by meaning. See
+[Resolving Entities](entity-resolution.md).
 
 ```rust
 {{#include ../../examples/home-assistant/src/home.rs:catalog}}
 ```
 
-The handler forwards parsing and lookups to the declarations. It also keeps
-one firmware-owned question, described below.
+The handler forwards parsing and lookups to the resolver. Its spelling checks
+include declared aliases, so a command typo such as `dmi desk one` still asks
+for the brightness of the desk lamp. It also keeps one firmware-owned
+question, described below.
 
 ```rust
 {{#include ../../examples/home-assistant/src/home.rs:handler}}
@@ -414,9 +432,12 @@ The floor lamp is at 12 percent.
 
 The conversation asks which target a command means. It cannot know that a command is
 missing a value, so your firmware asks for that. “Dim the lamp” is a short
-command that the firmware turns into the unannotated `BeginDim` action. After
-the conversation resolves the lamp, dispatching `BeginDim` records the lamp and returns
-a prompt. It changes no hardware.
+command that the firmware turns into the unannotated `BeginDim` action. The
+whole selector can be a name, alias, or description, as in “Dim desk” or “Dim
+the lamp by the couch”. The parser checks that the whole selector names a lamp
+before accepting the short command and reuses any semantic match for that
+selector within the turn. Dispatching `BeginDim` records the resolved lamp and
+returns a prompt. It changes no hardware.
 
 ```rust
 {{#include ../../examples/home-assistant/src/home.rs:brightness_followup}}
@@ -440,11 +461,18 @@ conversation, and the question is independent of the memory limit of the `Conver
 new command abandons it, even a paraphrase such as “Put the floor lamp on”, a
 command that needs a clarification, or one that names an unknown lamp. A
 malformed command such as “Dim the floor lamp to 150%” abandons it too, so a
-later “37 percent” cannot revive the old question. The firmware clears the
-question after the turn, because `parse` must not change any state. A unique exact command skips embedding. When a
-line qualifies for semantic matching, the parser embeds the query and candidate
-phrases and can embed the query again after binding the fields. If the serial line is too
-long, the firmware asks for a shorter command. If the retained line starts with
+later “37 percent” cannot revive the old question. The firmware also rejects
+commands with separate clauses or explicit rejections, such as “Turn on the
+desk lamp? No” or “Turn on the lamp next to the couch, no thanks”. It rejects
+undeclared lists of targets; to switch both lamps at once, say “Turn on the
+living room lights”. The firmware clears the question after the turn, because
+`parse` must not change any state.
+
+A unique exact command skips command-ranking embeddings, but the entity resolver
+can still embed a non-exact target, such as “the lamp by the couch”. When a line
+qualifies for semantic command matching, the parser embeds the query and candidate
+phrases and can embed the query again after binding the fields. If the serial
+line is too long, the firmware asks for a shorter command. If the retained line starts with
 “dim”, “turn”, “switch”, “trun”, “shut”, or “set”, it drops the brightness
 question. Other truncated input leaves the question open.
 

@@ -31,17 +31,18 @@
 //!
 //! # Declaring devices and commands
 //!
-//! [`targets!`] builds a [`TargetCatalog`] of devices, the phrases that name them, and the
-//! replies that pick one out of a question. `#[derive(TurnCommands)]` turns
+//! [`targets!`] builds a [`TargetCatalog`](esp_agent_entity_resolution::TargetCatalog) of
+//! devices, the phrases that name them, and the aliases that pick one out of a question. `#[derive(TurnCommands)]` turns
 //! `#[command("..")]` patterns on an action enum into [`TurnCommands::parse_command`], and
 //! [`TurnCommands::handler`] joins the two with a callback that runs the action:
 //!
 //! ```rust,ignore
-//! use esp_agent_turns::{TargetCatalog, TurnCommands, targets};
+//! use esp_agent_entity_resolution::TargetCatalog;
+//! use esp_agent_turns::{TurnCommands, targets};
 //!
-//! static LAMPS: TargetCatalog = targets! {
-//!     device Desk = 1, "desk lamp" { replies ["desk", "desk one"]; }
-//!     device Floor = 2, "floor lamp" { replies ["floor", "floor one"]; }
+//! static LAMPS: TargetCatalog<u32> = targets! {
+//!     device Desk = 1, "desk lamp" { aliases ["desk", "desk one"]; }
+//!     device Floor = 2, "floor lamp" { aliases ["floor", "floor one"]; }
 //!     choose "lamp" from [Desk, Floor];
 //! };
 //!
@@ -58,7 +59,9 @@
 //! let outcome = conversation.turn(Query::new("Turn off the desk lamp"), 0.20, &mut handler)?;
 //! ```
 //!
-//! Devices learned at run time go into a [`DynamicTargetCatalog`], built with [`target!`].
+//! Devices learned at run time go into an
+//! [`EntityCatalog`](esp_agent_entity_resolution::EntityCatalog), built with [`target!`]. The
+//! target type is the firmware's own: an integer, an enum, or any `Copy + Eq` type.
 //! [`vocabulary!`] and [`RuntimeVocabulary`] declare the phrases of another language, and
 //! [`CommandHandler::set_vocabulary`] switches between them while the conversation keeps
 //! its memory.
@@ -67,7 +70,6 @@
 
 extern crate alloc;
 
-mod catalog;
 mod commands;
 mod context;
 mod conversation;
@@ -76,13 +78,9 @@ mod semantic;
 mod spelling;
 
 #[doc(inline)]
-pub use catalog::{CatalogError, DynamicTarget, DynamicTargetCatalog, TargetCatalog, TargetLookup};
-#[doc(inline)]
 pub use commands::{ActiveVocabulary, CommandHandler, TurnCommands, Vocabulary};
 #[doc(inline)]
-pub use context::{
-    Command, TargetId, TargetMatch, TargetSelector, TurnHandler, TurnOutcome, TurnQuery,
-};
+pub use context::{Command, TargetSelector, TurnHandler, TurnOutcome, TurnQuery};
 #[doc(inline)]
 pub use conversation::{Conversation, ConversationBuilder};
 #[doc(no_inline)]
@@ -97,79 +95,88 @@ pub use runtime_vocabulary::{
 pub use semantic::CommandCandidate;
 
 /// Declares the devices of a firmware and the phrases that name them, and evaluates to a
-/// [`TargetCatalog`].
+/// [`TargetCatalog`](esp_agent_entity_resolution::TargetCatalog).
 ///
 /// The body holds three kinds of declaration, in any order, each ending in a semicolon
 /// except `device`, whose body is braced:
 ///
 /// ```rust,ignore
-/// use esp_agent::turns::{TargetCatalog, targets};
-/// // With a direct esp-agent-turns dependency, use this import instead:
-/// // use esp_agent_turns::{TargetCatalog, targets};
+/// use esp_agent::entity_resolution::TargetCatalog;
+/// use esp_agent::turns::targets;
+/// // With direct dependencies, use these imports instead:
+/// // use esp_agent_entity_resolution::TargetCatalog;
+/// // use esp_agent_turns::targets;
 ///
-/// static LAMPS: TargetCatalog = targets! {
+/// static LAMPS: TargetCatalog<u32> = targets! {
 ///     device Desk = 1, "desk lamp" {
-///         replies ["desk", "desk one"];
+///         aliases ["desk", "desk one"];
 ///     }
 ///     device Floor = 2, "floor lamp" {
-///         replies ["floor", "floor one"];
+///         aliases ["floor", "floor one"];
 ///     }
 ///     choose "lamp" from [Desk, Floor];
 ///     group ["living room", "living room lights"] = [Desk, Floor];
 /// };
 /// ```
 ///
-/// * `device Name = id, "display name" { replies [..]; }` declares a device with a stable
-///   [`TargetId`], a display name that also selects it in a command, and reply aliases
-///   that only pick it out of a clarification. Two devices can share a reply alias.
+/// * `device Name = id, "display name" { aliases [..]; }` declares a device with a stable
+///   ID, a display name that also selects it in a command, and aliases that only pick it out
+///   of a clarification. The ID is any constant expression of the target type, such as `1` or
+///   `Lamp::Desk`. Two devices can share an alias.
 /// * `choose "phrase" from [..];` makes the phrase ambiguous between its members, so the
 ///   [`Conversation`] asks the user to choose one.
 /// * `group ["phrase", ..] = [..];` makes each phrase select all its members at once.
 ///
 /// The declarations are checked while the firmware compiles. Duplicate identifiers or
 /// device names, selectors that collide after normalization, empty selectors, and members
-/// that name no declared device are compile errors that point at the declaration. The
-/// expansion is a constant expression, so it can initialize a `static`.
+/// that name no declared device are compile errors that point at the declaration. The macro
+/// compares integer literals by value and other IDs by the text of their expressions, so
+/// distinct constant expressions that evaluate to the same ID may not be detected. The expansion is a
+/// constant expression, so it can initialize a `static`.
 #[macro_export]
 macro_rules! targets {
-    ($($input:tt)*) => {{
-        use $crate::_private::{RawCatalog, RawDevice, RawSelector};
-        $crate::_private::catalog($crate::_private::compile_targets!($($input)*))
-    }};
+    ($($input:tt)*) => {
+        $crate::_private::catalog($crate::_private::compile_targets!([$crate] $($input)*))
+    };
 }
 
-/// Builds a [`DynamicTarget`] from values that firmware learns at run time, to insert into a
-/// [`DynamicTargetCatalog`].
+/// Builds an [`Entity`](esp_agent_entity_resolution::Entity) from values that firmware learns
+/// at run time, to insert into an
+/// [`EntityCatalog`](esp_agent_entity_resolution::EntityCatalog).
 ///
 /// The arguments are those of `format!`: positional ones first, then named ones. The
-/// positional order is `id`, `name`, `replies`, and the named keys `id`, `name`, and
-/// `replies` can come in any order. `replies` is optional, and a trailing comma is allowed.
+/// positional order is `id`, `name`, `aliases`, and the named keys `id`, `name`, and
+/// `aliases` can come in any order. `aliases` is optional, and a trailing comma is allowed.
 ///
 /// ```rust,ignore
-/// use esp_agent::turns::{DynamicTargetCatalog, target};
-/// // With a direct esp-agent-turns dependency, use this import instead:
-/// // use esp_agent_turns::{DynamicTargetCatalog, target};
+/// use esp_agent::entity_resolution::EntityCatalog;
+/// use esp_agent::turns::target;
+/// // With direct dependencies, use these imports instead:
+/// // use esp_agent_entity_resolution::EntityCatalog;
+/// // use esp_agent_turns::target;
 ///
-/// let mut catalog = DynamicTargetCatalog::new();
+/// let mut catalog = EntityCatalog::<u32, ()>::new();
 /// for device in coordinator.devices() {
-///     catalog.insert(target!(device.id, device.name, replies = device.aliases))?;
+///     catalog.insert(target!(device.id, device.name, aliases = device.aliases))?;
 /// }
 /// ```
 ///
-/// * `id` is a [`TargetId`].
+/// * `id` is the identifier of the target type, which the catalog infers.
 /// * `name` is any value that is `Into<String>`, such as a `&str`, a `String`, or a
 ///   `&String`.
-/// * `replies` is any `IntoIterator` of values that are `Into<String>`, such as an array,
+/// * `aliases` is any `IntoIterator` of values that are `Into<String>`, such as an array,
 ///   a `Vec<String>`, or a `&Vec<String>`.
 ///
-/// Each expression is evaluated once, in the order written. A mistake in the argument list,
-/// such as a missing ID or an unknown key, is a compile error. A conflict with the entries
-/// already in the catalog, such as a duplicate ID, is a [`CatalogError`] that
-/// [`DynamicTargetCatalog::insert`] returns.
+/// The result has no scope: set one with
+/// [`with_scope`](esp_agent_entity_resolution::Entity::with_scope). Each expression is
+/// evaluated once, in the order written. A mistake in the argument list, such as a missing ID
+/// or an unknown key, is a compile error. A conflict with the entries already in the catalog,
+/// such as a duplicate ID, is a [`CatalogError`](esp_agent_entity_resolution::CatalogError)
+/// that [`EntityCatalog::insert`](esp_agent_entity_resolution::EntityCatalog::insert) returns.
 #[macro_export]
 macro_rules! target {
     ($($input:tt)*) => {{
-        $crate::_private::compile_target!(($crate::DynamicTarget) $($input)*)
+        $crate::_private::compile_target!(($crate::_private::Entity) $($input)*)
     }};
 }
 
@@ -232,17 +239,11 @@ macro_rules! vocabulary {
 /// API.
 #[doc(hidden)]
 pub mod _private {
+    pub use esp_agent_entity_resolution::_private::{RawCatalog, RawDevice, RawSelector, catalog};
+    pub use esp_agent_entity_resolution::Entity;
     pub use esp_agent_turns_macros::{compile_target, compile_targets, compile_vocabulary};
 
-    pub use crate::catalog::{RawCatalog, RawDevice, RawSelector};
     pub use crate::commands::{CaptureMatch, selector, split, trim_sentence, trim_vocabulary};
     pub use crate::runtime_vocabulary::RuntimeMatch;
     pub use crate::semantic::{Declared, ExactParse, PhraseSpec, TARGET_SLOT};
-
-    /// Builds a [`TargetCatalog`](crate::TargetCatalog) from the declarations `targets!`
-    /// compiled.
-    #[must_use]
-    pub const fn catalog(raw: RawCatalog) -> crate::TargetCatalog {
-        crate::TargetCatalog::from_raw(raw)
-    }
 }

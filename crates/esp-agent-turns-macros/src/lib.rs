@@ -16,7 +16,7 @@ pub fn compile_targets(input: TokenStream) -> TokenStream {
         .into()
 }
 
-/// Compiles the arguments of `target!` into a `DynamicTarget` expression.
+/// Compiles the arguments of `target!` into an `Entity` expression.
 #[proc_macro]
 pub fn compile_target(input: TokenStream) -> TokenStream {
     target::expand(input.into())

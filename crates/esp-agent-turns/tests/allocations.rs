@@ -4,9 +4,10 @@
 mod allocation_counter;
 
 use allocation_counter::{allocations_during, peak_heap_during};
+use esp_agent_entity_resolution::{Entity, EntityCatalog};
 use esp_agent_model::{Model, model};
 use esp_agent_ranking::Ranking;
-use esp_agent_turns::{CommandCandidate, DynamicTarget, DynamicTargetCatalog, Embedder, TurnQuery};
+use esp_agent_turns::{CommandCandidate, Embedder, TurnQuery};
 
 static TINY_2D: Model = model!("../esp-agent-model/tests/fixtures/tiny-2d");
 
@@ -84,11 +85,11 @@ fn command_matcher_borrows_input_without_heap_allocation() {
 fn dynamic_catalog_lookups_allocate_only_returned_target_lists() {
     use std::hint::black_box;
 
-    let mut catalog = DynamicTargetCatalog::new();
+    let mut catalog = EntityCatalog::<u32, ()>::new();
     catalog
-        .insert(DynamicTarget::new(1, "desk lamp").with_replies(["desk one"]))
+        .insert(Entity::new(1, "desk lamp").with_aliases(["desk one"]))
         .unwrap();
-    catalog.insert(DynamicTarget::new(2, "floor lamp")).unwrap();
+    catalog.insert(Entity::new(2, "floor lamp")).unwrap();
     catalog.insert_choice("lamp", [1, 2]).unwrap();
     catalog.insert_group(["all lights"], [1, 2]).unwrap();
 

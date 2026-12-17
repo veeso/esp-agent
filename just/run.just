@@ -81,7 +81,7 @@ run_s3_partition args="":
 _run chip_flags scenario args:
   #!/usr/bin/env bash
   set -euo pipefail
-  set -- {{ chip_flags }} {{ if scenario == "" { "" } else if scenario =~ '^(baseline|chunker|classification|matcher|semantic-search|home-assistant)$' { "--package " + scenario } else if scenario =~ '^-' { scenario } else { error("unknown scenario '" + scenario + "': use semantic-search, home-assistant, classification, matcher, chunker, or baseline") } }} {{ args }}
+  set -- {{ chip_flags }} {{ if scenario == "" { "" } else if scenario =~ '^(baseline|chunker|classification|entity-resolution|matcher|semantic-search|home-assistant)$' { "--package " + scenario } else if scenario =~ '^-' { scenario } else { error("unknown scenario '" + scenario + "': use semantic-search, home-assistant, classification, matcher, chunker, entity-resolution, or baseline") } }} {{ args }}
   just {{ quote("bench_models_dir=" + bench_models_dir) }} _run_example {{ if scenario == "" { "run-default" } else { "run" } }} "$@"
 
 # Provision explicit baseline model features and optionally run the firmware.

@@ -97,6 +97,41 @@ impl Agent {
         crate::classifier::SemanticClassifier::new(&self.embedder)
     }
 
+    /// Creates an [`EntityResolver`] that owns `catalog`, with the default policy and limits.
+    ///
+    /// This is [`EntityResolver::new`] over the embedder of the agent with
+    /// [`ResolvePolicy::DEFAULT`]. Call [`EntityResolver::with_limits`] for other limits.
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`ResolverError`] that [`EntityResolver::new`] returns when the catalog is over
+    /// a default limit.
+    ///
+    /// [`EntityResolver`]: crate::entity_resolution::EntityResolver
+    /// [`EntityResolver::new`]: crate::entity_resolution::EntityResolver::new
+    /// [`EntityResolver::with_limits`]: crate::entity_resolution::EntityResolver::with_limits
+    /// [`ResolvePolicy::DEFAULT`]: crate::entity_resolution::ResolvePolicy::DEFAULT
+    /// [`ResolverError`]: crate::entity_resolution::ResolverError
+    #[cfg(feature = "entity-resolution")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "entity-resolution")))]
+    pub fn entity_resolver<T, S>(
+        &self,
+        catalog: crate::entity_resolution::EntityCatalog<T, S>,
+    ) -> Result<
+        crate::entity_resolution::EntityResolver<T, S>,
+        crate::entity_resolution::ResolverError<T>,
+    >
+    where
+        T: Copy + Eq,
+        S: Copy + Eq,
+    {
+        crate::entity_resolution::EntityResolver::new(
+            &self.embedder,
+            catalog,
+            crate::entity_resolution::ResolvePolicy::DEFAULT,
+        )
+    }
+
     /// Creates a [`Conversation`] with no memory of earlier turns.
     ///
     /// This is [`Conversation::new`] over the embedder of the agent. Use
@@ -107,7 +142,7 @@ impl Agent {
     #[cfg(feature = "turns")]
     #[cfg_attr(docsrs, doc(cfg(feature = "turns")))]
     #[must_use]
-    pub const fn conversation<A>(&self) -> crate::turns::Conversation<A> {
+    pub const fn conversation<A, T>(&self) -> crate::turns::Conversation<A, T> {
         crate::turns::Conversation::new(self.embedder)
     }
 

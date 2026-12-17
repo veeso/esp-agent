@@ -4,6 +4,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
+use esp_agent_entity_resolution::TargetLookup;
 use esp_agent_model::Embedder;
 use esp_agent_patterns::{
     MAX_CAPTURES, Normalization, Pattern, PatternError, TARGET, TargetRule, cancel_phrase,
@@ -11,7 +12,6 @@ use esp_agent_patterns::{
 };
 use esp_agent_ranking::{LexicalConfig, LexicalIndex, SearchError};
 
-use crate::catalog::TargetLookup;
 use crate::commands::{CaptureMatch, is_cancel, selector, split, trim_vocabulary};
 use crate::context::{Command, TargetSelector, TurnQuery};
 use crate::semantic::{
