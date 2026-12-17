@@ -1,0 +1,34 @@
+[package]
+name = "esp-agent-evidence"
+version.workspace = true
+categories = [
+  "artificial-intelligence",
+  "embedded",
+  "no-std",
+  "text-processing",
+]
+edition.workspace = true
+exclude = ["/tests"]
+homepage.workspace = true
+keywords = ["bare-metal", "esp32", "evidence", "extractive", "retrieval"]
+license.workspace = true
+readme = "README.md"
+repository.workspace = true
+rust-version.workspace = true
+description = "Verbatim evidence extraction for esp-agent: attributed sentences and passages from search hits on bare-metal ESP32 chips"
+
+[dependencies]
+esp-agent-model = { workspace = true }
+esp-agent-ranking = { workspace = true }
+esp-agent-retrieval = { workspace = true }
+
+[dev-dependencies]
+esp-agent-model = { workspace = true, features = ["int8"] }
+
+[lints.clippy]
+missing_errors_doc = "warn"
+missing_panics_doc = "warn"
+
+[lints.rust]
+missing_debug_implementations = "warn"
+missing_docs = "warn"

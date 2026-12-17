@@ -10,6 +10,8 @@
 - [Search](search.md)
 - [Classification and Routing](classification.md)
 - [Splitting Documents](chunker.md)
+- [Extracting Evidence](evidence.md)
+- [Diagnosing from a Manual](diagnostics.md)
 - [Turns](turns.md)
 - [Resolving Entities](entity-resolution.md)
 - [Ranking](ranking.md)

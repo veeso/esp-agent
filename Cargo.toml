@@ -18,6 +18,7 @@ esp-agent = { path = "crates/esp-agent", default-features = false }
 esp-agent-chunker = { path = "crates/esp-agent-chunker", version = "0.9" }
 esp-agent-classifier = { path = "crates/esp-agent-classifier", version = "0.9" }
 esp-agent-entity-resolution = { path = "crates/esp-agent-entity-resolution", version = "0.9" }
+esp-agent-evidence = { path = "crates/esp-agent-evidence", version = "0.9" }
 esp-agent-model = { path = "crates/esp-agent-model", version = "0.9" }
 esp-agent-model-macros = { path = "crates/esp-agent-model-macros", version = "0.9" }
 esp-agent-pack = { path = "crates/esp-agent-pack", version = "0.9" }

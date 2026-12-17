@@ -17,6 +17,7 @@ pub mod baseline;
 pub mod console;
 #[path = "../../../examples/common/src/corpus.rs"]
 pub mod corpus;
+pub mod evidence;
 pub mod exact_terms;
 mod exact_terms_data;
 #[doc(hidden)]

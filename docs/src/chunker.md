@@ -72,6 +72,9 @@ recipe, for example `just run_c6 chunker`. Ask `How do I export a CSV report wit
 to retrieve the commands that write `report.csv`. The console prints the chapter
 `Export a CSV report`, the byte range, and the excerpt containing `.once report.csv`.
 
+To go from the passages to a short, attributed answer, see
+[Diagnosing from a Manual](diagnostics.md).
+
 ## Choose a strategy
 
 | Strategy                 | Cuts                                          | Embeds text |

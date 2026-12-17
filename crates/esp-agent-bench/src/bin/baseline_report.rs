@@ -9,6 +9,7 @@ use std::hint::black_box;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Instant;
 
 use esp_agent::Agent;
 use esp_agent::model::{Embedder, Model, Scratch};
@@ -18,6 +19,7 @@ use esp_agent::turns::{Conversation, RuntimeVocabulary};
 use esp_agent_bench::baseline::SEARCH_CASES;
 use esp_agent_bench::console::SubmittedLine;
 use esp_agent_bench::corpus::{CORPUS, TOP_K};
+use esp_agent_bench::evidence::{EVIDENCE_CASES, EVIDENCE_MODES, LIMITS, PumpFixture};
 use esp_agent_bench::exact_terms::{EXACT_CASES, EXACT_CORPUS};
 use esp_agent_bench::home::Home;
 use esp_agent_bench::search_workload::{SearchWorkload, TRANSLATION_COUNT};
@@ -143,6 +145,53 @@ fn strategies(bench: &BenchModel) -> String {
             "| {name} | {baseline} | {exact} |\n",
             baseline = passed(baseline),
             exact = passed(exact),
+        ));
+    }
+    table
+}
+
+/// Prints how each way of answering the pump manual questions scores, what it returns, and
+/// what it costs.
+///
+/// The latency is the median of 20 runs over every case, with the search of each case. The peak
+/// heap is the largest additional live heap across individual queries, each measured independently
+/// from the start of search through extraction when enabled.
+fn evidence(bench: &BenchModel) -> String {
+    let fixture = PumpFixture::new(bench.model);
+    let mut table = String::from(
+        "### Evidence extraction\n\n| Mode | Cases passed | Bytes returned | Median latency (µs) | Peak heap (bytes) |\n| --- | ---: | ---: | ---: | ---: |\n",
+    );
+    for (name, mode) in EVIDENCE_MODES {
+        let extractor = fixture.extractor(mode);
+        let answer = |query: &str| {
+            let hits = fixture.search(query);
+            if let Some(extractor) = &extractor {
+                let _ = black_box(extractor.extract(query, &hits, LIMITS));
+            }
+        };
+        let results = fixture.evaluate(extractor.as_ref());
+        let passed = results.iter().filter(|case| case.passed).count();
+        let bytes: usize = results.iter().map(|case| case.bytes).sum();
+        let mut micros: Vec<u128> = (0..20)
+            .map(|_| {
+                let start = Instant::now();
+                for case in &EVIDENCE_CASES {
+                    answer(case.query);
+                }
+                start.elapsed().as_micros()
+            })
+            .collect();
+        micros.sort_unstable();
+        let middle = micros.len() / 2;
+        let peak = EVIDENCE_CASES
+            .iter()
+            .map(|case| allocation_counter::peak_heap_during(|| answer(case.query)))
+            .max()
+            .expect("the evidence fixture has at least one case");
+        table.push_str(&format!(
+            "| {name} | {passed} of {total} | {bytes} | {median} | {peak} |\n",
+            total = results.len(),
+            median = micros[middle - 1].midpoint(micros[middle]),
         ));
     }
     table
@@ -347,6 +396,7 @@ fn print_report() -> io::Result<()> {
         println!("{configuration}", configuration = configuration(bench));
         println!("{quality}", quality = quality::markdown(results));
         println!("{strategies}", strategies = strategies(bench));
+        println!("{evidence}", evidence = evidence(bench));
         println!("{shared}", shared = shared_ranking(bench));
         println!("{allocations}", allocations = allocations(bench));
         println!("### Timing\n\n{timing}");
@@ -382,4 +432,43 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use esp_agent_bench::evidence::EvidenceMode;
+
+    use super::*;
+
+    #[test]
+    fn evidence_peak_covers_the_identifier_query() {
+        let bench = &MODELS[0];
+        let fixture = PumpFixture::new(bench.model);
+        let query = EVIDENCE_CASES
+            .iter()
+            .find(|case| case.label == "error-e42")
+            .expect("the fixture has the E42 case")
+            .query;
+        let extractor = fixture
+            .extractor(EvidenceMode::SentencesWithIdentifiers)
+            .expect("identifier mode extracts evidence");
+        let query_peak = allocation_counter::peak_heap_during(|| {
+            let hits = fixture.search(query);
+            let _ = black_box(extractor.extract(query, &hits, LIMITS));
+        });
+
+        let report = evidence(bench);
+        let reported_peak: usize = report
+            .lines()
+            .find(|row| row.starts_with("| sentences+identifiers-0.3 |"))
+            .and_then(|row| row.trim_end_matches('|').rsplit('|').next())
+            .expect("the identifier mode has a peak column")
+            .trim()
+            .parse()
+            .expect("the peak is a byte count");
+        assert!(
+            reported_peak >= query_peak,
+            "reported peak {reported_peak} is below the E42 query peak {query_peak}"
+        );
+    }
 }

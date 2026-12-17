@@ -415,13 +415,13 @@ impl LexicalScratch {
 }
 
 /// Splits `text` into the slices that make up its tokens.
-pub(crate) fn tokens(text: &str) -> Tokens<'_> {
+pub fn tokens(text: &str) -> Tokens<'_> {
     Tokens { text, position: 0 }
 }
 
 /// The iterator behind [`tokens`].
 #[derive(Debug)]
-pub(crate) struct Tokens<'a> {
+pub struct Tokens<'a> {
     text: &'a str,
     position: usize,
 }

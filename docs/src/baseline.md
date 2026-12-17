@@ -692,6 +692,73 @@ just bench search
 just baseline_report
 ```
 
+## Evidence extraction
+
+[Extracting evidence](evidence.md) turns the hits of a search into short, verbatim
+spans. This section compares it with answering by the whole top passage. The workload
+is the manual of a pump controller from `crates/esp-agent-bench/src/evidence.rs`: seven
+paragraphs on the housing, installation, motor and water protection, maintenance,
+firmware update, and warranty. The chunker splits it into one passage per paragraph,
+and each question retrieves the top three. Two procedures differ only in their
+thresholds and error codes, the maintenance step has a prerequisite, the firmware
+update has a negation, and two questions have no answer in the manual. The expected
+spans are written before the extraction runs: the span must hold a given text and
+none of the texts of the neighboring procedures, every span must match its source
+range, and the output must stay within one span and 256 bytes. A question without an
+answer passes only when the extractor returns nothing.
+
+The results come from the same Apple M4 Max running macOS (arm64) with Rust 1.100 as
+the sections above.
+
+### Quality
+
+| Model                           | Search only | Sentences | Sentences with identifiers |
+| ------------------------------- | ----------: | --------: | -------------------------: |
+| `usem-500k-en`                  |      5 of 9 |    7 of 9 |                     7 of 9 |
+| `usem-1m-en`                    |      5 of 9 |    7 of 9 |                     7 of 9 |
+| `potion-base-2M`                |      5 of 9 |    7 of 9 |                     7 of 9 |
+| `pubmedbert-base-embeddings-2M` |      3 of 9 |    5 of 9 |                     5 of 9 |
+| `potion-base-4M`                |      5 of 9 |    6 of 9 |                     6 of 9 |
+
+Search alone returns the whole top passage, so it never abstains and fails the two
+unanswerable questions. It also fails the questions whose answer is one sentence of a
+longer paragraph. Extraction returns the sentence, with the prerequisite or the negation
+it depends on. For the motor shutdown question, it follows the error-code continuation to
+the `60°C` restart condition. The fixture disallows that extra threshold even though the
+span contains the correct `85°C` shutdown threshold.
+
+With `usem-500k-en` no threshold passes all nine cases. "What does the controller cost?"
+reaches 0.61 against the first sentence of the manual, which names the controller, and
+"How long is the warranty?" reaches 0.47 against its answer. The default threshold of
+0.64 abstains on both questions.
+
+The identifier boost, with a weight of 0.3, passes the same cases as plain sentence
+similarity with every model: the error codes `E42` and `E43` already rank correctly
+without it. The default weight stays 0.0 until a workload shows a gain.
+
+### Cost
+
+The table shows results for `usem-500k-en`. Latency is the median of 20 runs over all nine
+questions, including search and, when enabled, extraction. Peak heap is the largest
+additional live heap across the nine questions for each mode. Each question is measured
+independently, after the corpus and extractor are built.
+
+| Mode                      | Cases passed | Bytes returned | Median latency (µs) | Peak heap (bytes) |
+| ------------------------- | -----------: | -------------: | ------------------: | ----------------: |
+| search-only               |       5 of 9 |           1480 |                  30 |               672 |
+| sentences                 |       7 of 9 |            793 |                 344 |              1480 |
+| sentences+identifiers-0.3 |       7 of 9 |            793 |                 342 |              1544 |
+
+Extraction returns about 54% of the bytes of the whole passages and passes two more
+cases. It takes over eleven times as long as search alone because it embeds every sentence
+of the three hits. Plain extraction adds 808 bytes to the peak heap of search alone, and
+identifier boosting adds another 64 bytes. Measure the latency on your chip. To reproduce
+the table, run the report and read the `Evidence extraction` table for each model:
+
+```sh
+just baseline_report
+```
+
 ## Shared ranking
 
 One `Query` ranks stored texts, classifier labels and turn commands. This section
