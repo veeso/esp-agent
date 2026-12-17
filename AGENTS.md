@@ -196,7 +196,8 @@ keep building for the host target as well as for every supported chip.
 
 ## Where new code goes
 
-Read `crates/<crate>/AGENTS.md` before changing a crate. Put new code in the
+Read `crates/<crate>/AGENTS.md` before changing a crate, and `examples/AGENTS.md` before
+adding or changing an example. Put new code in the
 crate of its layer:
 
 - tokenizing, model loading, embedding, and the model image: `esp-agent-model`,
