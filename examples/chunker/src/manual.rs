@@ -2,9 +2,8 @@
 
 use alloc::vec::Vec;
 
-use esp_agent::Agent;
-use esp_agent::chunker::{ChunkConfig, Metadata, Section};
-use esp_agent::model::Model;
+use esp_agent::chunker::{ChunkConfig, Chunker, Metadata, Section};
+use esp_agent::model::{Embedder, Model};
 use esp_agent::search::Corpus;
 
 /// The complete source, stored in flash. A blank pair of lines separates chapters.
@@ -41,15 +40,15 @@ pub fn index(model: Model) -> Corpus<Payload> {
     }
 
     // ANCHOR: split_and_index
-    let agent = Agent::new(model);
-    let mut corpus = agent.corpus();
+    let embedder = Embedder::new(model);
+    let mut corpus = Corpus::new(embedder);
     let config = ChunkConfig::Semantic {
         min_tokens: MIN_TOKENS,
         max_tokens: MAX_TOKENS,
         overlap_tokens: OVERLAP_TOKENS,
         threshold: 0.8,
     };
-    let chunker = agent.chunker(config).expect("the limits fit the model");
+    let chunker = Chunker::new(&embedder, config).expect("the limits fit the model");
     let passages = chunker
         .split_sections(1, TEXT, &sections)
         .expect("the chapters cover the guide");

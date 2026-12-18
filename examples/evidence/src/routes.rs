@@ -1,7 +1,7 @@
 //! Sends device actions away from the manual, so only questions reach the evidence extractor.
 
 // ANCHOR: routes
-use esp_agent::Agent;
+use esp_agent::Embedder;
 use esp_agent::classifier::{ClassifierError, MatchDecision, MatchPolicy, SemanticClassifier};
 use esp_agent::ranking::Query;
 
@@ -18,8 +18,8 @@ const ACTIONS: &[&str] = &[
     "update the firmware",
 ];
 
-pub fn route_classifier(agent: &Agent) -> Result<SemanticClassifier<Route>, ClassifierError> {
-    let mut classifier = agent.classifier();
+pub fn route_classifier(embedder: &Embedder) -> Result<SemanticClassifier<Route>, ClassifierError> {
+    let mut classifier = SemanticClassifier::new(embedder);
     classifier.add_examples(
         Route::ManualQuestion,
         &[

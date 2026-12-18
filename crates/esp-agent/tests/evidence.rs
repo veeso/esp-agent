@@ -1,9 +1,9 @@
 //! Extracts attributed evidence from a short manual. The Extracting Evidence guide includes it.
 
-use esp_agent::Agent;
 use esp_agent::evidence::{EvidenceError, EvidenceExtractor, EvidenceLimits};
-use esp_agent::model::{Model, model};
+use esp_agent::model::{Embedder, Model, model};
 use esp_agent::ranking::{LexicalConfig, Query, Ranking};
+use esp_agent::search::Corpus;
 
 static USEM: Model = model!("../../examples/common/model", encoding = "int8-row");
 
@@ -20,8 +20,8 @@ const MANUAL: [&str; 7] = [
 #[test]
 fn shutdown_question_returns_the_sentence() -> Result<(), EvidenceError> {
     // ANCHOR: extract
-    let agent = Agent::new(USEM);
-    let mut corpus = agent.corpus();
+    let embedder = Embedder::new(USEM);
+    let mut corpus = Corpus::new(embedder);
     corpus.insert(
         "The motor automatically shuts down when its temperature exceeds 85°C.",
         (),
@@ -30,10 +30,11 @@ fn shutdown_question_returns_the_sentence() -> Result<(), EvidenceError> {
     let candidates = corpus
         .search(Query::new(question), 1)
         .expect("a semantic search cannot fail");
-    let evidence =
-        agent
-            .evidence_extractor()
-            .extract(question, &candidates, EvidenceLimits::new(2, 256))?;
+    let evidence = EvidenceExtractor::new(&embedder).extract(
+        question,
+        &candidates,
+        EvidenceLimits::new(2, 256),
+    )?;
     // ANCHOR_END: extract
     assert_eq!(
         evidence.spans[0].text,
@@ -44,15 +45,16 @@ fn shutdown_question_returns_the_sentence() -> Result<(), EvidenceError> {
 
 #[test]
 fn maintenance_keeps_its_prerequisite() -> Result<(), EvidenceError> {
-    let agent = Agent::new(USEM);
-    let mut corpus = agent.corpus();
+    let embedder = Embedder::new(USEM);
+    let mut corpus = Corpus::new(embedder);
     corpus.extend(MANUAL.map(|text| (text, ())));
     let question = "How often should I inspect the motor bearings?";
     let candidates = corpus.search(Query::new(question), 3).unwrap();
-    let evidence =
-        agent
-            .evidence_extractor()
-            .extract(question, &candidates, EvidenceLimits::new(2, 256))?;
+    let evidence = EvidenceExtractor::new(&embedder).extract(
+        question,
+        &candidates,
+        EvidenceLimits::new(2, 256),
+    )?;
     assert_eq!(
         evidence.spans[0].text,
         "Before performing maintenance, disconnect the power supply. Inspect the motor bearings every 500 operating hours."
@@ -62,16 +64,16 @@ fn maintenance_keeps_its_prerequisite() -> Result<(), EvidenceError> {
 
 #[test]
 fn numbered_instruction_keeps_its_prohibition() -> Result<(), EvidenceError> {
-    let agent = Agent::new(USEM);
+    let embedder = Embedder::new(USEM);
     let instruction = "Press the reset button.";
     for procedure in [
         "Press the reset button.\nDo not press it while the motor is running.",
         "1. Press the reset button.\n2. Do not press it while the motor is running.",
     ] {
-        let mut corpus = agent.corpus();
+        let mut corpus = Corpus::new(embedder);
         corpus.insert(procedure, ());
         let hits = corpus.search(Query::new(instruction), 1).unwrap();
-        let evidence = agent.evidence_extractor().extract(
+        let evidence = EvidenceExtractor::new(&embedder).extract(
             instruction,
             &hits,
             EvidenceLimits::new(1, procedure.len()),
@@ -88,10 +90,10 @@ fn numbered_instruction_keeps_its_prohibition() -> Result<(), EvidenceError> {
 fn boundary_whitespace_cannot_hide_a_duplicate_steps_prerequisite() -> Result<(), EvidenceError> {
     let procedure = "Before opening the housing, disconnect mains power. Replace the impeller seal every 2000 operating hours.";
     let step = "Replace the impeller seal every 2000 operating hours.";
-    let agent = Agent::new(USEM);
-    let extractor = agent.evidence_extractor();
+    let embedder = Embedder::new(USEM);
+    let extractor = EvidenceExtractor::new(&embedder);
     for suffix in [&procedure[51..], &procedure[52..]] {
-        let mut corpus = agent.corpus();
+        let mut corpus = Corpus::new(embedder);
         corpus.extend([(procedure, 10), (suffix, 20)]);
         let mut hits = corpus.search(Query::new(step), 2).unwrap();
         for _ in 0..2 {
@@ -119,10 +121,10 @@ fn an_overlapping_step_cannot_bypass_unreliable_context() -> Result<(), Evidence
         "Then disconnect mains power before opening the housing. Replace the impeller seal.";
     let step = "Replace the impeller seal.";
     let complete = "Stop the pump. Then disconnect mains power before opening the housing. Replace the impeller seal.";
-    let agent = Agent::new(USEM);
-    let extractor = agent.evidence_extractor();
+    let embedder = Embedder::new(USEM);
+    let extractor = EvidenceExtractor::new(&embedder);
     for include_complete in [false, true] {
-        let mut corpus = agent.corpus();
+        let mut corpus = Corpus::new(embedder);
         corpus.extend([(incomplete, 10), (step, 20)]);
         if include_complete {
             corpus.insert(complete, 30);
@@ -150,15 +152,16 @@ fn an_overlapping_step_cannot_bypass_unreliable_context() -> Result<(), Evidence
 
 #[test]
 fn unrelated_question_abstains() -> Result<(), EvidenceError> {
-    let agent = Agent::new(USEM);
-    let mut corpus = agent.corpus();
+    let embedder = Embedder::new(USEM);
+    let mut corpus = Corpus::new(embedder);
     corpus.extend(MANUAL.map(|text| (text, ())));
     let question = "How do I connect the machine to Wi-Fi?";
     let candidates = corpus.search(Query::new(question), 3).unwrap();
-    let evidence =
-        agent
-            .evidence_extractor()
-            .extract(question, &candidates, EvidenceLimits::new(2, 256))?;
+    let evidence = EvidenceExtractor::new(&embedder).extract(
+        question,
+        &candidates,
+        EvidenceLimits::new(2, 256),
+    )?;
     // ANCHOR: abstain
     if evidence.is_truncated() {
         // Report omissions, even if no evidence was returned.
@@ -172,22 +175,21 @@ fn unrelated_question_abstains() -> Result<(), EvidenceError> {
 }
 
 #[test]
-fn hybrid_candidates_and_direct_construction_agree() -> Result<(), EvidenceError> {
-    let agent = Agent::new(USEM);
-    let mut corpus = agent.corpus().with_lexical_index(LexicalConfig::default());
+fn hybrid_candidates_feed_the_extractor() -> Result<(), EvidenceError> {
+    let embedder = Embedder::new(USEM);
+    let mut corpus = Corpus::new(embedder).with_lexical_index(LexicalConfig::default());
     corpus.extend(MANUAL.map(|text| (text, ())));
     let question = "What does error E42 mean?";
     let candidates = corpus
         .search(Query::new(question).with_ranking(Ranking::hybrid(0.7)), 3)
         .unwrap();
-    let limits = EvidenceLimits::new(2, 256);
-    let from_factory = agent
-        .evidence_extractor()
-        .extract(question, &candidates, limits)?;
-    let direct = EvidenceExtractor::new(agent.embedder()).extract(question, &candidates, limits)?;
-    assert_eq!(from_factory, direct);
+    let evidence = EvidenceExtractor::new(&embedder).extract(
+        question,
+        &candidates,
+        EvidenceLimits::new(2, 256),
+    )?;
     assert_eq!(
-        from_factory.spans[0].text,
+        evidence.spans[0].text,
         "Error E42 means that the motor is too hot."
     );
     Ok(())

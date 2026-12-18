@@ -8,12 +8,16 @@
 //! A [`SemanticClassifier`] ranks labels you define by how close their example phrases are in
 //! meaning to a query. It needs no document store and no conversation. The same classifier
 //! sorts a message into a category or routes a request to diagnostics, a manual lookup, or
-//! device control. [`Agent::classifier`](crate::Agent::classifier) creates it, as do the direct
-//! constructors [`SemanticClassifier::new`] and [`SemanticClassifier::with_limits`]. The
-//! classifier keeps its own copy of the embedder, so it outlives the agent:
+//! device control. [`SemanticClassifier::new`] creates it from a reference to an
+//! [`Embedder`](crate::model::Embedder), and [`SemanticClassifier::with_limits`] sets your own
+//! limits. The classifier keeps its own copy of the embedder:
 //!
 //! ```rust,ignore
-//! use esp_agent::{Agent, Query};
+//! use esp_agent::classifier::SemanticClassifier;
+//! use esp_agent::{Embedder, Model, Query, model};
+//!
+//! static USEM: Model = model!("model", encoding = "int8-row");
+//! static EMBEDDER: Embedder = Embedder::new(USEM);
 //!
 //! #[derive(Clone, PartialEq, Eq)]
 //! enum Fault {
@@ -21,8 +25,7 @@
 //!     Electrical,
 //! }
 //!
-//! let agent = Agent::new(USEM);
-//! let mut classifier = agent.classifier();
+//! let mut classifier = SemanticClassifier::new(&EMBEDDER);
 //! classifier.add_examples(Fault::Mechanical, &["motor noise", "bearing vibration"])?;
 //! classifier.add_examples(Fault::Electrical, &["short circuit", "voltage drop"])?;
 //! let ranked = classifier.classify(Query::new("The bearing is making a strange noise"), 2)?;
@@ -43,10 +46,11 @@
 //! lexical or hybrid ranking can tell `E42` from `E43`:
 //!
 //! ```rust,ignore
+//! use esp_agent::classifier::SemanticClassifier;
 //! use esp_agent::ranking::LexicalConfig;
 //! use esp_agent::{Query, Ranking};
 //!
-//! let mut classifier = agent.classifier().with_lexical_index(LexicalConfig::default())?;
+//! let mut classifier = SemanticClassifier::new(&EMBEDDER).with_lexical_index(LexicalConfig::default())?;
 //! classifier.add_examples(42_u16, &["water error E42"])?;
 //! classifier.add_examples(43_u16, &["motor error E43"])?;
 //! classifier.add_examples(0_u16, &["motor service manual"])?;

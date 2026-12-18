@@ -4,8 +4,8 @@
 mod catalog;
 
 use catalog::{Lamp, ROOMS, home, scoped_reference};
-use esp_agent::entity_resolution::Resolution;
-use esp_agent::{Agent, Model, Query, model};
+use esp_agent::entity_resolution::{EntityResolver, Resolution, ResolvePolicy};
+use esp_agent::{Embedder, Model, Query, model};
 use esp_backtrace as _;
 use esp_hal::main;
 use example_common::board::{self, PROMPT};
@@ -15,13 +15,12 @@ use example_common::{print, println};
 esp_bootloader_esp_idf::esp_app_desc!();
 
 static USEM: Model = model!("../common/model", encoding = "int8-row");
-static AGENT: Agent = Agent::new(USEM);
+static EMBEDDER: Embedder = Embedder::new(USEM);
 
 #[main]
 fn main() -> ! {
     let mut input = board::init_serial();
-    let mut resolver = AGENT
-        .entity_resolver(home())
+    let mut resolver = EntityResolver::new(&EMBEDDER, home(), ResolvePolicy::DEFAULT)
         .expect("demo catalog fits the limits");
     println!("Rooms and devices:");
     for (room, label) in ROOMS {

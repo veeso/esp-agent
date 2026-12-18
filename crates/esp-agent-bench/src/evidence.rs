@@ -6,10 +6,9 @@
 //! evidence. The expected spans of [`EVIDENCE_CASES`] are fixed in advance, so the report can
 //! compare extraction with the search-only baseline.
 
-use esp_agent::Agent;
 use esp_agent::chunker::Metadata;
 use esp_agent::evidence::{EvidenceExtractor, EvidencePolicy, ExtractorLimits};
-use esp_agent::model::Model;
+use esp_agent::model::{Embedder, Model};
 use esp_agent::ranking::Query;
 use esp_agent::search::{Corpus, TextHit};
 
@@ -155,7 +154,6 @@ pub struct EvidenceResult {
 /// The pump manual, split by the chunker and stored in a corpus.
 #[derive(Debug)]
 pub struct PumpFixture {
-    agent: Agent,
     corpus: Corpus<Metadata<'static>>,
 }
 
@@ -168,9 +166,8 @@ impl PumpFixture {
     /// the passage budget would cause.
     #[must_use]
     pub fn new(model: Model) -> Self {
-        let agent = Agent::new(model);
-        let corpus = manual::index(&agent);
-        Self { agent, corpus }
+        let corpus = manual::index(&Embedder::new(model));
+        Self { corpus }
     }
 
     /// Searches the manual for the [`TOP_K`] passages that best answer `query`.
@@ -195,7 +192,7 @@ impl PumpFixture {
         };
         Some(
             EvidenceExtractor::with_settings(
-                self.agent.embedder(),
+                self.corpus.embedder(),
                 policy,
                 ExtractorLimits::DEFAULT,
             )

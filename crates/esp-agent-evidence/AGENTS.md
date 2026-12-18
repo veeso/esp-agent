@@ -22,7 +22,7 @@ The evidence layer: verbatim, attributed evidence from the hits of a search.
 - Stored-text search: `esp-agent-retrieval`.
 - Splitting documents into passages: `esp-agent-chunker`.
 - Rendering or generating answers: firmware.
-- Re-exports, the `Agent` factory, and the crate-level guide of the whole stack: `esp-agent`.
+- Re-exports and the crate-level guide of the whole stack: `esp-agent`.
 
 ## Dependencies
 

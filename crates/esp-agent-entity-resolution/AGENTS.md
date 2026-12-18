@@ -27,7 +27,7 @@ informal references to their identifiers.
 - Classification of text by labels: `esp-agent-classifier`.
 - Conversation turns, vocabularies, command parsing, and the `targets!` macro:
   `esp-agent-turns`.
-- Re-exports, the `Agent` factory, and the crate-level guide of the whole stack: `esp-agent`.
+- Re-exports and the crate-level guide of the whole stack: `esp-agent`.
 
 ## Dependencies
 

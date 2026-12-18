@@ -36,7 +36,7 @@ update, and the warranty. It is built to be hard in the ways real manuals are:
 
 Give the chunker the sections that you already know, one per paragraph, each with a tag. A passage
 never crosses a section, and its `Metadata` keeps the byte range in the manual. Create the chunker
-through the agent:
+from the embedder of the firmware:
 
 ```rust
 {{#include ../../examples/evidence/src/manual.rs:chunk}}

@@ -10,14 +10,19 @@
 //! a name, aliases, an optional description, and an optional scope `S`, such as a room. An
 //! [`EntityCatalog`] holds them, with groups that select several
 //! entities at once and choices that ask which one the user means.
-//! [`Agent::entity_resolver`](crate::Agent::entity_resolver) creates an [`EntityResolver`] that
-//! owns the catalog and turns an informal reference into identifiers the firmware already
-//! trusts:
+//! [`EntityResolver::new`] takes a reference to an [`Embedder`](crate::model::Embedder), the
+//! catalog, and a [`ResolvePolicy`], and creates an [`EntityResolver`] that owns the catalog and
+//! turns an informal reference into identifiers the firmware already trusts:
 //!
 //! ```rust,ignore
-//! use esp_agent::Agent;
-//! use esp_agent::entity_resolution::{Entity, EntityCatalog, Resolution, ResolveScope};
+//! use esp_agent::entity_resolution::{
+//!     Entity, EntityCatalog, EntityResolver, Resolution, ResolvePolicy, ResolveScope,
+//! };
 //! use esp_agent::ranking::Query;
+//! use esp_agent::{Embedder, Model, model};
+//!
+//! static USEM: Model = model!("model", encoding = "int8-row");
+//! static EMBEDDER: Embedder = Embedder::new(USEM);
 //!
 //! #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 //! enum Lamp { Couch, Ceiling, Kitchen }
@@ -43,8 +48,7 @@
 //!         .with_scope(Room::Kitchen),
 //! )?;
 //!
-//! let agent = Agent::new(USEM);
-//! let mut resolver = agent.entity_resolver(catalog)?;
+//! let mut resolver = EntityResolver::new(&EMBEDDER, catalog, ResolvePolicy::DEFAULT)?;
 //! let living = ResolveScope::Within(Room::Living);
 //! assert_eq!(
 //!     resolver.resolve(Query::new("the standing lamp"), living)?,
@@ -52,8 +56,7 @@
 //! );
 //! ```
 //!
-//! For advanced configuration, call
-//! `EntityResolver::with_limits(agent.embedder(), catalog, policy, limits)`.
+//! [`EntityResolver::with_limits`] sets your own limits.
 //!
 //! A reference resolves in this order: the exact name, a group phrase, a choice phrase, an alias,
 //! then the meaning of the names, aliases, and descriptions. A [`ResolveScope`]

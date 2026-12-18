@@ -36,9 +36,8 @@ structured responses within resource budgets set by firmware.
   [home assistant example](https://esp-agent.veeso.dev/turns.html#example-with-the-home-assistant)
   shows how to clarify which lamp the user means and resolve “it” in a follow-up.
 
-The `esp-agent` facade always exposes the model layer as its `model` module
-and the `Agent` factory, which creates independent components from one
-configured model. It adds stored-text search as its `search` module through the
+The `esp-agent` facade always exposes the model layer as its `model` module,
+with `Embedder`, `Model`, and `model!` at the crate root. It adds stored-text search as its `search` module through the
 default `search` feature. Enable `turns` to add the `turns` module for
 conversations, or turn off default features to leave search out. You can
 also depend directly on the layers you need. Retrieval and conversations share the model layer and can be
@@ -108,43 +107,46 @@ lists every setting.
 Then embed text from your firmware:
 
 ```rust
-use esp_agent::{Agent, EmbedderConfig, Model, model};
+use esp_agent::{Embedder, EmbedderConfig, Model, model};
 
 static USEM: Model = model!("model", encoding = "int8-row");
 
 let mut config = EmbedderConfig::default();
 config.max_length = 128;
-let agent = Agent::with_config(USEM, config);
-let vector = agent.embed("Replace the pump bearing when vibration rises above 7 millimeters per second.");
+let embedder = Embedder::with_config(USEM, config);
+let vector = embedder.embed("Replace the pump bearing when vibration rises above 7 millimeters per second.");
 ```
 
-An `Agent` holds one configured model and creates independent components from it.
-It is a small `Copy` value, so firmware can keep it in a `static`. A component
-copies the settings of the agent and never borrows it, and every component
-refers to the same model data in flash. The direct constructors, such as
-`Corpus::new` and `SemanticClassifier::new`, stay available and return the same
-types. The agent does not route requests or keep memory: your firmware decides
-how to combine the components.
+An `Embedder` pairs a model with its settings. It is a small `Copy` value and
+`Embedder::new` is a `const fn`, so firmware can keep it in a `static`. Pass it
+to the constructor of each component you need. A component copies the settings
+and never borrows the embedder, and every component refers to the same model
+data in flash.
 
-| Factory method                   | Feature             | Direct constructor                                           |
-| -------------------------------- | ------------------- | ------------------------------------------------------------ |
-| `agent.corpus()`                 | `search`            | `Corpus::new`, `Corpus::with_capacity`                       |
-| `agent.classifier()`             | `classifier`        | `SemanticClassifier::new`, `SemanticClassifier::with_limits` |
-| `agent.entity_resolver(catalog)` | `entity-resolution` | `EntityResolver::new`, `EntityResolver::with_limits`         |
-| `agent.conversation()`           | `turns`             | `Conversation::new`                                          |
-| `agent.conversation_builder()`   | `turns`             | `Conversation::builder`                                      |
-| `agent.chunker(config)`          | `chunker`           | `Chunker::new`                                               |
-| `agent.evidence_extractor()`     | `evidence`          | `EvidenceExtractor::new`, `EvidenceExtractor::with_settings` |
+| Component            | Feature             | Constructor                                                                  |
+| -------------------- | ------------------- | ---------------------------------------------------------------------------- |
+| `Corpus`             | `search`            | `Corpus::new(e)`, `Corpus::with_capacity(e, n)`                              |
+| `SemanticClassifier` | `classifier`        | `SemanticClassifier::new(&e)`, `SemanticClassifier::with_limits(&e, limits)` |
+| `EntityResolver`     | `entity-resolution` | `EntityResolver::new(&e, catalog, policy)`, `EntityResolver::with_limits`    |
+| `Conversation`       | `turns`             | `Conversation::new(e)`, `Conversation::builder(e)`                           |
+| `Chunker`            | `chunker`           | `Chunker::new(&e, config)`                                                   |
+| `EvidenceExtractor`  | `evidence`          | `EvidenceExtractor::new(&e)`, `EvidenceExtractor::with_settings`             |
+
+In the table, `e` is an `Embedder`. The library does not route requests or keep
+memory for you: your application owns its components, for example a `Corpus`
+and a `Conversation` in one struct, and decides when to run them and when to
+replace them. See [Building an agent](https://esp-agent.veeso.dev/building-an-agent.html).
 
 Then store texts in a `Corpus` and search them with a `Query`:
 
 ```rust
-use esp_agent::{Agent, Model, Query, model};
+use esp_agent::search::Corpus;
+use esp_agent::{Embedder, Model, Query, model};
 
 static USEM: Model = model!("model", encoding = "int8-row");
+static EMBEDDER: Embedder = Embedder::new(USEM);
 
-let agent = Agent::new(USEM);
-let mut corpus = agent.corpus();
+let mut corpus = Corpus::new(EMBEDDER);
 corpus.insert("The thermostat lowers the heating to 17 degrees at night.", 1);
 corpus.insert("A watchdog reset in the log means the main task stopped responding.", 2);
 let best = corpus.search(Query::new("What does a watchdog reset mean?"), 1).expect("a semantic search cannot fail");
@@ -166,7 +168,7 @@ with different settings.
 The filter excludes passages for other revisions before ranking. A missing
 revision returns no hits. A hint puts preferred eligible passages first.
 Within each group, hits rank by descending cosine similarity and ties keep
-insertion order. Using the same agent as above, look up the reset
+insertion order. Using the same embedder as above, look up the reset
 instructions for revision 2 and check what happens for revision 3.
 
 ```rust
@@ -175,7 +177,7 @@ struct Manual {
     error: u16,
 }
 
-let mut manuals = agent.corpus();
+let mut manuals = Corpus::new(EMBEDDER);
 manuals.insert("Press Reset.", Manual { revision: 1, error: 7 });
 manuals.insert("Hold Reset.", Manual { revision: 2, error: 7 });
 manuals.insert("Check the cable.", Manual { revision: 2, error: 9 });
@@ -200,8 +202,9 @@ stays the default.
 ```rust
 use esp_agent::Ranking;
 use esp_agent::ranking::{LexicalConfig, LexicalIndex};
+use esp_agent::search::Corpus;
 
-let mut manual = agent.corpus().with_lexical_index(LexicalConfig::default());
+let mut manual = Corpus::new(EMBEDDER).with_lexical_index(LexicalConfig::default());
 manual.insert("Error E43 indicates excessive water temperature.", 43);
 manual.insert("Error E42 indicates excessive motor temperature.", 42);
 let bytes = manual.lexical_index().map(LexicalIndex::heap_size);
@@ -222,7 +225,8 @@ phrases are in meaning to a query. It needs the `classifier` feature, and no
 document store or conversation.
 
 ```rust
-use esp_agent::{Agent, Query};
+use esp_agent::Query;
+use esp_agent::classifier::SemanticClassifier;
 
 #[derive(Clone, PartialEq, Eq)]
 enum Fault {
@@ -230,8 +234,7 @@ enum Fault {
     Electrical,
 }
 
-let agent = Agent::new(USEM);
-let mut classifier = agent.classifier();
+let mut classifier = SemanticClassifier::new(&EMBEDDER);
 classifier.add_examples(Fault::Mechanical, &["motor noise", "bearing vibration"])?;
 classifier.add_examples(Fault::Electrical, &["short circuit", "voltage drop"])?;
 let ranked = classifier.classify(Query::new("The bearing is making a strange noise"), 2)?;
@@ -251,20 +254,19 @@ which you can run on an ESP32-S3 with `just run_classification`.
 An `EvidenceExtractor` turns the hits of a search into short, verbatim evidence: the sentences
 that answer a question, with the prerequisites and negations they depend on, and the byte
 range that locates each one in its source. It needs the `evidence` feature, which enables
-`search`. `agent.evidence_extractor()` creates it. For your own policy and limits, call
-`EvidenceExtractor::with_settings(agent.embedder(), policy, limits)`:
+`search`. `EvidenceExtractor::new(&embedder)` creates it. For your own policy and limits, call
+`EvidenceExtractor::with_settings(&embedder, policy, limits)`:
 
 ```rust
-use esp_agent::{Agent, Query};
-use esp_agent::evidence::EvidenceLimits;
+use esp_agent::Query;
+use esp_agent::evidence::{EvidenceExtractor, EvidenceLimits};
+use esp_agent::search::Corpus;
 
-let agent = Agent::new(USEM);
-let mut corpus = agent.corpus();
+let mut corpus = Corpus::new(EMBEDDER);
 corpus.insert("The motor automatically shuts down when its temperature exceeds 85°C.", ());
 let question = "When does the motor shut down?";
 let candidates = corpus.search(Query::new(question), 1)?;
-let evidence = agent
-    .evidence_extractor()
+let evidence = EvidenceExtractor::new(&EMBEDDER)
     .extract(question, &candidates, EvidenceLimits::new(2, 256))?;
 for span in &evidence.spans {
     // "The motor automatically shuts down when its temperature exceeds 85°C."
@@ -301,13 +303,14 @@ on an ESP32-S3 with `just run_evidence`.
 An `EntityResolver` turns an informal reference such as "the standing lamp" or "main
 light" into the ID that your firmware chose for an entity, within a scope such as a
 room. It needs the `entity-resolution` feature, which `turns` enables. The ID type and the
-scope type are yours, for example enums. Create the resolver from the agent with
-`agent.entity_resolver(catalog)`. For other limits, call
-`EntityResolver::with_limits(agent.embedder(), catalog, policy, limits)`.
+scope type are yours, for example enums. Create the resolver with
+`EntityResolver::new(&embedder, catalog, ResolvePolicy::DEFAULT)`. For other limits, call
+`EntityResolver::with_limits(&embedder, catalog, policy, limits)`.
 
 ```rust
-use esp_agent::Agent;
-use esp_agent::entity_resolution::{Entity, EntityCatalog, Resolution, ResolveScope};
+use esp_agent::entity_resolution::{
+    Entity, EntityCatalog, EntityResolver, Resolution, ResolvePolicy, ResolveScope,
+};
 use esp_agent::ranking::Query;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -326,8 +329,7 @@ catalog.insert(
 catalog.insert(Entity::new(Lamp::Ceiling, "ceiling lamp").with_alias("main light").with_scope(Room::Living))?;
 catalog.insert(Entity::new(Lamp::Kitchen, "kitchen lamp").with_alias("main light").with_scope(Room::Kitchen))?;
 
-let agent = Agent::new(USEM);
-let mut resolver = agent.entity_resolver(catalog)?;
+let mut resolver = EntityResolver::new(&EMBEDDER, catalog, ResolvePolicy::DEFAULT)?;
 
 // A unique alias in the scope resolves to its ID.
 let living = ResolveScope::Within(Room::Living);
@@ -361,17 +363,17 @@ of lookups, the policy, and the cache.
 ### Hold a conversation
 
 A `Conversation` dispatches recognized commands to a firmware handler and
-remembers what a follow-up refers to. Create it from the agent and enable
-memory with `agent.conversation_builder()`, as `Conversation::builder` does, or use
-`agent.conversation()` for a conversation without memory. Pass a `TurnHandler` that knows your devices to `Conversation::turn`.
+remembers what a follow-up refers to. Enable memory with
+`Conversation::builder(embedder)`, or use `Conversation::new(embedder)` for a
+conversation without memory. Pass a `TurnHandler` that knows your devices to `Conversation::turn`.
 The conversation can then ask which device you mean, keep the choice, and
 resolve "it" in the next command.
 
 ```rust
-use esp_agent::{Agent, Query};
+use esp_agent::Query;
+use esp_agent::turns::Conversation;
 
-let agent = Agent::new(USEM);
-let mut conversation = agent.conversation_builder().context(2).build();
+let mut conversation = Conversation::builder(EMBEDDER).context(2).build();
 let outcome = conversation.turn(Query::new("Turn on the lamp"), 0.20, &mut home)?;
 ```
 
@@ -647,7 +649,7 @@ mkdir -p model &&
 ```
 
 Use `static USEM: Model = model!("model", encoding = "int8-row");` with
-`Agent::new(USEM)` as shown in [Use it as a library](#use-it-as-a-library),
+`Embedder::new(USEM)` as shown in [Use it as a library](#use-it-as-a-library),
 and enable the `int8` feature of `esp-agent`. Without the encoding the table
 takes four times the flash. The general-purpose and medical models use plain
 `model!("model")`. Check that the resulting image fits the application partition

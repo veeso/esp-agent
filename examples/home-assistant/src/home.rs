@@ -9,7 +9,6 @@ use core::cell::RefCell;
 use core::fmt::Write as _;
 use core::str::FromStr;
 
-use esp_agent::Agent;
 use esp_agent::entity_resolution::{
     Entity, EntityCatalog, EntityResolver, ResolvePolicy, ResolveScope, TargetLookup, TargetMatch,
 };
@@ -158,9 +157,8 @@ pub struct Home {
 
 impl Home {
     /// Creates a home with both lamps off at full brightness, in the living room.
-    pub fn new(agent: &Agent) -> Self {
-        let mut resolver = agent
-            .entity_resolver(lamps())
+    pub fn new(embedder: &Embedder) -> Self {
+        let mut resolver = EntityResolver::new(embedder, lamps(), ResolvePolicy::DEFAULT)
             .expect("two lamps fit the default limits");
         // A lamp the home does not have, such as "attic lamp", still shares "lamp" with ours and
         // scores 0.80 with potion-class models. Only a close description may resolve.

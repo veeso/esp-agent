@@ -256,11 +256,10 @@ ranking configuration errors in `Err`. Use the outcome in `Ok` to respond.
 
 ## Conversation memory
 
-Call `agent.conversation_builder().context(n).build()` to keep up to `n`
+Call `Conversation::builder(embedder).context(n).build()` to keep up to `n`
 choices for a pending question and up to `n` targets from the last successful
-command. `Conversation::builder` is the direct constructor of the builder. The
-default is zero, which is what `agent.conversation()` and `Conversation::new`
-create. With memory set to zero, explicit commands still work.
+command. The default is zero, which is what `Conversation::new(embedder)`
+creates. With memory set to zero, explicit commands still work.
 
 A successful dispatch replaces the remembered targets or clears them if the
 whole list exceeds `n`. A failed dispatch preserves the previous targets.
@@ -564,16 +563,17 @@ reads. It looks device names up in the catalog by ID.
 
 The firmware starts in English and switches to Italian between turns. The conversation
 remembers Luna across the switch, so “Spegnila” acts on device 42, and each
-assertion checks the ID that the callback received. The conversation comes from the agent
-of the firmware:
+assertion checks the ID that the callback received. The conversation is built from the
+embedder of the firmware:
 
 ```rust
-use esp_agent::{Agent, Model, model};
+use esp_agent::turns::Conversation;
+use esp_agent::{Embedder, Model, model};
 
 static MODEL: Model = model!("model", encoding = "int8-row");
-static AGENT: Agent = Agent::new(MODEL);
+static EMBEDDER: Embedder = Embedder::new(MODEL);
 
-let mut conversation = AGENT.conversation_builder().context(1).build();
+let mut conversation = Conversation::builder(EMBEDDER).context(1).build();
 ```
 
 The excerpt continues with the catalog, the handler, and the turns.

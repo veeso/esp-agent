@@ -26,7 +26,7 @@ console, so an example is also the demo that the documentation links to.
 Every interactive example follows the same shape, so a reader who knows one knows them all.
 
 1. Initialize the board with `board::init_serial()` as the first statement of `main`.
-2. Build the components once, before the first prompt, through `Agent`. A setup that cannot
+2. Build the components once, before the first prompt, from the `Embedder`. A setup that cannot
    fail with the example data uses `.expect("<why it fits>")`, such as
    `.expect("route examples fit the default limits")`.
 3. Print a banner that says what the example does and what to type. Do not wait for the
@@ -62,7 +62,7 @@ Output rules:
 
 ## Source layout
 
-- `src/main.rs` holds the I/O: the model and `Agent` statics, the banner, and the loop. It
+- `src/main.rs` holds the I/O: the model and `Embedder` statics, the banner, and the loop. It
   stays short enough to read in one screen or two.
 - The domain data and the setup of the components live in their own module files, named after
   the domain: `faults.rs`, `routes.rs`, `catalog.rs`, `manual.rs`, `home.rs`. These modules
@@ -72,10 +72,10 @@ Output rules:
 - Shared board code belongs in `examples/common`, never copied into an example. Do not
   write your own serial reading, line editing, or output macros.
 - Embed the model with `model!("../common/model", encoding = "int8-row")` into
-  `static USEM: Model`, and create the components from `Agent::new(USEM)`. Examples never
-  construct a layer type directly. Show the factory method of the capability.
-  `semantic-search` may use the direct constructors where it demonstrates the advanced
-  configuration.
+  `static USEM: Model`, pair it with `static EMBEDDER: Embedder = Embedder::new(USEM)`, and
+  create the components with the constructor of the capability, such as
+  `Corpus::with_capacity(EMBEDDER, n)`. An example holds the components it needs for the
+  duration of its loop and never rebuilds a store between requests.
 - Call `esp_bootloader_esp_idf::esp_app_desc!()` and link `esp_backtrace as _`. Keep the
   `generator parameters:` comment of the examples that have one, and check it before changing
   code that depends on the generation options.

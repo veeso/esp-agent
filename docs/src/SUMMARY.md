@@ -13,6 +13,7 @@
 - [Extracting Evidence](evidence.md)
 - [Diagnosing from a Manual](diagnostics.md)
 - [Turns](turns.md)
+- [Building an Agent](building-an-agent.md)
 - [Resolving Entities](entity-resolution.md)
 - [Ranking](ranking.md)
 - [Switching Languages](languages.md)

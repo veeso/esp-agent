@@ -6,24 +6,25 @@
 //!
 //! # Extracting evidence
 //!
-//! [`Agent::evidence_extractor`](crate::Agent::evidence_extractor) creates an
-//! [`EvidenceExtractor`]. Search with the filters, hints, and ranking you need, then pass the
+//! [`EvidenceExtractor::new`] takes a reference to an [`Embedder`](crate::model::Embedder) and
+//! creates an [`EvidenceExtractor`]. Search with the filters, hints, and ranking you need, then pass the
 //! hits and the question to [`EvidenceExtractor::extract`]. Each [`EvidenceSpan`] is a verbatim
 //! slice of one hit with its byte range, its hit, its corpus index, its payload, and its score,
 //! and [`EvidenceLimits`] bound how many spans and bytes come back:
 //!
 //! ```rust,ignore
-//! use esp_agent::Agent;
-//! use esp_agent::evidence::EvidenceLimits;
-//! use esp_agent::Query;
+//! use esp_agent::evidence::{EvidenceExtractor, EvidenceLimits};
+//! use esp_agent::search::Corpus;
+//! use esp_agent::{Embedder, Model, Query, model};
 //!
-//! let agent = Agent::new(USEM);
-//! let mut corpus = agent.corpus();
+//! static USEM: Model = model!("model", encoding = "int8-row");
+//! static EMBEDDER: Embedder = Embedder::new(USEM);
+//!
+//! let mut corpus = Corpus::new(EMBEDDER);
 //! corpus.insert("The motor automatically shuts down when its temperature exceeds 85°C.", ());
 //! let question = "When does the motor shut down?";
 //! let candidates = corpus.search(Query::new(question), 1)?;
-//! let evidence = agent
-//!     .evidence_extractor()
+//! let evidence = EvidenceExtractor::new(&EMBEDDER)
 //!     .extract(question, &candidates, EvidenceLimits::new(2, 256))?;
 //! ```
 //!

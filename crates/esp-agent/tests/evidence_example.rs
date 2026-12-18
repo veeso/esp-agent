@@ -9,21 +9,20 @@ mod output;
 #[path = "../../../examples/evidence/src/routes.rs"]
 mod routes;
 
-use esp_agent::chunker::ChunkConfig;
-use esp_agent::evidence::EvidenceLimits;
+use esp_agent::chunker::{ChunkConfig, Chunker};
+use esp_agent::evidence::{EvidenceExtractor, EvidenceLimits};
 use esp_agent::model::{Model, model};
 use esp_agent::ranking::Query;
-use esp_agent::{Agent, EmbedderConfig};
+use esp_agent::{Embedder, EmbedderConfig};
 
 static USEM: Model = model!("../../examples/common/model", encoding = "int8-row");
 
 /// Returns every line the example prints for `question`, checking its source bytes.
 fn answer(question: &str, limits: EvidenceLimits) -> Vec<String> {
-    let agent = Agent::new(USEM);
-    let corpus = manual::index(&agent);
+    let embedder = Embedder::new(USEM);
+    let corpus = manual::index(&embedder);
     let candidates = corpus.search(Query::new(question), manual::TOP_K).unwrap();
-    let evidence = agent
-        .evidence_extractor()
+    let evidence = EvidenceExtractor::new(&embedder)
         .extract(question, &candidates, limits)
         .unwrap();
     for span in &evidence.spans {
@@ -98,18 +97,20 @@ fn banner_prompts_return_their_evidence_with_valid_source_bytes() {
 #[test]
 fn a_budget_that_splits_a_procedure_does_not_index_its_fragments() {
     let budget = 19;
-    let normal = Agent::new(USEM);
+    let normal = Embedder::new(USEM);
     let procedure = manual::TEXT.split("\n\n").nth(4).unwrap();
-    let split = normal
-        .chunker(ChunkConfig::Recursive {
+    let split = Chunker::new(
+        &normal,
+        ChunkConfig::Recursive {
             min_tokens: 0,
             max_tokens: budget,
             overlap_tokens: 0,
             separators: &["\n\n", "\n", ". "],
-        })
-        .unwrap()
-        .split(1, procedure)
-        .unwrap();
+        },
+    )
+    .unwrap()
+    .split(1, procedure)
+    .unwrap();
     assert!(split.iter().any(|part| {
         part.text
             .trim_start()
@@ -118,7 +119,7 @@ fn a_budget_that_splits_a_procedure_does_not_index_its_fragments() {
 
     let mut config = EmbedderConfig::default();
     config.max_length = budget;
-    let constrained = Agent::with_config(USEM, config);
+    let constrained = Embedder::with_config(USEM, config);
     let corpus = manual::index(&constrained);
     let hits = corpus
         .search(
@@ -169,7 +170,7 @@ fn truncated_abstention_prints_omissions_and_no_evidence() {
 
 #[test]
 fn banner_questions_reach_the_manual_and_actions_do_not() {
-    let router = routes::route_classifier(&Agent::new(USEM)).unwrap();
+    let router = routes::route_classifier(&Embedder::new(USEM)).unwrap();
     assert!(routes::is_device_action(&router, "Turn off the pump"));
     for question in [
         "At what motor temperature does the pump stop?",
@@ -184,7 +185,7 @@ fn banner_questions_reach_the_manual_and_actions_do_not() {
 
 #[test]
 fn firmware_update_question_reaches_the_manual_but_command_does_not() {
-    let router = routes::route_classifier(&Agent::new(USEM)).unwrap();
+    let router = routes::route_classifier(&Embedder::new(USEM)).unwrap();
     let question = "Can I update the firmware while the pump is running?";
     assert!(!routes::is_device_action(&router, question));
     assert!(!routes::is_device_action(

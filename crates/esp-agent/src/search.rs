@@ -8,16 +8,17 @@
 //!
 //! A [`Corpus`] pairs an [`Embedder`](crate::model::Embedder) with an [`Index`]. It embeds its
 //! texts and its queries with that one embedder, so the model is supplied once.
-//! [`Agent::corpus`](crate::Agent::corpus) creates it, as do the direct constructors
-//! [`Corpus::new`] and [`Corpus::with_capacity`]:
+//! [`Corpus::new`] creates it, and [`Corpus::with_capacity`] reserves space for a known number
+//! of texts:
 //!
 //! ```rust,ignore
-//! use esp_agent::{Agent, Model, Query, model};
+//! use esp_agent::search::Corpus;
+//! use esp_agent::{Embedder, Model, Query, model};
 //!
 //! static USEM: Model = model!("model", encoding = "int8-row");
+//! static EMBEDDER: Embedder = Embedder::new(USEM);
 //!
-//! let agent = Agent::new(USEM);
-//! let mut corpus = agent.corpus();
+//! let mut corpus = Corpus::new(EMBEDDER);
 //! corpus.insert("The thermostat lowers the heating to 17 degrees at night.", 1);
 //! corpus.insert("A watchdog reset in the log means the main task stopped responding.", 2);
 //! let best = corpus.search(Query::new("What does a watchdog reset mean?"), 1).expect("a semantic search cannot fail");
@@ -43,7 +44,7 @@
 //!     error: u16,
 //! }
 //!
-//! let mut manuals = agent.corpus();
+//! let mut manuals = Corpus::new(EMBEDDER);
 //! manuals.insert("Press Reset.", Manual { revision: 1, error: 7 });
 //! manuals.insert("Hold Reset.", Manual { revision: 2, error: 7 });
 //! manuals.insert("Check the cable.", Manual { revision: 2, error: 9 });
@@ -94,10 +95,10 @@
 //! that kept it. Semantic ranking stays the default.
 //!
 //! ```rust,ignore
-//! use esp_agent::search::LexicalConfig;
+//! use esp_agent::search::{Corpus, LexicalConfig};
 //! use esp_agent::{Query, Ranking};
 //!
-//! let mut corpus = agent.corpus().with_lexical_index(LexicalConfig::default());
+//! let mut corpus = Corpus::new(EMBEDDER).with_lexical_index(LexicalConfig::default());
 //! corpus.insert("Error E42: motor overheating", 42_u16);
 //! corpus.insert("Error E43: water overheating", 43_u16);
 //!

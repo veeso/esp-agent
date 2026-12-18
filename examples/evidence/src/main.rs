@@ -7,8 +7,9 @@ mod answer;
 mod manual;
 mod routes;
 
+use esp_agent::evidence::EvidenceExtractor;
 use esp_agent::ranking::Query;
-use esp_agent::{Agent, Model, model};
+use esp_agent::{Embedder, Model, model};
 use esp_backtrace as _;
 use esp_hal::main;
 use example_common::board::{self, PROMPT};
@@ -18,14 +19,15 @@ use example_common::{print, println};
 esp_bootloader_esp_idf::esp_app_desc!();
 
 static USEM: Model = model!("../common/model", encoding = "int8-row");
-static AGENT: Agent = Agent::new(USEM);
+static EMBEDDER: Embedder = Embedder::new(USEM);
 
 #[main]
 fn main() -> ! {
     let mut input = board::init_serial();
-    let corpus = manual::index(&AGENT);
-    let extractor = AGENT.evidence_extractor();
-    let router = routes::route_classifier(&AGENT).expect("route examples fit the default limits");
+    let corpus = manual::index(&EMBEDDER);
+    let extractor = EvidenceExtractor::new(&EMBEDDER);
+    let router =
+        routes::route_classifier(&EMBEDDER).expect("route examples fit the default limits");
 
     println!(
         "Indexed {count} passages of the PX-200 pump controller manual.",

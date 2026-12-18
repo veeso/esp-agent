@@ -10,8 +10,7 @@
 use alloc::vec::Vec;
 use core::fmt::Display;
 
-use esp_agent::Agent;
-use esp_agent::model::{Model, Scratch};
+use esp_agent::model::{Embedder, Model, Scratch};
 use esp_agent::ranking::Query;
 use esp_agent::search::{Corpus, Hit, LexicalScratch};
 use esp_backtrace as _;
@@ -68,8 +67,8 @@ fn main() -> ! {
     };
     // ANCHOR_END: partition_load
 
-    // Building the agent copies nothing: the model stays in flash.
-    let agent = Agent::new(model);
+    // Building the embedder copies nothing: the model stays in flash.
+    let embedder = Embedder::new(model);
     info!(
         "model ready: {vocab_size} tokens x {dim} dims, {encoding} table in flash",
         vocab_size = model.vocab_size(),
@@ -77,7 +76,7 @@ fn main() -> ! {
         encoding = model.encoding()
     );
 
-    let mut corpus = Corpus::with_capacity(*agent.embedder(), CORPUS.len());
+    let mut corpus = Corpus::with_capacity(embedder, CORPUS.len());
     corpus.extend(CORPUS.map(|text| (text, ())));
     info!("indexed {count} sentences", count = CORPUS.len());
 
