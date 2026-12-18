@@ -2,8 +2,8 @@
 
 use alloc::vec::Vec;
 
-use esp_agent::Agent;
-use esp_agent::chunker::{ChunkConfig, Metadata, Section};
+use esp_agent::Embedder;
+use esp_agent::chunker::{ChunkConfig, Chunker, Metadata, Section};
 use esp_agent::evidence::EvidenceLimits;
 use esp_agent::search::Corpus;
 
@@ -38,7 +38,7 @@ pub const LIMITS: EvidenceLimits = EvidenceLimits::new(1, 256);
 /// Indexes a paragraph only when it fits in a single passage, preserving its procedure context.
 ///
 /// The payload of each passage is its `Metadata`, which leads a span back to the manual.
-pub fn index(agent: &Agent) -> Corpus<Metadata<'static>> {
+pub fn index(embedder: &Embedder) -> Corpus<Metadata<'static>> {
     let mut sections = Vec::new();
     let mut start = 0;
     for tag in SECTIONS {
@@ -53,17 +53,19 @@ pub fn index(agent: &Agent) -> Corpus<Metadata<'static>> {
     }
 
     // ANCHOR: chunk
-    let chunker = agent
-        .chunker(ChunkConfig::Recursive {
+    let chunker = Chunker::new(
+        embedder,
+        ChunkConfig::Recursive {
             min_tokens: 0,
-            max_tokens: 64.min(agent.embedder().config().max_length),
+            max_tokens: 64.min(embedder.config().max_length),
             overlap_tokens: 0,
             separators: &["\n\n", "\n", ". "],
-        })
-        .expect("the passage budget fits the embedder");
+        },
+    )
+    .expect("the passage budget fits the embedder");
     // ANCHOR_END: chunk
     // ANCHOR: index
-    let mut corpus = agent.corpus();
+    let mut corpus = Corpus::new(*embedder);
     for passage in chunker
         .split_sections(1, TEXT, &sections)
         .expect("the sections partition the manual")

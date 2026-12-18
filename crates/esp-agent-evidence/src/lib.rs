@@ -59,8 +59,9 @@
 //! [`Evidence::is_truncated`] is `true` when a limit left candidates, sentences, or spans out,
 //! and [`Evidence::omitted`] counts what it left out. [`EvidenceLimits`] bound the output and
 //! never cut a span. [`ExtractorLimits`] bound the work of one call, so its temporary memory
-//! does not depend on the output limits. With the `esp-agent` facade, `agent.evidence_extractor()`
-//! creates the extractor and [`EvidenceExtractor::with_settings`] sets the policy and the limits.
+//! does not depend on the output limits. [`EvidenceExtractor::new`] creates the extractor
+//! from an [`Embedder`](esp_agent_model::Embedder), and [`EvidenceExtractor::with_settings`] sets the
+//! policy and the limits.
 
 #![no_std]
 

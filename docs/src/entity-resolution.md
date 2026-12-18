@@ -37,15 +37,15 @@ light”.
 ```
 
 With `USEM` set to the [model embedded in your firmware](models.md), create
-the resolver through `Agent`:
+the resolver from an `Embedder`:
 
 ```rust
-use esp_agent::Agent;
-use esp_agent::entity_resolution::{Resolution, ResolveScope};
+use esp_agent::Embedder;
+use esp_agent::entity_resolution::{EntityResolver, Resolution, ResolvePolicy, ResolveScope};
 use esp_agent::ranking::Query;
 
-let agent = Agent::new(USEM);
-let mut resolver = agent.entity_resolver(home()).unwrap();
+let embedder = Embedder::new(USEM);
+let mut resolver = EntityResolver::new(&embedder, home(), ResolvePolicy::DEFAULT).unwrap();
 let living = ResolveScope::Within(Room::Living);
 assert_eq!(
     resolver.resolve(Query::new("the standing lamp"), living).unwrap(),
@@ -55,7 +55,7 @@ assert_eq!(
 
 The resolver owns the catalog and embeds the name, each alias, and the
 description of every entity once, so a lookup embeds only the query. For other
-limits, call `EntityResolver::with_limits(agent.embedder(), catalog, policy, limits)`.
+limits, call `EntityResolver::with_limits(&embedder, catalog, policy, limits)`.
 `ResolverLimits` bound the entities (32 by default) and the cached prototype
 vectors (128 by default), and a catalog over a limit is a `ResolverError`.
 

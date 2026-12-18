@@ -30,13 +30,13 @@ and score.
 {{#include ../../examples/classification/src/faults.rs:faults}}
 ```
 
-The firmware keeps an `Agent` over its embedded model (`USEM`) in a `static`.
+The firmware keeps an `Embedder` over its embedded model (`USEM`) in a `static`.
 
 ```rust
 {{#include ../../examples/classification/src/main.rs:agent}}
 ```
 
-At startup, it passes the agent to the `faults` module to build the classifier.
+At startup, it passes the embedder to the `faults` module to build the classifier.
 
 ```rust
 {{#include ../../examples/classification/src/main.rs:classifier_setup}}
@@ -84,13 +84,13 @@ firmware applies.
 {{#include ../../examples/matcher/src/routes.rs:routes}}
 ```
 
-The firmware keeps an `Agent` over its embedded model (`USEM`) in a `static`.
+The firmware keeps an `Embedder` over its embedded model (`USEM`) in a `static`.
 
 ```rust
 {{#include ../../examples/matcher/src/main.rs:agent}}
 ```
 
-At startup, it passes the agent to the `routes` module to build the classifier.
+At startup, it passes the embedder to the `routes` module to build the classifier.
 
 ```rust
 {{#include ../../examples/matcher/src/main.rs:classifier_setup}}
@@ -141,8 +141,11 @@ first `add_examples`: a classifier that already holds examples returns
 `ClassifierError::LateLexicalIndex`.
 
 ```rust
+use esp_agent::classifier::SemanticClassifier;
 use esp_agent::ranking::{LexicalConfig, Query, Ranking};
-use esp_agent::Agent;
+use esp_agent::{Embedder, Model, model};
+
+static USEM: Model = model!("model", encoding = "int8-row");
 
 {{#include ../../crates/esp-agent/tests/classifier.rs:classify_hybrid}}
 ```
@@ -293,10 +296,9 @@ refuses a vector that cannot be compared:
 
 ## Limits and memory
 
-`ClassifierLimits` bound a classifier. `agent.classifier()` uses the default of 16
-labels and 64 examples in total. `SemanticClassifier::with_limits` takes
-`agent.embedder()` and your own limits, and `SemanticClassifier::new` is the
-direct constructor with the default limits:
+`ClassifierLimits` bound a classifier. `SemanticClassifier::new(&embedder)` uses the
+default of 16 labels and 64 examples in total. `SemanticClassifier::with_limits` takes
+`&embedder` and your own limits:
 
 | Error             | Cause                                                  |
 | ----------------- | ------------------------------------------------------ |

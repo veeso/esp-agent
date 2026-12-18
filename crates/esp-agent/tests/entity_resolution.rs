@@ -5,15 +5,16 @@
 mod catalog;
 
 use catalog::{Lamp, Room, home, scoped_reference};
-use esp_agent::Agent;
-use esp_agent::entity_resolution::{Entity, EntityResolver, Resolution, ResolveScope};
-use esp_agent::model::{Model, model};
+use esp_agent::entity_resolution::{
+    Entity, EntityResolver, Resolution, ResolvePolicy, ResolveScope,
+};
+use esp_agent::model::{Embedder, Model, model};
 use esp_agent::ranking::Query;
 
 static USEM: Model = model!("../../examples/common/model", encoding = "int8-row");
 
 fn resolver() -> EntityResolver<Lamp, Room> {
-    Agent::new(USEM).entity_resolver(home()).unwrap()
+    EntityResolver::new(&Embedder::new(USEM), home(), ResolvePolicy::DEFAULT).unwrap()
 }
 
 #[test]
@@ -136,7 +137,7 @@ fn serial_queries_can_narrow_the_scope_for_one_lookup() {
 #[test]
 fn an_excluded_exact_selector_does_not_dispatch_to_a_similar_lamp() {
     use esp_agent::entity_resolution::{EntityCatalog, UnresolvedReason};
-    use esp_agent::turns::{TurnCommands, TurnOutcome};
+    use esp_agent::turns::{Conversation, TurnCommands, TurnOutcome};
 
     #[derive(Clone, Copy, PartialEq, Eq, TurnCommands)]
     enum Action {
@@ -144,7 +145,7 @@ fn an_excluded_exact_selector_does_not_dispatch_to_a_similar_lamp() {
         On,
     }
 
-    let agent = Agent::new(USEM);
+    let embedder = Embedder::new(USEM);
     let mut catalog = EntityCatalog::new();
     catalog
         .insert(
@@ -164,9 +165,9 @@ fn an_excluded_exact_selector_does_not_dispatch_to_a_similar_lamp() {
     catalog
         .insert_group(["both lamps"], [Lamp::Couch, Lamp::Kitchen])
         .unwrap();
-    let mut resolver = agent.entity_resolver(catalog).unwrap();
+    let mut resolver = EntityResolver::new(&embedder, catalog, ResolvePolicy::DEFAULT).unwrap();
     resolver.set_scope(ResolveScope::Within(Room::Living));
-    let mut conversation = agent.conversation_builder().build();
+    let mut conversation = Conversation::new(embedder);
     let mut handler = Action::handler(&resolver, |_, ids: &[Lamp]| {
         Ok::<_, core::convert::Infallible>(ids.to_vec())
     });
@@ -246,7 +247,7 @@ fn ranked_turn_binds_the_longer_exact_alias() {
     use std::convert::Infallible;
 
     use esp_agent::entity_resolution::EntityCatalog;
-    use esp_agent::turns::{TurnCommands, TurnOutcome};
+    use esp_agent::turns::{Conversation, TurnCommands, TurnOutcome};
 
     #[derive(Clone, Copy, PartialEq, Eq, TurnCommands)]
     enum Action {
@@ -254,7 +255,7 @@ fn ranked_turn_binds_the_longer_exact_alias() {
         On,
     }
 
-    let agent = Agent::new(USEM);
+    let embedder = Embedder::new(USEM);
     let mut catalog = EntityCatalog::<Lamp, Room>::new();
     catalog
         .insert(Entity::new(Lamp::Couch, "light").with_scope(Room::Living))
@@ -266,11 +267,11 @@ fn ranked_turn_binds_the_longer_exact_alias() {
                 .with_description("lamp near the couch"),
         )
         .unwrap();
-    let mut resolver = agent.entity_resolver(catalog).unwrap();
+    let mut resolver = EntityResolver::new(&embedder, catalog, ResolvePolicy::DEFAULT).unwrap();
     let mut handler = Action::handler(&resolver, |_, ids: &[Lamp]| {
         Ok::<_, Infallible>(ids.to_vec())
     });
-    let mut conversation = agent.conversation_builder().build();
+    let mut conversation = Conversation::new(embedder);
     for line in ["turn on main light", "please turn on main light"] {
         assert_eq!(
             conversation

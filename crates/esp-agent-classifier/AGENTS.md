@@ -21,7 +21,7 @@ ranking with a policy.
 - Vector and BM25 indexes, rankings, and fusion: `esp-agent-ranking`.
 - Stored-text search: `esp-agent-retrieval`.
 - Conversation turns, catalogs, vocabularies, and spelling: `esp-agent-turns`.
-- Re-exports, the `Agent` factory, and the crate-level guide of the whole stack: `esp-agent`.
+- Re-exports and the crate-level guide of the whole stack: `esp-agent`.
 
 ## Dependencies
 

@@ -1,14 +1,9 @@
 //! Checks that the facade's items are the layer crates' items, and that search and
 //! conversation work side by side with their own payload and action types.
 
-use core::fmt::Debug;
-
-use esp_agent::Agent;
 use esp_agent::chunker::{ChunkConfig, ChunkError, Chunker};
 use esp_agent::classifier::SemanticClassifier;
-use esp_agent::entity_resolution::{
-    Entity, EntityCatalog, EntityResolver, ResolvePolicy, ResolveScope, TargetCatalog,
-};
+use esp_agent::entity_resolution::TargetCatalog;
 use esp_agent::model::{Embedder, EmbedderConfig, Model, model};
 use esp_agent::ranking::{Query, Ranking};
 use esp_agent::search::Corpus;
@@ -56,11 +51,6 @@ fn recursive(max_tokens: usize) -> ChunkConfig<'static> {
     }
 }
 
-/// Asserts that two values have one concrete type and the same state.
-fn assert_same<T: Debug>(factory: &T, direct: &T) {
-    assert_eq!(format!("{factory:?}"), format!("{direct:?}"));
-}
-
 /// Compiles only when the facade's types are the layer crates' types.
 fn takes(
     _: &esp_agent_turns::Conversation<Action, TargetId>,
@@ -73,13 +63,13 @@ fn takes(
 
 #[test]
 fn facade_types_are_layer_types() {
-    let agent = Agent::new(TINY);
+    let embedder = Embedder::new(TINY);
     takes(
-        &agent.conversation(),
-        &agent.corpus(),
-        agent.model(),
-        &agent.classifier(),
-        &agent.chunker(recursive(8)).unwrap(),
+        &Conversation::new(embedder),
+        &Corpus::new(embedder),
+        embedder.model(),
+        &SemanticClassifier::new(&embedder),
+        &Chunker::new(&embedder, recursive(8)).unwrap(),
     );
 }
 
@@ -102,69 +92,26 @@ fn corpus_and_conversation_use_different_types() {
 }
 
 #[test]
-fn factory_and_direct_construction_agree() {
+fn chunker_respects_the_configured_embedder_limit() {
     let mut config = EmbedderConfig::default();
     config.max_length = 8;
-    config.normalize = false;
-    let embedder = Embedder::with_config(TINY, config);
-    let agent = Agent::with_config(TINY, config);
-
-    assert_same(&agent.corpus::<u32>(), &Corpus::new(embedder));
-    assert_same(
-        &agent.classifier::<u8>(),
-        &SemanticClassifier::new(&embedder),
-    );
-    assert_same(
-        &agent.conversation::<Action, TargetId>(),
-        &Conversation::new(embedder),
-    );
-    assert_same(
-        &agent
-            .conversation_builder()
-            .context(4)
-            .build::<Action, TargetId>(),
-        &Conversation::builder(embedder).context(4).build(),
-    );
-    assert_same(
-        &agent.chunker(recursive(8)).unwrap(),
-        &Chunker::new(&embedder, recursive(8)).unwrap(),
-    );
-    // The limit comes from the settings of the agent, and the factory keeps the validation.
+    let e = Embedder::with_config(TINY, config);
+    assert!(Chunker::new(&e, recursive(8)).is_ok());
     assert_eq!(
-        agent.chunker(recursive(9)).unwrap_err(),
+        Chunker::new(&e, recursive(9)).unwrap_err(),
         ChunkError::MaxAboveEmbedderLimit
     );
-
-    let lamps = || {
-        let mut catalog = EntityCatalog::<u8, ()>::new();
-        catalog
-            .insert(Entity::new(1, "desk").with_description("hello"))
-            .unwrap();
-        catalog
-            .insert(Entity::new(2, "floor").with_description("world"))
-            .unwrap();
-        catalog
-    };
-    let factory = agent.entity_resolver(lamps()).unwrap();
-    let direct = EntityResolver::new(&embedder, lamps(), ResolvePolicy::DEFAULT).unwrap();
-    assert_same(&factory, &direct);
-    for text in ["hello", "world", "fox", "desk"] {
-        assert_eq!(
-            factory.resolve(Query::new(text), ResolveScope::Global),
-            direct.resolve(Query::new(text), ResolveScope::Global)
-        );
-    }
 }
 
 #[test]
-fn classifiers_outlive_their_agent_and_choose_their_label_type() {
+fn classifiers_own_their_embedder_and_choose_their_label_type() {
     fn greetings() -> SemanticClassifier<&'static str> {
-        let agent = Agent::new(TINY);
-        let mut classifier = agent.classifier();
+        let embedder = Embedder::new(TINY);
+        let mut classifier = SemanticClassifier::new(&embedder);
         classifier.add_examples("greeting", &["hello"]).unwrap();
         classifier
     }
-    let mut codes = Agent::new(TINY).classifier::<u8>();
+    let mut codes = SemanticClassifier::<u8>::new(&Embedder::new(TINY));
     codes.add_examples(7, &["world"]).unwrap();
 
     let greeting = greetings().classify(Query::new("hello"), 1).unwrap();
@@ -174,10 +121,10 @@ fn classifiers_outlive_their_agent_and_choose_their_label_type() {
 }
 
 #[test]
-fn classifiers_of_one_agent_keep_their_own_labels() {
-    let agent = Agent::new(TINY);
-    let mut first = agent.classifier::<u8>();
-    let mut second = agent.classifier::<u8>();
+fn classifiers_of_one_embedder_keep_their_own_labels() {
+    let embedder = Embedder::new(TINY);
+    let mut first = SemanticClassifier::<u8>::new(&embedder);
+    let mut second = SemanticClassifier::<u8>::new(&embedder);
     first.add_examples(1, &["hello"]).unwrap();
     second.add_examples(2, &["hello"]).unwrap();
 
@@ -190,10 +137,10 @@ fn classifiers_of_one_agent_keep_their_own_labels() {
 }
 
 #[test]
-fn conversations_of_one_agent_keep_their_own_memory() {
-    let agent = Agent::new(TINY);
-    let mut first = agent.conversation_builder().context(2).build();
-    let mut second = agent.conversation_builder().context(2).build();
+fn conversations_of_one_embedder_keep_their_own_memory() {
+    let embedder = Embedder::new(TINY);
+    let mut first = Conversation::builder(embedder).context(2).build();
+    let mut second = Conversation::builder(embedder).context(2).build();
     let executed = TurnOutcome::Executed((Action::TurnOn, vec![1]));
 
     assert_eq!(say(&mut first, "turn on desk lamp"), executed);
@@ -203,14 +150,29 @@ fn conversations_of_one_agent_keep_their_own_memory() {
 
 #[test]
 fn corpus_hits_stay_borrowed_during_a_turn() {
-    let agent = Agent::new(TINY);
-    let mut corpus = agent.corpus();
-    corpus.insert("hello", 42_u16);
-    let mut conversation = agent.conversation();
+    let model = TINY;
+    // ANCHOR: assistant_setup
+    struct Assistant {
+        corpus: Corpus<u16>,
+        conversation: Conversation<Action, TargetId>,
+    }
 
-    let hits = corpus.search(Query::new("hello"), 1).unwrap();
-    let outcome = say(&mut conversation, "turn on desk lamp");
-
+    let embedder = Embedder::new(model);
+    let mut assistant = Assistant {
+        corpus: Corpus::new(embedder),
+        conversation: Conversation::new(embedder),
+    };
+    assistant.corpus.insert("hello", 42);
+    // ANCHOR_END: assistant_setup
+    let hits = assistant.corpus.search(Query::new("hello"), 1).unwrap();
+    let outcome = say(&mut assistant.conversation, "turn on desk lamp");
     assert_eq!(outcome, TurnOutcome::Executed((Action::TurnOn, vec![1])));
+    assert_eq!((hits[0].text, *hits[0].payload), ("hello", 42));
+
+    // ANCHOR: assistant_restart
+    assistant.conversation = Conversation::new(embedder);
+    let hits = assistant.corpus.search(Query::new("hello"), 1).unwrap();
+    // ANCHOR_END: assistant_restart
+    assert_eq!(hits.len(), 1);
     assert_eq!((hits[0].text, *hits[0].payload), ("hello", 42));
 }

@@ -91,19 +91,19 @@ The µSEM models need that encoding and the `int8` feature of the crate:
 table takes four times the flash. The general-purpose and medical models use
 plain `model!("model")`.
 
-Create an `Agent` from the model and embed text with it. You can call `model!`
-multiple times with different directories and create an `Agent` for each model.
+Create an `Embedder` from the model and embed text with it. You can call `model!`
+multiple times with different directories and create an `Embedder` for each model.
 
 ```rust
-use esp_agent::Agent;
+use esp_agent::Embedder;
 
-let agent = Agent::new(USEM);
-let vector = agent.embed("Replace the pump bearing when vibration rises above 7 millimeters per second.");
+let embedder = Embedder::new(USEM);
+let vector = embedder.embed("Replace the pump bearing when vibration rises above 7 millimeters per second.");
 ```
 
-`agent.embedder()` gives access to the scratch buffers, the tokenizer, and the
-pooling of the embedder. The same agent creates the corpora, classifiers, and
-conversations of the firmware. See [Creating components](crates.md#creating-components).
+The embedder gives access to the scratch buffers, the tokenizer, and the pooling.
+The corpora, classifiers, and conversations of the firmware each take it as their
+constructor argument. See [Building an agent](building-an-agent.md).
 
 ## What the build checks
 
@@ -119,7 +119,7 @@ or keep the model in its own partition as [this guide](partitions.md) shows.
 Potion 4M alone occupies 14.85 MiB, so check the partition size even on a board
 with 16 MiB of flash. Rebuild the embeddings in your store when you switch
 models. A `Corpus` embeds its texts and its queries with one `Embedder`, so create a
-new corpus from an agent of the model you switch to.
+new corpus from an embedder of the model you switch to.
 
 [potion-2m]: https://huggingface.co/minishlab/potion-base-2M
 [pubmedbert-2m]: https://huggingface.co/NeuML/pubmedbert-base-embeddings-2M

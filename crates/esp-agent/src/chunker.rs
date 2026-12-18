@@ -9,22 +9,24 @@
 //! A [`Chunker`] cuts a document into [`Passage`]s that fit a token budget. Each passage is an
 //! exact slice of the source, with its document ID, its position, its byte range, and an
 //! optional section tag, all in its [`Metadata`]. Tokens are counted on the original slice
-//! with the tokenizer of the embedder of the agent, unknown words included.
-//! [`Agent::chunker`](crate::Agent::chunker) creates the chunker and validates the configuration,
-//! as the direct constructor [`Chunker::new`] does:
+//! with the tokenizer of the embedder, unknown words included.
+//! [`Chunker::new`] takes a reference to the embedder, copies it, and validates the
+//! configuration:
 //!
 //! ```rust,ignore
-//! use esp_agent::Agent;
-//! use esp_agent::chunker::ChunkConfig;
+//! use esp_agent::chunker::{ChunkConfig, Chunker};
+//! use esp_agent::{Embedder, Model, model};
 //!
-//! let agent = Agent::new(USEM);
+//! static USEM: Model = model!("model", encoding = "int8-row");
+//! static EMBEDDER: Embedder = Embedder::new(USEM);
+//!
 //! let config = ChunkConfig::Recursive {
 //!     min_tokens: 16,
 //!     max_tokens: 96,
 //!     overlap_tokens: 8,
 //!     separators: &["\n\n", "\n", " "],
 //! };
-//! let chunker = agent.chunker(config)?;
+//! let chunker = Chunker::new(&EMBEDDER, config)?;
 //! let text = "Device log\nTemperature sensor connected.\n";
 //! for passage in chunker.split(1, text)? {
 //!     assert_eq!(passage.text, &text[passage.metadata.range]);

@@ -1,7 +1,7 @@
 //! Example phrases for routing requests to diagnostics, manuals, or device control.
 
 // ANCHOR: routes
-use esp_agent::Agent;
+use esp_agent::Embedder;
 use esp_agent::classifier::{ClassifierError, MatchPolicy, SemanticClassifier};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,9 +14,9 @@ pub(crate) enum Route {
 pub(crate) const POLICY: MatchPolicy = MatchPolicy::DEFAULT;
 
 pub(crate) fn route_classifier(
-    agent: &Agent,
+    embedder: &Embedder,
 ) -> Result<SemanticClassifier<Route>, ClassifierError> {
-    let mut classifier = agent.classifier();
+    let mut classifier = SemanticClassifier::new(embedder);
     classifier.add_examples(
         Route::Diagnostics,
         &["run a self test", "check the error log"],

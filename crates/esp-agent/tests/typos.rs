@@ -8,7 +8,6 @@ mod console;
 #[path = "../../../examples/home-assistant/src/home.rs"]
 mod home;
 
-use esp_agent::Agent;
 use esp_agent::entity_resolution::TargetCatalog;
 use esp_agent::model::{Embedder, Model, model};
 use esp_agent::ranking::{LexicalConfig, Query, Ranking};
@@ -29,10 +28,9 @@ type Reaction = (Option<String>, [Option<(bool, u8)>; 2]);
 
 /// Says `lines` in a new conversation and returns the reaction to the last one.
 fn react(lines: &[&str]) -> Reaction {
-    let mut conversation = Conversation::builder(Embedder::new(USEM))
-        .context(2)
-        .build();
-    let mut home = home::Home::new(&Agent::new(USEM));
+    let embedder = Embedder::new(USEM);
+    let mut conversation = Conversation::builder(embedder).context(2).build();
+    let mut home = home::Home::new(&embedder);
     let mut reply = None;
     for line in lines {
         let line = console::SubmittedLine::Complete((*line).into());

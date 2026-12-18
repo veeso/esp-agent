@@ -9,7 +9,7 @@ Ranking is behind the `ranking` [feature flag](crates.md#feature-flags) of
 `esp-agent`. The `search`, `classifier`, and `turns` features enable it, so a
 firmware that uses any of them already has the `esp_agent::ranking` module.
 `Query` and `Ranking` are also exported at the crate root. The module has no
-factory method on the `Agent`, because it holds only the types that the
+constructor of its own, because it holds only the types that the
 components and the queries use.
 Enable `int8` for the µSEM model used below.
 
@@ -26,10 +26,11 @@ stored text for a `Corpus`, the label of a classifier, and a
 `CommandCandidate` for a turn.
 
 ```rust
-use esp_agent::{Agent, Model, Query, Ranking, model};
+use esp_agent::search::Corpus;
+use esp_agent::{Embedder, Model, Query, Ranking, model};
 
 static USEM: Model = model!("model", encoding = "int8-row");
-let agent = Agent::new(USEM);
+let embedder = Embedder::new(USEM);
 {{#include ../../crates/esp-agent/tests/default_model.rs:hybrid_lookup}}
 ```
 

@@ -42,11 +42,10 @@ command reference.
 {{#include ../../examples/chunker/src/manual.rs:payload}}
 ```
 
-`agent.chunker(config)` takes a `ChunkConfig` and validates it against the settings of
-the agent, as the direct constructor `Chunker::new` does with an embedder.
-`split_sections` returns the passages, and each one is inserted with its payload.
-The passages borrow only the manual and the tags, so inserting them does not
-conflict with using the agent or the store.
+`Chunker::new(&embedder, config)` takes a `ChunkConfig` and validates it against the
+settings of the embedder. `split_sections` returns the passages, and each one is inserted
+with its payload. The passages borrow only the manual and the tags, so inserting them does
+not conflict with using the embedder or the store.
 
 ```rust
 {{#include ../../examples/chunker/src/manual.rs:split_and_index}}

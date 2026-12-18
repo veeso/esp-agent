@@ -5,7 +5,6 @@
 
 use std::fmt::Write as _;
 
-use esp_agent::Agent;
 use esp_agent::model::{Embedder, Model, Scratch};
 use esp_agent::ranking::{Query, Ranking};
 use esp_agent::search::{Corpus, FusionConfig, LexicalConfig, LexicalScratch, SearchStrategy};
@@ -142,10 +141,9 @@ pub fn run_turns(model: Model) -> Vec<CaseResult> {
     TURN_CASES
         .iter()
         .map(|case| {
-            let mut conversation = Conversation::builder(Embedder::new(model))
-                .context(2)
-                .build();
-            let mut home = Home::new(&Agent::new(model));
+            let embedder = Embedder::new(model);
+            let mut conversation = Conversation::builder(embedder).context(2).build();
+            let mut home = Home::new(&embedder);
             let mut last = None;
             for line in case.lines {
                 last = home.respond(&mut conversation, &SubmittedLine::Complete((*line).into()));

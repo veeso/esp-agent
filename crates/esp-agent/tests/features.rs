@@ -13,12 +13,11 @@ pub use esp_agent::model::{
     cosine_similarity, model, normalize,
 };
 pub fn embed(model: Model, text: &str) -> Vec<f32> { Embedder::new(model).embed(text) }
-pub use esp_agent::{Agent, EmbedderConfig as RootConfig, Model as RootModel};
-pub const fn agent(model: RootModel) -> Agent { Agent::new(model) }
-pub const fn custom(model: RootModel, config: RootConfig) -> Agent { Agent::with_config(model, config) }
-pub fn agent_traits(agent: Agent) -> impl Copy + core::fmt::Debug { agent }
-pub fn agent_embed(agent: &Agent, text: &str) -> Vec<f32> { agent.embed(text) }
-pub fn agent_similarity(agent: &Agent, a: &str, b: &str) -> f32 { agent.similarity(a, b) }
+pub use esp_agent::{Embedder as RootEmbedder, EmbedderConfig as RootConfig, Model as RootModel};
+pub const fn custom(model: RootModel, config: RootConfig) -> Embedder {
+    RootEmbedder::with_config(model, config)
+}
+pub fn similarity(e: &RootEmbedder, a: &str, b: &str) -> f32 { e.similarity(a, b) }
 "#;
 
 const RANKING: &str = r#"
@@ -31,7 +30,6 @@ const SEARCH: &str = r#"
 pub use esp_agent::search::{Corpus, Hit, Index, TextHit};
 pub fn store(model: Model) -> Corpus<u32> { Corpus::new(Embedder::new(model)) }
 pub fn best(corpus: &Corpus<u32>, query: &str) -> usize { corpus.search(esp_agent::ranking::Query::new(query), 1).unwrap().len() }
-pub fn factory_corpus(agent: &Agent) -> Corpus<u32> { agent.corpus() }
 "#;
 
 const TURNS: &str = r#"
@@ -43,8 +41,9 @@ pub use esp_agent::turns::{
 #[derive(Clone, Debug, PartialEq, Eq, TurnCommands)]
 pub enum Action { #[command("turn on {target}")] TurnOn }
 pub fn conversation(model: Model) -> Conversation<Action, u8> { Conversation::new(Embedder::new(model)) }
-pub fn factory_conversation(agent: &Agent) -> Conversation<Action, u8> { agent.conversation() }
-pub fn factory_memory(agent: &Agent) -> Conversation<Action, u8> { agent.conversation_builder().context(4).build() }
+pub fn memory(e: Embedder) -> Conversation<Action, u8> {
+    Conversation::builder(e).context(4).build()
+}
 "#;
 
 const ENTITY_RESOLUTION: &str = r#"
@@ -53,8 +52,8 @@ pub use esp_agent::entity_resolution::{
     ResolveScope, ResolverError, ResolverLimits, TargetCatalog, TargetLookup, TargetMatch,
     UnresolvedReason,
 };
-pub fn factory_resolver(agent: &Agent) -> Result<EntityResolver<u8, ()>, ResolverError<u8>> {
-    agent.entity_resolver(EntityCatalog::new())
+pub fn resolver(e: &Embedder) -> Result<EntityResolver<u8, ()>, ResolverError<u8>> {
+    EntityResolver::new(e, EntityCatalog::new(), ResolvePolicy::DEFAULT)
 }
 "#;
 
@@ -69,7 +68,6 @@ pub fn passages(embedder: &Embedder, text: &str) -> usize {
     };
     Chunker::new(embedder, config).unwrap().split(1, text).unwrap().len()
 }
-pub fn factory_chunker<'cfg>(agent: &Agent, config: ChunkConfig<'cfg>) -> Result<Chunker<'cfg>, ChunkError> { agent.chunker(config) }
 "#;
 
 const CLASSIFIER: &str = r#"
@@ -87,7 +85,6 @@ pub fn decide(embedder: &Embedder, query: &str) -> Result<MatchDecision<u8>, Pol
     classifier.add_examples(1, &["motor noise"]).unwrap();
     classifier.decide(esp_agent::ranking::Query::new(query), &MatchPolicy::default())
 }
-pub fn factory_classifier(agent: &Agent) -> SemanticClassifier<u8> { agent.classifier() }
 "#;
 
 const EVIDENCE: &str = r#"
@@ -98,7 +95,7 @@ pub mod evidence_layer {
         ContextCues, Evidence, EvidenceError, EvidenceExtractor, EvidenceLimits, EvidencePolicy,
         EvidenceSpan, ExtractorLimits, Omitted, SpanContext,
     };
-    pub fn factory_evidence(agent: &Agent) -> EvidenceExtractor { agent.evidence_extractor() }
+    pub fn extractor(e: &Embedder) -> EvidenceExtractor { EvidenceExtractor::new(e) }
 }
 "#;
 
@@ -350,19 +347,18 @@ fn feature_sets_compile_only_their_layers() {
 }
 
 #[test]
-fn root_vocabulary_initializes_a_static_agent() {
+fn root_vocabulary_initializes_a_static_embedder() {
     let suite = tempfile::tempdir().unwrap();
     let target = suite.path().join("target");
-    let root = suite.path().join("static-agent");
+    let root = suite.path().join("static-embedder");
     let fixture =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../esp-agent-model/tests/fixtures/tiny-2d");
     // `use esp_agent::model` imports both the module and the macro.
     let source = format!(
         "#![no_std]
-         use esp_agent::{{Agent, Model, model}};
+         use esp_agent::{{Embedder, Model, model}};
          static MODEL: Model = model!({fixture:?});
-         pub static AGENT: Agent = Agent::new(MODEL);
-         pub static EMBEDDER: model::Embedder = *Agent::new(model!({fixture:?})).embedder();"
+         pub static EMBEDDER: model::Embedder = Embedder::new(MODEL);"
     );
     write_consumer(&root, MINIMAL, &source);
     let output = check(&root, &target, false);
@@ -378,16 +374,38 @@ fn root_vocabulary_initializes_a_static_agent() {
 fn modules_are_absent_without_their_feature() {
     let suite = tempfile::tempdir().unwrap();
     let target = suite.path().join("target");
-    let cases: [(&str, [(&str, &str); 2]); 2] = [
+    let cases = [
         ("search", [("minimal", MINIMAL), ("turns-only", TURNS_ONLY)]),
         (
             "entity_resolution",
             [("default", DEFAULT), ("classifier-only", CLASSIFIER_ONLY)],
         ),
+        ("chunker", [("minimal", MINIMAL), ("default", DEFAULT)]),
+        (
+            "classifier",
+            [("minimal", MINIMAL), ("turns-only", TURNS_ONLY)],
+        ),
+        ("evidence", [("minimal", MINIMAL), ("default", DEFAULT)]),
+        (
+            "turns",
+            [("minimal", MINIMAL), ("ranking-only", RANKING_ONLY)],
+        ),
+        (
+            "ranking",
+            [("minimal", MINIMAL), ("chunker-only", CHUNKER_ONLY)],
+        ),
+        (
+            "Query",
+            [("minimal", MINIMAL), ("chunker-only", CHUNKER_ONLY)],
+        ),
+        (
+            "Ranking",
+            [("minimal", MINIMAL), ("chunker-only", CHUNKER_ONLY)],
+        ),
     ];
-    for (module, sets) in cases {
+    for (index, (module, sets)) in cases.into_iter().enumerate() {
         for (name, attributes) in sets {
-            let root = suite.path().join(format!("{module}-{name}"));
+            let root = suite.path().join(format!("{index}-{module}-{name}"));
             write_consumer(
                 &root,
                 attributes,
@@ -412,156 +430,6 @@ fn modules_are_absent_without_their_feature() {
                 unresolved,
                 "{name}: missing the unresolved import error for the {module} module\n{stdout}\n{stderr}"
             );
-        }
-    }
-    suite.close().expect("remove feature test directory");
-}
-
-/// Every factory method with a call that needs no argument types.
-const FACTORY_METHODS: [(&str, &str); 7] = [
-    ("chunker", "agent.chunker(());"),
-    ("classifier", "agent.classifier::<u8>();"),
-    ("conversation", "agent.conversation::<u8, u8>();"),
-    ("conversation_builder", "agent.conversation_builder();"),
-    ("corpus", "agent.corpus::<u8>();"),
-    ("entity_resolver", "agent.entity_resolver::<u8, ()>(());"),
-    ("evidence_extractor", "agent.evidence_extractor();"),
-];
-
-#[test]
-fn unselected_capabilities_leave_the_factory_and_the_root() {
-    let suite = tempfile::tempdir().unwrap();
-    let target = suite.path().join("target");
-    // Each feature set with the factory methods it must not have, and whether it has ranking.
-    let cases: [(&str, &str, &[&str], bool); 7] = [
-        (
-            "minimal",
-            MINIMAL,
-            &[
-                "chunker",
-                "classifier",
-                "conversation",
-                "conversation_builder",
-                "corpus",
-                "entity_resolver",
-                "evidence_extractor",
-            ],
-            false,
-        ),
-        (
-            "default",
-            DEFAULT,
-            &[
-                "chunker",
-                "classifier",
-                "conversation",
-                "conversation_builder",
-                "entity_resolver",
-                "evidence_extractor",
-            ],
-            true,
-        ),
-        (
-            "ranking-only",
-            RANKING_ONLY,
-            &[
-                "chunker",
-                "classifier",
-                "conversation",
-                "conversation_builder",
-                "corpus",
-                "entity_resolver",
-                "evidence_extractor",
-            ],
-            true,
-        ),
-        (
-            "turns-only",
-            TURNS_ONLY,
-            &["chunker", "classifier", "corpus", "evidence_extractor"],
-            true,
-        ),
-        (
-            "entity-resolution-only",
-            ENTITY_RESOLUTION_ONLY,
-            &[
-                "chunker",
-                "classifier",
-                "conversation",
-                "conversation_builder",
-                "corpus",
-                "evidence_extractor",
-            ],
-            true,
-        ),
-        (
-            "classifier-only",
-            CLASSIFIER_ONLY,
-            &[
-                "chunker",
-                "conversation",
-                "conversation_builder",
-                "corpus",
-                "entity_resolver",
-                "evidence_extractor",
-            ],
-            true,
-        ),
-        (
-            "chunker-only",
-            CHUNKER_ONLY,
-            &[
-                "classifier",
-                "conversation",
-                "conversation_builder",
-                "corpus",
-                "entity_resolver",
-                "evidence_extractor",
-            ],
-            false,
-        ),
-    ];
-    for (name, attributes, missing, ranking) in cases {
-        let root = suite.path().join(name);
-        let mut source = String::new();
-        if !ranking {
-            source.push_str("pub use esp_agent::Query;\npub use esp_agent::Ranking;\n");
-        }
-        source.push_str("pub fn probe(agent: &esp_agent::Agent) {\n");
-        for (method, call) in FACTORY_METHODS {
-            if missing.contains(&method) {
-                source.push_str(call);
-            }
-        }
-        source.push_str("}\n");
-        write_consumer(&root, attributes, &source);
-        let output = check(&root, &target, true);
-        assert!(
-            !output.status.success(),
-            "{name}: the probe must not compile"
-        );
-        let stdout = String::from_utf8(output.stdout).unwrap();
-        let errors: Vec<String> = stdout
-            .lines()
-            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-            .filter(|event| event["message"]["level"] == "error")
-            .filter_map(|event| event["message"]["message"].as_str().map(str::to_owned))
-            .collect();
-        for method in missing {
-            let expected = format!("no method named `{method}` found");
-            assert!(
-                errors.iter().any(|error| error.starts_with(&expected)),
-                "{name}: missing {expected}\n{errors:?}"
-            );
-        }
-        if !ranking {
-            for item in ["Query", "Ranking"] {
-                let expected = format!("unresolved import `esp_agent::{item}`");
-                assert!(
-                    errors.contains(&expected),
-                    "{name}: missing {expected}\n{errors:?}"
-                );
-            }
         }
     }
     suite.close().expect("remove feature test directory");
@@ -630,6 +498,7 @@ fn specialized_items_stay_in_their_modules() {
     const ROOT_ITEMS: &[&str] = &[
         "ActionSpec",
         "ActiveVocabulary",
+        "Agent",
         "CandidateFamily",
         "CatalogError",
         "ChunkConfig",
@@ -644,7 +513,6 @@ fn specialized_items_stay_in_their_modules() {
         "Conversation",
         "ConversationBuilder",
         "Corpus",
-        "Embedder",
         "Encoding",
         "Entity",
         "EntityCatalog",

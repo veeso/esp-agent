@@ -18,9 +18,10 @@ controls which actions it makes available.
 
 ## What it does today
 
-- `Agent` holds one configured model and creates independent components from it: corpora,
-  classifiers, entity resolvers, evidence extractors, conversations, and chunkers. It also turns text into vectors on the device.
-  See [Embed a model](models.md#embed-it) and [Creating components](crates.md#creating-components).
+- `Embedder` pairs your embedded model with its settings and turns text into vectors on the
+  device. Corpora, classifiers, entity resolvers, evidence extractors, conversations, and
+  chunkers each take an embedder and own their state. See [Embed a model](models.md#embed-it)
+  and [Building an agent](building-an-agent.md).
 - `Corpus::search` ranks stored texts by meaning, by exact terms, or both, and returns
   their associated payloads. Try the [semantic search console](search.md#example-with-the-semantic-search-console).
 - `SemanticClassifier::classify` ranks labels you define by meaning, to
@@ -40,11 +41,13 @@ controls which actions it makes available.
 - `Query` is the one request that search, classification, and turns all take: a ranking, a
   strict filter, and a soft hint. See [Ranking](ranking.md).
 
-The `esp-agent` facade exposes the `Agent` factory and embeddings, and enables search by default.
+The `esp-agent` facade exposes embeddings and enables search by default.
 Enable `turns` for conversations or `classifier` for classification and routing.
 To leave search out, set `default-features = false` on the `esp-agent` dependency.
 See [Choosing a configuration](crates.md#choosing-a-configuration) for feature combinations.
 You can also [depend on the layer crates directly](crates.md#depending-on-layers-directly).
+`esp-agent` does not provide an agent: you build one from these components.
+See [Building an agent](building-an-agent.md).
 
 ## Quick start
 
@@ -61,43 +64,46 @@ esp-agent = { version = "0.9", features = ["int8"] }
 ```
 
 [Download a model](models.md#download-a-model) into `model/` in your firmware
-crate. Embed it with `model!` and create an `Agent` to turn text into a vector.
+crate. Embed it with `model!` and create an `Embedder` to turn text into a vector.
 
 ```rust
-use esp_agent::{Agent, EmbedderConfig, Model, model};
+use esp_agent::{Embedder, EmbedderConfig, Model, model};
 
 static USEM: Model = model!("model", encoding = "int8-row");
 
 let mut config = EmbedderConfig::default();
 config.max_length = 128;
-let agent = Agent::with_config(USEM, config);
-let vector = agent.embed("Replace the pump bearing when vibration rises above 7 millimeters per second.");
+let embedder = Embedder::with_config(USEM, config);
+let vector = embedder.embed("Replace the pump bearing when vibration rises above 7 millimeters per second.");
 ```
 
-To search text, ask the agent for a `Corpus`, insert text with a payload, and search it with a
-`Query`. See [Search](search.md) for filters and buffer reuse, and
+To search text, create a `Corpus` from the embedder, insert text with a payload, and search it
+with a `Query`. See [Search](search.md) for filters and buffer reuse, and
 [Ranking](ranking.md) for the rankings that search, classification, and turns share.
 
 ```rust
-use esp_agent::{Agent, Model, Query, model};
+use esp_agent::search::Corpus;
+use esp_agent::{Embedder, Model, Query, model};
 
 static USEM: Model = model!("model", encoding = "int8-row");
 
-let agent = Agent::new(USEM);
-let mut corpus = agent.corpus();
+let embedder = Embedder::new(USEM);
+let mut corpus = Corpus::new(embedder);
 corpus.insert("The thermostat lowers the heating to 17 degrees at night.", 1);
 corpus.insert("A watchdog reset in the log means the main task stopped responding.", 2);
 let best = corpus.search(Query::new("What does a watchdog reset mean?"), 1).expect("a semantic search cannot fail");
 ```
 
-To handle commands, create a `Conversation` with memory from the same agent and pass your
+To handle commands, create a `Conversation` with memory from the same embedder and pass your
 `TurnHandler` implementation as `home`. A conversation needs no stored texts.
 The [Turns](turns.md) guide shows a complete handler, and the
 [turn macros](reference/turn-macros.md) declare devices and commands instead of
 writing one.
 
 ```rust
-let mut conversation = agent.conversation_builder().context(2).build();
+use esp_agent::turns::Conversation;
+
+let mut conversation = Conversation::builder(embedder).context(2).build();
 let outcome = conversation.turn(Query::new("Turn on the lamp"), 0.20, &mut home)?;
 ```
 

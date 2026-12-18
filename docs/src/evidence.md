@@ -24,7 +24,7 @@ esp-agent = { version = "0.9", features = ["evidence", "int8"] }
 
 Search with the filters, hints, and ranking that you need, then pass the hits and the
 question to `extract`. The example indexes one sentence from the manual and asks when the
-motor shuts down. `agent.evidence_extractor()` creates the extractor from the agent, and
+motor shuts down. `EvidenceExtractor::new(&embedder)` creates the extractor from the embedder, and
 `EvidenceLimits::new(2, 256)` allows at most two spans and 256 bytes in total.
 
 ```rust
@@ -38,8 +38,8 @@ is the value stored with it. A semantic or a hybrid search works the same way. A
 keeps its meaning, because the extractor reads only the hits.
 
 For another policy or other limits, call
-`EvidenceExtractor::with_settings(agent.embedder(), policy, limits)`. The extractor keeps its
-own copy of the settings and outlives the agent.
+`EvidenceExtractor::with_settings(&embedder, policy, limits)`. The extractor keeps its
+own copy of the settings and does not borrow the embedder.
 
 ## How the extractor works
 

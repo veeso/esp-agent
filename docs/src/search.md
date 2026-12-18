@@ -31,18 +31,19 @@ of your texts and queries.
 `Index::search(&query_vector, k)` ranks vectors you supply. Each `Hit` gives
 its `score`, insertion `index`, and `payload`.
 
-A `Corpus` does the embedding for you. `agent.corpus()` creates it. It stores texts with a payload each,
-embeds every text and every query with one `Embedder`, and returns `TextHit`
+A `Corpus` does the embedding for you. `Corpus::new(embedder)` creates it. It stores texts with a payload each,
+embeds every text and every query with that `Embedder`, and returns `TextHit`
 values with the `score`, `index`, `text`, and `payload`. `Corpus::search` takes
-a `Query` and the number of hits. Hits borrow the corpus, never the query.
-`Corpus::new` and `Corpus::with_capacity` are the direct constructors.
+a `Query` and the number of hits. Hits borrow the corpus, never the query. The
+firmware keeps the `Corpus` for as long as it needs the stored texts.
 
 ```rust
-use esp_agent::{Agent, Model, Query, model};
+use esp_agent::search::Corpus;
+use esp_agent::{Embedder, Model, Query, model};
 
 static USEM: Model = model!("model", encoding = "int8-row");
-let agent = Agent::new(USEM);
-let mut corpus = agent.corpus();
+let embedder = Embedder::new(USEM);
+let mut corpus = Corpus::new(embedder);
 corpus.insert("A watchdog reset in the log means the main task stopped responding.", 2);
 for hit in corpus.search(Query::new("What does a watchdog reset mean?"), 3).expect("a semantic search cannot fail") {
     // hit.score, hit.text, hit.payload
@@ -105,7 +106,7 @@ higher than every entry it accepts. When nothing qualifies, the result is empty:
 the search never falls back to entries outside the filter. The closure can
 capture the state of the device.
 
-Reuse the `agent` and the `Query` import from [Two levels](#two-levels).
+Reuse the `embedder`, `Corpus`, and `Query` from [Two levels](#two-levels).
 Revision 2 has its own reset instructions. Revision 3 has no matching manual.
 
 ```rust
@@ -143,7 +144,7 @@ terms instead: it keeps codes, numbers, and units whole, so `E42`, `3.3V`, and
 search combines both rankings. The lexical index is optional. Build the corpus
 with `with_lexical_index`, then choose the ranking on the query.
 
-Reuse the `agent` and the `Query` import from [Two levels](#two-levels).
+Reuse the `embedder`, `Corpus`, and `Query` from [Two levels](#two-levels).
 Add the imports below to look up `E42` and rank the E42 text first.
 
 ```rust
@@ -209,15 +210,15 @@ The example embeds `usem-500k-en` and searches this corpus.
 {{#include ../../examples/common/src/corpus.rs}}
 ```
 
-With the agent from [Two levels](#two-levels), embed each sentence once at startup.
+With the `embedder` from [Two levels](#two-levels), embed each sentence once at startup.
 
 ```rust
-let mut corpus = agent.corpus();
+let mut corpus = Corpus::new(embedder);
 {{#include ../../examples/semantic-search/src/main.rs:search_setup}}
 ```
 
 The console knows the number of sentences in advance, so it creates the corpus
-with `Corpus::with_capacity(*agent.embedder(), CORPUS.len())` to reserve space
+with `Corpus::with_capacity(embedder, CORPUS.len())` to reserve space
 for all of them.
 
 For each query, it reuses its buffers, measures the search time, and prints

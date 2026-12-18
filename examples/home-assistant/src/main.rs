@@ -7,8 +7,8 @@
 )]
 #![deny(clippy::large_stack_frames)]
 
-use esp_agent::Agent;
-use esp_agent::model::Model;
+use esp_agent::model::{Embedder, Model};
+use esp_agent::turns::Conversation;
 use esp_backtrace as _;
 use esp_hal::main;
 use example_common::board::{self, PROMPT};
@@ -46,9 +46,8 @@ fn main() -> ! {
 
     // ANCHOR: agent_setup
     // Commands come from the vocabulary of the action, ranked by the embedder.
-    let agent = Agent::new(USEM);
-    let mut conversation = agent
-        .conversation_builder()
+    let embedder = Embedder::new(USEM);
+    let mut conversation = Conversation::builder(embedder)
         .context(CONTEXT_TARGETS)
         .build();
     // ANCHOR_END: agent_setup
@@ -69,7 +68,7 @@ fn main() -> ! {
     println!("  (empty line) cancel the question");
     println!();
 
-    let mut home = Home::new(&agent);
+    let mut home = Home::new(&embedder);
     let mut editor = LineEditor::new();
     loop {
         print!("{PROMPT}");

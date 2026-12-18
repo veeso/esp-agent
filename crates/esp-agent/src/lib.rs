@@ -27,12 +27,12 @@
 //! # Crates
 //!
 //! `esp-agent` exposes each layer crate as a module named after its capability, so firmware
-//! needs only this dependency. The crate root holds these capability modules, [`Agent`],
-//! [`Model`], [`EmbedderConfig`], [`model!`], and, with the `ranking` feature, `Query` and
+//! needs only this dependency. The crate root holds these capability modules, [`Embedder`],
+//! [`EmbedderConfig`], [`Model`], [`model!`], and, with the `ranking` feature, `Query` and
 //! `Ranking`. Specialized types stay in their modules:
 //!
 //! * [`model`](mod@model) re-exports [`esp-agent-model`](esp_agent_model), which opens a model and embeds
-//!   text: [`Model`], [`Encoding`](model::Encoding), [`Embedder`](model::Embedder),
+//!   text: [`Model`], [`Encoding`](model::Encoding), [`Embedder`],
 //!   [`WordPieceTokenizer`](model::WordPieceTokenizer), [`Scratch`](model::Scratch), and
 //!   [`model!`].
 //! * `search` re-exports [`esp-agent-retrieval`](esp_agent_retrieval), which searches stored
@@ -99,38 +99,39 @@
 //!
 //! # Creating components
 //!
-//! An [`Agent`] holds one configured model and creates independent components from it. It is a
-//! small `Copy` value, so firmware can keep it in a `static` next to the model. Each factory
-//! method exists with the feature of its capability:
+//! Firmware creates one [`Embedder`], which pairs a [`Model`] with its settings, and passes it
+//! to the constructor of each component it needs. [`Embedder::new`] is a `const fn`, so the
+//! embedder can sit in a `static` next to the model. The embedder is `Copy`: each component
+//! keeps its own copy of the settings and shares only the static model data. The examples below
+//! use this `EMBEDDER`. Each constructor exists with the feature of its capability:
 //!
 //! ```rust,ignore
-//! use esp_agent::{Agent, Model, Query, model};
+//! use esp_agent::search::Corpus;
+//! use esp_agent::{Embedder, Model, Query, model};
 //!
-//! static MODEL: Model = model!("model", encoding = "int8-row");
-//! static AGENT: Agent = Agent::new(MODEL);
+//! static USEM: Model = model!("model", encoding = "int8-row");
+//! static EMBEDDER: Embedder = Embedder::new(USEM);
 //!
-//! let mut manual = AGENT.corpus();
+//! let mut manual = Corpus::new(EMBEDDER);
 //! manual.insert("The motor stops above 90 degrees.", 42_u16);
 //! let hits = manual.search(Query::new("Why did the motor stop?"), 3)?;
 //! ```
 //!
-//! | Factory method                   | Feature             | Direct constructor                                           |
-//! | -------------------------------- | ------------------- | ------------------------------------------------------------ |
-//! | `agent.corpus()`                 | `search`            | `Corpus::new`, `Corpus::with_capacity`                       |
-//! | `agent.classifier()`             | `classifier`        | `SemanticClassifier::new`, `SemanticClassifier::with_limits` |
-//! | `agent.entity_resolver(catalog)` | `entity-resolution` | `EntityResolver::new`, `EntityResolver::with_limits`         |
-//! | `agent.conversation()`           | `turns`             | `Conversation::new`                                          |
-//! | `agent.conversation_builder()`   | `turns`             | `Conversation::builder`                                      |
-//! | `agent.chunker(config)`          | `chunker`           | `Chunker::new`                                               |
-//! | `agent.evidence_extractor()`     | `evidence`          | `EvidenceExtractor::new`, `EvidenceExtractor::with_settings` |
+//! | Component            | Feature             | Constructor                                                                  |
+//! | -------------------- | ------------------- | ---------------------------------------------------------------------------- |
+//! | `Corpus`             | `search`            | `Corpus::new(e)`, `Corpus::with_capacity(e, n)`                              |
+//! | `SemanticClassifier` | `classifier`        | `SemanticClassifier::new(&e)`, `SemanticClassifier::with_limits(&e, limits)` |
+//! | `EntityResolver`     | `entity-resolution` | `EntityResolver::new(&e, catalog, policy)`, `EntityResolver::with_limits`    |
+//! | `Conversation`       | `turns`             | `Conversation::new(e)`, `Conversation::builder(e)`                           |
+//! | `Chunker`            | `chunker`           | `Chunker::new(&e, config)`                                                   |
+//! | `EvidenceExtractor`  | `evidence`          | `EvidenceExtractor::new(&e)`, `EvidenceExtractor::with_settings`             |
 //!
-//! Both paths return the same type: the factory calls the direct constructor over the embedder
-//! of the agent, and the direct constructors stay public for firmware that wants one component
-//! with its own settings. A component copies the settings of the agent and never borrows it, so
-//! it outlives the agent, and all of them refer to the same static model data. The `ranking`
-//! module has no factory method, because it holds only types that the components and the queries
-//! use. The agent does not route requests or keep memory: firmware decides how to combine the
-//! components and when to run them.
+//! In the table, `e` is an [`Embedder`], and `&e` is a borrow of it that the constructor copies.
+//! The `ranking` module has no constructor, because it holds only types that the components and
+//! the queries use. The library does not route requests or keep memory for you. The application
+//! owns its components: it keeps them in a struct of its own, such as a `Corpus` and a
+//! `Conversation` side by side, and decides when to run them and when to replace them. The
+//! [Building an agent](https://esp-agent.veeso.dev/building-an-agent.html) guide shows how.
 //!
 //! # Embedding a model
 //!
@@ -154,41 +155,42 @@
 //!
 //! # Embedding text
 //!
-//! An [`Agent`] holds an [`Embedder`](model::Embedder), which pairs a [`Model`] with an
-//! [`EmbedderConfig`]. [`Agent::new`] uses the default settings, and [`Agent::with_config`] takes
-//! your own. `Embedder::config_mut` changes the settings of an embedder at run time:
+//! An [`Embedder`] pairs a [`Model`] with an [`EmbedderConfig`]. [`Embedder::new`] uses the
+//! default settings, and [`Embedder::with_config`] takes your own. `Embedder::config_mut`
+//! changes the settings of an embedder at run time:
 //!
 //! ```rust,ignore
-//! use esp_agent::{Agent, EmbedderConfig, Model, model};
+//! use esp_agent::{Embedder, EmbedderConfig, Model, model};
 //!
 //! static USEM: Model = model!("model", encoding = "int8-row");
 //!
 //! let mut config = EmbedderConfig::default();
 //! config.max_length = 128;
-//! let agent = Agent::with_config(USEM, config);
-//! let vector = agent.embed("Replace the pump bearing when vibration rises above 7 millimeters per second.");
+//! let embedder = Embedder::with_config(USEM, config);
+//! let vector = embedder.embed("Replace the pump bearing when vibration rises above 7 millimeters per second.");
 //! ```
 //!
-//! [`Agent::embedder`] gives the [`Embedder`](model::Embedder) for scratch buffers,
-//! tokenization, and pooling, and `Embedder::similarity` compares two texts.
+//! The embedder also gives scratch buffers, tokenization, and pooling, and
+//! `Embedder::similarity` compares two texts.
 //!
 //! # Searching stored texts
 //!
 //! This section needs the `search` feature, which is on by default.
 //!
-//! A [`Corpus`](search::Corpus) pairs an [`Embedder`](model::Embedder) with an [`Index`](search::Index). It holds
+//! A [`Corpus`](search::Corpus) pairs an [`Embedder`] with an [`Index`](search::Index). It holds
 //! arbitrary texts with a payload each and embeds both its texts and its queries with that
-//! embedder, so the model is supplied once. `agent.corpus()` creates it, as do the direct
-//! constructors `Corpus::new` and `Corpus::with_capacity`. A [`Query`] borrows the text of one
-//! request, and the corpus returns the stored texts closest in meaning to it:
+//! embedder, so the model is supplied once. `Corpus::new(embedder)` creates it, and
+//! `Corpus::with_capacity(embedder, n)` reserves space for `n` texts. A [`Query`] borrows the
+//! text of one request, and the corpus returns the stored texts closest in meaning to it:
 //!
 //! ```rust,ignore
-//! use esp_agent::{Agent, Model, Query, model};
+//! use esp_agent::search::Corpus;
+//! use esp_agent::{Embedder, Model, Query, model};
 //!
 //! static USEM: Model = model!("model", encoding = "int8-row");
+//! static EMBEDDER: Embedder = Embedder::new(USEM);
 //!
-//! let agent = Agent::new(USEM);
-//! let mut corpus = agent.corpus();
+//! let mut corpus = Corpus::new(EMBEDDER);
 //! corpus.insert("The thermostat lowers the heating to 17 degrees at night.", 1);
 //! corpus.insert("A watchdog reset in the log means the main task stopped responding.", 2);
 //! let best = corpus.search(Query::new("What does a watchdog reset mean?"), 1).expect("a semantic search cannot fail");
@@ -207,7 +209,7 @@
 //! The filter excludes passages for other revisions before ranking. A missing
 //! revision returns no hits. A hint puts preferred eligible passages first.
 //! Within each group, hits rank by descending cosine similarity and ties keep
-//! insertion order. Using the same agent as above, look up the reset
+//! insertion order. Using the same embedder as above, look up the reset
 //! instructions for revision 2 and check what happens for revision 3.
 //!
 //! ```rust,ignore
@@ -216,7 +218,7 @@
 //!     error: u16,
 //! }
 //!
-//! let mut manuals = agent.corpus();
+//! let mut manuals = Corpus::new(EMBEDDER);
 //! manuals.insert("Press Reset.", Manual { revision: 1, error: 7 });
 //! manuals.insert("Hold Reset.", Manual { revision: 2, error: 7 });
 //! manuals.insert("Check the cable.", Manual { revision: 2, error: 9 });
@@ -237,10 +239,10 @@
 //! stays the default.
 //!
 //! ```rust,ignore
-//! use esp_agent::search::LexicalConfig;
+//! use esp_agent::search::{Corpus, LexicalConfig};
 //! use esp_agent::{Query, Ranking};
 //!
-//! let mut corpus = agent.corpus().with_lexical_index(LexicalConfig::default());
+//! let mut corpus = Corpus::new(EMBEDDER).with_lexical_index(LexicalConfig::default());
 //! corpus.insert("Error E42: motor overheating", 42_u16);
 //! corpus.insert("Error E43: water overheating", 43_u16);
 //!
@@ -261,11 +263,11 @@
 //! A `Chunker` cuts a document into passages that fit a token budget. Each passage is an exact
 //! slice of the source, with its document ID, its position, its byte range, and an optional
 //! section tag. Tokens are counted on the original slice with the tokenizer of the embedder
-//! of the agent, unknown words included. `agent.chunker(config)` creates it and validates the
-//! configuration, as the direct constructor `Chunker::new` does:
+//! of the embedder, unknown words included. `Chunker::new(&embedder, config)` creates it and
+//! validates the configuration:
 //!
 //! ```rust,ignore
-//! use esp_agent::chunker::ChunkConfig;
+//! use esp_agent::chunker::{ChunkConfig, Chunker};
 //!
 //! let config = ChunkConfig::Recursive {
 //!     min_tokens: 16,
@@ -273,7 +275,7 @@
 //!     overlap_tokens: 8,
 //!     separators: &["\n\n", "\n", " "],
 //! };
-//! let chunker = agent.chunker(config)?;
+//! let chunker = Chunker::new(&EMBEDDER, config)?;
 //! let text = "Device log\nTemperature sensor connected.\n";
 //! for passage in chunker.split(1, text)? {
 //!     assert_eq!(passage.text, &text[passage.metadata.range]);
@@ -297,27 +299,26 @@
 //! that answer a question, with the prerequisites and negations they depend on, and the byte range
 //! that locates each one in its hit. It is extractive retrieval, so a span is always one
 //! contiguous slice of one hit, never joined to another and never cut to fit a limit.
-//! `agent.evidence_extractor()` creates it, as does the direct constructor
-//! `EvidenceExtractor::new`. Search with the filters, hints, and ranking you need, then pass the
+//! `EvidenceExtractor::new(&embedder)` creates it. Search with the filters, hints, and ranking you need, then pass the
 //! hits and the question to `extract`:
 //!
 //! ```rust,ignore
 //! use esp_agent::Query;
-//! use esp_agent::evidence::EvidenceLimits;
+//! use esp_agent::evidence::{EvidenceExtractor, EvidenceLimits};
+//! use esp_agent::search::Corpus;
 //!
-//! let mut corpus = agent.corpus();
+//! let mut corpus = Corpus::new(EMBEDDER);
 //! corpus.insert("The motor automatically shuts down when its temperature exceeds 85°C.", ());
 //! let question = "When does the motor shut down?";
 //! let candidates = corpus.search(Query::new(question), 1)?;
-//! let evidence = agent
-//!     .evidence_extractor()
+//! let evidence = EvidenceExtractor::new(&EMBEDDER)
 //!     .extract(question, &candidates, EvidenceLimits::new(2, 256))?;
 //! ```
 //!
 //! Each `EvidenceSpan` holds its text, its byte range, its hit, the corpus index and payload of
 //! the hit, and its score. `EvidenceLimits` bound the spans and the bytes of the output, and
 //! `ExtractorLimits` bound the candidates, the sentences, and the context that one call reads.
-//! Call `EvidenceExtractor::with_settings(agent.embedder(), policy, limits)` for your own
+//! Call `EvidenceExtractor::with_settings(&embedder, policy, limits)` for your own
 //! `EvidencePolicy`: the similarity threshold, the weight of the identifiers of the question, and
 //! the `ContextCues` of the language.
 //!
@@ -346,12 +347,13 @@
 //! A `SemanticClassifier` ranks labels you define by how close their example phrases are
 //! in meaning to a query. It needs no document store and no conversation. The same
 //! classifier sorts a message into a category or routes a request to diagnostics, a manual
-//! lookup, or device control. `agent.classifier()` creates it, as do the direct constructors
-//! `SemanticClassifier::new` and `SemanticClassifier::with_limits`. The classifier keeps its own
-//! copy of the embedder, so it outlives the agent:
+//! lookup, or device control. `SemanticClassifier::new(&embedder)` creates it, and
+//! `SemanticClassifier::with_limits(&embedder, limits)` sets your own limits. The classifier
+//! keeps its own copy of the embedder:
 //!
 //! ```rust,ignore
 //! use esp_agent::Query;
+//! use esp_agent::classifier::SemanticClassifier;
 //!
 //! #[derive(Clone, PartialEq, Eq)]
 //! enum Fault {
@@ -359,7 +361,7 @@
 //!     Electrical,
 //! }
 //!
-//! let mut classifier = agent.classifier();
+//! let mut classifier = SemanticClassifier::new(&EMBEDDER);
 //! classifier.add_examples(Fault::Mechanical, &["motor noise", "bearing vibration"])?;
 //! classifier.add_examples(Fault::Electrical, &["short circuit", "voltage drop"])?;
 //! let ranked = classifier.classify(Query::new("The bearing is making a strange noise"), 2)?;
@@ -380,10 +382,11 @@
 //! example texts, so a lexical or hybrid ranking can tell `E42` from `E43`:
 //!
 //! ```rust,ignore
+//! use esp_agent::classifier::SemanticClassifier;
 //! use esp_agent::ranking::LexicalConfig;
 //! use esp_agent::{Query, Ranking};
 //!
-//! let mut classifier = agent.classifier().with_lexical_index(LexicalConfig::default())?;
+//! let mut classifier = SemanticClassifier::new(&EMBEDDER).with_lexical_index(LexicalConfig::default())?;
 //! classifier.add_examples(42_u16, &["water error E42"])?;
 //! classifier.add_examples(43_u16, &["motor error E43"])?;
 //! classifier.add_examples(0_u16, &["motor service manual"])?;
@@ -439,10 +442,9 @@
 //!
 //! A [`Conversation`](turns::Conversation) dispatches recognized commands to a firmware-provided
 //! [`TurnHandler`](turns::TurnHandler). It keeps its own copy of the embedder for ranking paraphrases of
-//! the commands. `agent.conversation()` creates one without memory, and
-//! `agent.conversation_builder()` with [`context`](turns::ConversationBuilder::context) gives it a
-//! bounded memory, as the direct constructors `Conversation::new` and
-//! [`Conversation::builder`](turns::Conversation::builder) do. The handler parses commands and resolves targets in its catalog.
+//! the commands. `Conversation::new(embedder)` creates one without memory, and
+//! [`Conversation::builder(embedder)`](turns::Conversation::builder) with
+//! [`context`](turns::ConversationBuilder::context) gives it a bounded memory. The handler parses commands and resolves targets in its catalog.
 //! The firmware must validate and authorize the action before carrying it out. The
 //! conversation can ask which target the user means, resolve the answer, and let a later
 //! command refer to a single remembered target. The second argument of
@@ -451,9 +453,9 @@
 //!
 //! ```rust,ignore
 //! use esp_agent::Query;
-//! use esp_agent::turns::TurnOutcome;
+//! use esp_agent::turns::{Conversation, TurnOutcome};
 //!
-//! let mut conversation = agent.conversation_builder().context(2).build();
+//! let mut conversation = Conversation::builder(EMBEDDER).context(2).build();
 //! match conversation.turn(Query::new("Turn on the lamp"), 0.20, &mut home)? {
 //!     TurnOutcome::Clarify(choices) => ask_which(&choices),
 //!     TurnOutcome::Executed(done) => report(done),
@@ -587,13 +589,14 @@
 //! a name, aliases, an optional description, and an optional scope `S`, such as a room. An
 //! `EntityCatalog` holds them, with groups that select several
 //! entities at once and choices that ask which one the user means.
-//! With the `entity-resolution` feature, `Agent::entity_resolver` creates an `EntityResolver` that
-//! owns the catalog and turns an informal reference into identifiers the firmware already
+//! With the `entity-resolution` feature, `EntityResolver::new(&embedder, catalog, policy)` creates
+//! an `EntityResolver` that owns the catalog and turns an informal reference into identifiers the firmware already
 //! trusts:
 //!
 //! ```rust,ignore
-//! use esp_agent::Agent;
-//! use esp_agent::entity_resolution::{Entity, EntityCatalog, Resolution, ResolveScope};
+//! use esp_agent::entity_resolution::{
+//!     Entity, EntityCatalog, EntityResolver, ResolvePolicy, Resolution, ResolveScope,
+//! };
 //! use esp_agent::ranking::Query;
 //!
 //! #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -620,8 +623,7 @@
 //!         .with_scope(Room::Kitchen),
 //! )?;
 //!
-//! let agent = Agent::new(USEM);
-//! let mut resolver = agent.entity_resolver(catalog)?;
+//! let mut resolver = EntityResolver::new(&EMBEDDER, catalog, ResolvePolicy::DEFAULT)?;
 //! let living = ResolveScope::Within(Room::Living);
 //! assert_eq!(
 //!     resolver.resolve(Query::new("the standing lamp"), living)?,
@@ -629,8 +631,7 @@
 //! );
 //! ```
 //!
-//! For advanced configuration, call
-//! `EntityResolver::with_limits(agent.embedder(), catalog, policy, limits)`.
+//! `EntityResolver::with_limits(&EMBEDDER, catalog, policy, limits)` sets your own limits.
 //!
 //! A reference resolves in this order: the exact name, a group phrase, a choice phrase, an alias,
 //! then the meaning of the names, aliases, and descriptions. A `ResolveScope`
@@ -700,7 +701,7 @@
 //! }
 //! ```
 //!
-//! Once the buffers are warm, [`WordPieceTokenizer::encode_with`](model::WordPieceTokenizer::encode_with), [`Embedder::embed_with`](model::Embedder::embed_with),
+//! Once the buffers are warm, [`WordPieceTokenizer::encode_with`](model::WordPieceTokenizer::encode_with), [`Embedder::embed_with`],
 //! [`Index::search_into`](search::Index::search_into), and [`Corpus::search_into`](search::Corpus::search_into) reuse their buffers. A call
 //! allocates only if a scratch or the hits vector needs to grow. Reserve room for
 //! `top_k.min(corpus.len())` hits, even if fewer entries pass the filter. Use [`Corpus::text`](search::Corpus::text) to borrow
@@ -711,10 +712,6 @@
 #![no_std]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://esp-agent.veeso.dev/logo-200.png")]
-
-extern crate alloc;
-
-mod agent;
 
 #[cfg(feature = "chunker")]
 #[cfg_attr(docsrs, doc(cfg(feature = "chunker")))]
@@ -740,9 +737,7 @@ pub mod search;
 pub mod turns;
 
 #[doc(inline)]
-pub use agent::Agent;
-#[doc(inline)]
-pub use esp_agent_model::{EmbedderConfig, Model, model};
+pub use esp_agent_model::{Embedder, EmbedderConfig, Model, model};
 #[cfg(feature = "ranking")]
 #[cfg_attr(docsrs, doc(cfg(feature = "ranking")))]
 #[doc(inline)]
