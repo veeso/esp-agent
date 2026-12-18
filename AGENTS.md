@@ -71,7 +71,7 @@ member inherits it. Members declare only what is specific to them, such as
 The library also builds and tests on regular computers with the standard Rust
 toolchain 1.100, through `just build_host` and `just test`. Keep `host_toolchain`
 in `just/build.just` and `RUSTUP_TOOLCHAIN` of the `host` job in
-`.github/workflows/ci.yml` and of the `benchmark` job in
+`.github/workflows/ci.yml` and of the `benchmark` and `bench-report` jobs in
 `.github/workflows/benchmark.yml` equal to `workspace.package.rust-version`. Library code must
 keep building for the host target as well as for every supported chip.
 
@@ -343,6 +343,8 @@ change:
   in `examples/baseline/src/main.rs`;
 - add the model to both the `_baseline_features` mapping and the
   `baseline_models` list in `just/baseline.just` so CI builds its image;
+- add the model to the `model` matrix of the `benchmark` job in
+  `.github/workflows/benchmark.yml` so CI benchmarks it;
 - add its row to `docs/src/models.md`, and its host, image size, and board
   results to `docs/src/baseline.md`;
 - make `just bench_smoke` and `just baseline_sizes_s3` pass.
