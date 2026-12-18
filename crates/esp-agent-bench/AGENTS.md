@@ -16,6 +16,9 @@ Unpublished criterion benchmarks that run on regular computers.
   pack to their published images, since only this crate downloads models.
 - `tests/potion.rs`: the tests that depend on the vocabulary and the scores of
   potion-2M, which the default model does not reproduce.
+- `src/evidence.rs`: the pump manual, its expected spans, and `PumpFixture`, which ingests the
+  manual through the chunker and answers the cases by search alone or by extraction, so the
+  report compares quality, size, latency, and peak heap.
 - `src/exact_terms.rs`: the exact-term corpus and cases that compare the search
   strategies.
 - `src/shared_ranking.rs`: the classifier and lamp fixtures that every ranking
@@ -32,7 +35,7 @@ Unpublished criterion benchmarks that run on regular computers.
 
 ## Dependencies
 
-- Allowed: `esp-agent` (with its `classifier`, `turns`, `f16`, and `int8`
+- Allowed: `esp-agent` (with its `chunker`, `classifier`, `evidence`, `turns`, `f16`, and `int8`
   features), `criterion`, `serde`, and `serde_json`, plus `esp-agent-pack` and `half` for
   the tests.
 - The crate is `publish = false`; never publish it.

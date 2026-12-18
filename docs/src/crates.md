@@ -3,7 +3,7 @@
 `esp-agent` is the facade for the runtime's layer crates. It always exposes
 embeddings and the `Agent` factory. Stored-text search comes with the `search` feature, which is on by
 default. Enable the `turns` feature to add conversation and command
-recognition (`turns` also enables the `entity-resolution` feature for [resolving entities](entity-resolution.md)), the `classifier` feature to add [classification and routing](classification.md), or the `chunker` feature to add [document splitting](chunker.md), through the same dependency.
+recognition (`turns` also enables the `entity-resolution` feature for [resolving entities](entity-resolution.md)), the `classifier` feature to add [classification and routing](classification.md), the `chunker` feature to add [document splitting](chunker.md), or the `evidence` feature to add [evidence extraction](evidence.md) (it enables `search`), through the same dependency.
 
 Choose the layer crates directly if you want to assemble a smaller set of
 capabilities. Use `esp-agent-model` for embeddings, add `esp-agent-ranking` to rank
@@ -11,26 +11,28 @@ your own candidates with the shared `Query`, add `esp-agent-entity-resolution` t
 add `esp-agent-retrieval`
 to search stored texts, add `esp-agent-turns` to recognize commands and
 keep context between turns, add `esp-agent-classifier` to rank labels by
-meaning, or add `esp-agent-chunker` to split documents into passages. Retrieval,
-entity resolution, and the classifier depend on ranking. Turns depends on entity
+meaning, add `esp-agent-chunker` to split documents into passages, or add
+`esp-agent-evidence` to extract verbatim evidence from search hits. Retrieval,
+entity resolution, and the classifier depend on ranking. Evidence depends on ranking and retrieval. Turns depends on entity
 resolution and ranking. All these layers depend on the model layer. They can be
 used independently or together. A corpus's search payload and a
 conversation's action type can be chosen independently.
 
-| Crate                         | What it holds                                                                                                                                                                                                              | Depend on it directly when                                    |
-| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| `esp-agent`                   | The `Agent` factory, the `model`, `ranking`, `search`, `chunker`, `classifier`, `entity_resolution`, and `turns` modules, and the crate guide. See [Feature flags](#feature-flags) for which modules each feature enables. | Use the layers through one dependency                         |
-| `esp-agent-model`             | `Model`, `Encoding`, `Embedder`, the WordPiece tokenizer, `Scratch`, `model!`                                                                                                                                              | The firmware only embeds text                                 |
-| `esp-agent-chunker`           | `Chunker`, `ChunkConfig`, `Passage`, `Section`, and `ChunkError` for splitting documents into token-bounded passages that trace to their source                                                                            | Split text into passages without a document store             |
-| `esp-agent-classifier`        | `SemanticClassifier`, `RankedLabel`, `MatchPolicy`, and `ClassifierLimits` for classification, routing, and decisions                                                                                                      | Add classification and routing without search or turns        |
-| `esp-agent-entity-resolution` | `EntityCatalog`, `EntityResolver`, `ResolveScope`, `TargetCatalog`, and `TargetLookup`: catalogs of your entities and the resolution of informal references to their IDs                                                   | Resolve references to your own IDs without conversation turns |
-| `esp-agent-ranking`           | `Ranking`, `Query`, `Index`, `LexicalIndex`, `HybridIndex`, and `SearchError`: the ranking that search, classification, and turns share                                                                                    | Rank your own candidates with the shared `Query`              |
-| `esp-agent-retrieval`         | `Corpus` and `TextHit` for stored-text search                                                                                                                                                                              | Add stored-text search                                        |
-| `esp-agent-turns`             | `Conversation`, vocabularies, `targets!`, `target!`, and `vocabulary!`                                                                                                                                                     | Add command recognition and conversation context              |
-| `esp-agent-model-macros`      | The build-time helper of `model!`                                                                                                                                                                                          | Never: use `model!` through a layer                           |
-| `esp-agent-turns-macros`      | Build-time helpers for the turn macros and the `TurnCommands` derive                                                                                                                                                       | Never: use the macros through a layer                         |
-| `esp-agent-patterns`          | The command pattern rules shared by the turn crates                                                                                                                                                                        | Never: it is internal                                         |
-| `esp-agent-pack`              | The model compiler and the `esp-agent-pack` command                                                                                                                                                                        | Install it to pack a [model image](partitions.md)             |
+| Crate                         | What it holds                                                                                                                                                                                                                          | Depend on it directly when                                    |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `esp-agent`                   | The `Agent` factory, the `model`, `ranking`, `search`, `chunker`, `classifier`, `entity_resolution`, `evidence`, and `turns` modules, and the crate guide. See [Feature flags](#feature-flags) for which modules each feature enables. | Use the layers through one dependency                         |
+| `esp-agent-model`             | `Model`, `Encoding`, `Embedder`, the WordPiece tokenizer, `Scratch`, `model!`                                                                                                                                                          | The firmware only embeds text                                 |
+| `esp-agent-chunker`           | `Chunker`, `ChunkConfig`, `Passage`, `Section`, and `ChunkError` for splitting documents into token-bounded passages that trace to their source                                                                                        | Split text into passages without a document store             |
+| `esp-agent-classifier`        | `SemanticClassifier`, `RankedLabel`, `MatchPolicy`, and `ClassifierLimits` for classification, routing, and decisions                                                                                                                  | Add classification and routing without search or turns        |
+| `esp-agent-entity-resolution` | `EntityCatalog`, `EntityResolver`, `ResolveScope`, `TargetCatalog`, and `TargetLookup`: catalogs of your entities and the resolution of informal references to their IDs                                                               | Resolve references to your own IDs without conversation turns |
+| `esp-agent-evidence`          | `EvidenceExtractor`, `EvidenceLimits`, `Evidence`, and `EvidenceSpan` for verbatim, attributed evidence from search hits, with prerequisites and negations kept                                                                        | Extract evidence from the hits of your own search             |
+| `esp-agent-ranking`           | `Ranking`, `Query`, `Index`, `LexicalIndex`, `HybridIndex`, and `SearchError`: the ranking that search, classification, and turns share                                                                                                | Rank your own candidates with the shared `Query`              |
+| `esp-agent-retrieval`         | `Corpus` and `TextHit` for stored-text search                                                                                                                                                                                          | Add stored-text search                                        |
+| `esp-agent-turns`             | `Conversation`, vocabularies, `targets!`, `target!`, and `vocabulary!`                                                                                                                                                                 | Add command recognition and conversation context              |
+| `esp-agent-model-macros`      | The build-time helper of `model!`                                                                                                                                                                                                      | Never: use `model!` through a layer                           |
+| `esp-agent-turns-macros`      | Build-time helpers for the turn macros and the `TurnCommands` derive                                                                                                                                                                   | Never: use the macros through a layer                         |
+| `esp-agent-patterns`          | The command pattern rules shared by the turn crates                                                                                                                                                                                    | Never: it is internal                                         |
+| `esp-agent-pack`              | The model compiler and the `esp-agent-pack` command                                                                                                                                                                                    | Install it to pack a [model image](partitions.md)             |
 
 Firmware owns the action handler. It checks the requested action, target,
 and arguments against application policy and device state before using its
@@ -62,6 +64,7 @@ let hits = manual.search(Query::new("Why did the motor stop?"), 3)?;
 | `agent.conversation()`           | `turns`             | `Conversation::new`                                          |
 | `agent.conversation_builder()`   | `turns`             | `Conversation::builder`                                      |
 | `agent.chunker(config)`          | `chunker`           | `Chunker::new`                                               |
+| `agent.evidence_extractor()`     | `evidence`          | `EvidenceExtractor::new`, `EvidenceExtractor::with_settings` |
 
 Both paths return the same type. To reserve space for `n` texts, pass a copy of the
 embedder to `Corpus::<u16>::with_capacity(*agent.embedder(), n)`. To set classifier
@@ -84,6 +87,7 @@ Each factory method exists with the feature of its capability. Embedding, the `A
 | `chunker`           | The `chunker` module and `agent.chunker(config)`: `Chunker`, `ChunkConfig`, `Passage`, `Section`, and `ChunkError`                                              |         |
 | `classifier`        | The `classifier` module and `agent.classifier()`: `SemanticClassifier`, `RankedLabel`, `MatchPolicy`, and its limits                                            |         |
 | `entity-resolution` | The `entity_resolution` module and `agent.entity_resolver(catalog)`: `EntityCatalog`, `EntityResolver`, `ResolveScope`, and `TargetCatalog`. `turns` enables it |         |
+| `evidence`          | The `evidence` module and `agent.evidence_extractor()`: `EvidenceExtractor`, `EvidenceLimits`, `Evidence`, and `EvidenceSpan`. It enables `search`              |         |
 | `f16`               | Pooling of model tables stored as `f16` weights                                                                                                                 |         |
 | `int8`              | Pooling of model tables stored as 8-bit codes                                                                                                                   |         |
 | `ranking`           | The `ranking` module and the root `Query` and `Ranking`. `search`, `classifier`, `entity-resolution`, and `turns` enable it                                     |         |
@@ -103,8 +107,9 @@ feature is off is not compiled, and neither is its factory method. Pick the sett
 | turns only             | `esp-agent = { version = "0.9", default-features = false, features = ["turns"] }`             | model, ranking, entity resolution, and turns |
 | entity resolution only | `esp-agent = { version = "0.9", default-features = false, features = ["entity-resolution"] }` | model, ranking, and entity resolution        |
 | chunker only           | `esp-agent = { version = "0.9", default-features = false, features = ["chunker"] }`           | model and chunker                            |
+| evidence only          | `esp-agent = { version = "0.9", default-features = false, features = ["evidence"] }`          | model, ranking, search, and evidence         |
 | classifier only        | `esp-agent = { version = "0.9", default-features = false, features = ["classifier"] }`        | model, ranking, and classifier               |
-| combined               | `esp-agent = { version = "0.9", features = ["chunker", "classifier", "turns"] }`              | every module                                 |
+| combined               | `esp-agent = { version = "0.9", features = ["chunker", "classifier", "evidence", "turns"] }`  | every module                                 |
 
 The [home assistant](turns.md#example-with-the-home-assistant) leaves search out
 and enables `int8` for its µSEM model.

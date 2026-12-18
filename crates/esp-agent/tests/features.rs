@@ -90,6 +90,18 @@ pub fn decide(embedder: &Embedder, query: &str) -> Result<MatchDecision<u8>, Pol
 pub fn factory_classifier(agent: &Agent) -> SemanticClassifier<u8> { agent.classifier() }
 "#;
 
+const EVIDENCE: &str = r#"
+// The classifier has its own `Evidence`, so the evidence items live in a module.
+pub mod evidence_layer {
+    use super::*;
+    pub use esp_agent::evidence::{
+        ContextCues, Evidence, EvidenceError, EvidenceExtractor, EvidenceLimits, EvidencePolicy,
+        EvidenceSpan, ExtractorLimits, Omitted, SpanContext,
+    };
+    pub fn factory_evidence(agent: &Agent) -> EvidenceExtractor { agent.evidence_extractor() }
+}
+"#;
+
 const MINIMAL: &str = ", default-features = false";
 const DEFAULT: &str = "";
 const RANKING_ONLY: &str = r#", default-features = false, features = ["ranking"]"#;
@@ -98,8 +110,10 @@ const ENTITY_RESOLUTION_ONLY: &str =
     r#", default-features = false, features = ["entity-resolution"]"#;
 const CLASSIFIER_ONLY: &str = r#", default-features = false, features = ["classifier"]"#;
 const SEARCH_AND_TURNS: &str = r#", features = ["turns"]"#;
+const EVIDENCE_ONLY: &str = r#", default-features = false, features = ["evidence"]"#;
 const CHUNKER_ONLY: &str = r#", default-features = false, features = ["chunker"]"#;
-const ALL_FEATURES: &str = r#", features = ["chunker", "classifier", "f16", "int8", "turns"]"#;
+const ALL_FEATURES: &str =
+    r#", features = ["chunker", "classifier", "evidence", "f16", "int8", "turns"]"#;
 
 /// One feature set of the facade and the crates it must and must not compile.
 struct Case {
@@ -110,13 +124,14 @@ struct Case {
     absent: &'static [&'static str],
 }
 
-const CASES: [Case; 9] = [
+const CASES: [Case; 10] = [
     Case {
         name: "minimal",
         attributes: MINIMAL,
         sources: &[MODEL],
         present: &["esp-agent-model"],
         absent: &[
+            "esp-agent-evidence",
             "esp-agent-entity-resolution",
             "esp-agent-ranking",
             "esp-agent-chunker",
@@ -137,6 +152,7 @@ const CASES: [Case; 9] = [
             "esp-agent-retrieval",
         ],
         absent: &[
+            "esp-agent-evidence",
             "esp-agent-entity-resolution",
             "esp-agent-chunker",
             "esp-agent-classifier",
@@ -151,6 +167,7 @@ const CASES: [Case; 9] = [
         sources: &[MODEL, RANKING],
         present: &["esp-agent-model", "esp-agent-ranking"],
         absent: &[
+            "esp-agent-evidence",
             "esp-agent-entity-resolution",
             "esp-agent-chunker",
             "esp-agent-classifier",
@@ -172,6 +189,7 @@ const CASES: [Case; 9] = [
             "esp-agent-patterns",
         ],
         absent: &[
+            "esp-agent-evidence",
             "esp-agent-chunker",
             "esp-agent-classifier",
             "esp-agent-retrieval",
@@ -188,6 +206,7 @@ const CASES: [Case; 9] = [
             "esp-agent-entity-resolution",
         ],
         absent: &[
+            "esp-agent-evidence",
             "esp-agent-chunker",
             "esp-agent-classifier",
             "esp-agent-retrieval",
@@ -206,6 +225,7 @@ const CASES: [Case; 9] = [
             "esp-agent-classifier",
         ],
         absent: &[
+            "esp-agent-evidence",
             "esp-agent-entity-resolution",
             "esp-agent-chunker",
             "esp-agent-retrieval",
@@ -220,10 +240,30 @@ const CASES: [Case; 9] = [
         sources: &[MODEL, CHUNKER],
         present: &["esp-agent-model", "esp-agent-chunker"],
         absent: &[
+            "esp-agent-evidence",
             "esp-agent-entity-resolution",
             "esp-agent-ranking",
             "esp-agent-classifier",
             "esp-agent-retrieval",
+            "esp-agent-turns",
+            "esp-agent-patterns",
+            "esp-agent-pack",
+        ],
+    },
+    Case {
+        name: "evidence-only",
+        attributes: EVIDENCE_ONLY,
+        sources: &[MODEL, RANKING, SEARCH, EVIDENCE],
+        present: &[
+            "esp-agent-evidence",
+            "esp-agent-model",
+            "esp-agent-ranking",
+            "esp-agent-retrieval",
+        ],
+        absent: &[
+            "esp-agent-entity-resolution",
+            "esp-agent-chunker",
+            "esp-agent-classifier",
             "esp-agent-turns",
             "esp-agent-patterns",
             "esp-agent-pack",
@@ -241,6 +281,7 @@ const CASES: [Case; 9] = [
             "esp-agent-turns",
         ],
         absent: &[
+            "esp-agent-evidence",
             "esp-agent-chunker",
             "esp-agent-classifier",
             "esp-agent-pack",
@@ -257,6 +298,7 @@ const CASES: [Case; 9] = [
             TURNS,
             CLASSIFIER,
             CHUNKER,
+            EVIDENCE,
         ],
         present: &[
             "esp-agent-entity-resolution",
@@ -266,6 +308,7 @@ const CASES: [Case; 9] = [
             "esp-agent-retrieval",
             "esp-agent-turns",
             "esp-agent-classifier",
+            "esp-agent-evidence",
         ],
         absent: &["esp-agent-pack"],
     },
@@ -375,13 +418,14 @@ fn modules_are_absent_without_their_feature() {
 }
 
 /// Every factory method with a call that needs no argument types.
-const FACTORY_METHODS: [(&str, &str); 6] = [
+const FACTORY_METHODS: [(&str, &str); 7] = [
     ("chunker", "agent.chunker(());"),
     ("classifier", "agent.classifier::<u8>();"),
     ("conversation", "agent.conversation::<u8, u8>();"),
     ("conversation_builder", "agent.conversation_builder();"),
     ("corpus", "agent.corpus::<u8>();"),
     ("entity_resolver", "agent.entity_resolver::<u8, ()>(());"),
+    ("evidence_extractor", "agent.evidence_extractor();"),
 ];
 
 #[test]
@@ -400,6 +444,7 @@ fn unselected_capabilities_leave_the_factory_and_the_root() {
                 "conversation_builder",
                 "corpus",
                 "entity_resolver",
+                "evidence_extractor",
             ],
             false,
         ),
@@ -412,6 +457,7 @@ fn unselected_capabilities_leave_the_factory_and_the_root() {
                 "conversation",
                 "conversation_builder",
                 "entity_resolver",
+                "evidence_extractor",
             ],
             true,
         ),
@@ -425,13 +471,14 @@ fn unselected_capabilities_leave_the_factory_and_the_root() {
                 "conversation_builder",
                 "corpus",
                 "entity_resolver",
+                "evidence_extractor",
             ],
             true,
         ),
         (
             "turns-only",
             TURNS_ONLY,
-            &["chunker", "classifier", "corpus"],
+            &["chunker", "classifier", "corpus", "evidence_extractor"],
             true,
         ),
         (
@@ -443,6 +490,7 @@ fn unselected_capabilities_leave_the_factory_and_the_root() {
                 "conversation",
                 "conversation_builder",
                 "corpus",
+                "evidence_extractor",
             ],
             true,
         ),
@@ -455,6 +503,7 @@ fn unselected_capabilities_leave_the_factory_and_the_root() {
                 "conversation_builder",
                 "corpus",
                 "entity_resolver",
+                "evidence_extractor",
             ],
             true,
         ),
@@ -467,6 +516,7 @@ fn unselected_capabilities_leave_the_factory_and_the_root() {
                 "conversation_builder",
                 "corpus",
                 "entity_resolver",
+                "evidence_extractor",
             ],
             false,
         ),
@@ -600,6 +650,8 @@ fn specialized_items_stay_in_their_modules() {
         "EntityCatalog",
         "EntityResolver",
         "Evidence",
+        "EvidenceExtractor",
+        "EvidenceSpan",
         "FusionConfig",
         "Hit",
         "HybridIndex",

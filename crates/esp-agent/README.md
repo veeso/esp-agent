@@ -29,6 +29,9 @@ structured responses within resource budgets set by firmware.
 - Find relevant stored texts by meaning. Try the [semantic search console](https://esp-agent.veeso.dev/search.html#example-with-the-semantic-search-console).
 - Classify text and route requests to firmware-defined labels, with no document store. See
   the [technical fault example](https://esp-agent.veeso.dev/classification.html#classify-a-technical-fault).
+- Return short, verbatim, attributed evidence from search hits, with the prerequisites and
+  negations a sentence depends on, or abstain. See the
+  [evidence guide](https://esp-agent.veeso.dev/evidence.html).
 - Recognize declared commands and pass typed actions to firmware. The
   [home assistant example](https://esp-agent.veeso.dev/turns.html#example-with-the-home-assistant)
   shows how to clarify which lamp the user means and resolve “it” in a follow-up.
@@ -75,6 +78,13 @@ To classify text or route requests without search, add the `classifier` feature.
 ```toml
 [dependencies]
 esp-agent = { version = "0.9", default-features = false, features = ["classifier", "int8"] }
+```
+
+To extract evidence from search hits, add the `evidence` feature, which enables `search`.
+
+```toml
+[dependencies]
+esp-agent = { version = "0.9", features = ["evidence", "int8"] }
 ```
 
 To recognize commands without search, add the `turns` feature.
@@ -124,6 +134,7 @@ how to combine the components.
 | `agent.conversation()`           | `turns`             | `Conversation::new`                                          |
 | `agent.conversation_builder()`   | `turns`             | `Conversation::builder`                                      |
 | `agent.chunker(config)`          | `chunker`           | `Chunker::new`                                               |
+| `agent.evidence_extractor()`     | `evidence`          | `EvidenceExtractor::new`, `EvidenceExtractor::with_settings` |
 
 Then store texts in a `Corpus` and search them with a `Query`:
 
@@ -234,6 +245,56 @@ as its best example, and labels with equal scores keep their insertion order. Cl
 prototype-based, so it does not guarantee zero-shot generalization. See
 the [technical fault console](https://esp-agent.veeso.dev/classification.html#classify-a-technical-fault),
 which you can run on an ESP32-S3 with `just run_classification`.
+
+### Extract evidence from search hits
+
+An `EvidenceExtractor` turns the hits of a search into short, verbatim evidence: the sentences
+that answer a question, with the prerequisites and negations they depend on, and the byte
+range that locates each one in its source. It needs the `evidence` feature, which enables
+`search`. `agent.evidence_extractor()` creates it. For your own policy and limits, call
+`EvidenceExtractor::with_settings(agent.embedder(), policy, limits)`:
+
+```rust
+use esp_agent::{Agent, Query};
+use esp_agent::evidence::EvidenceLimits;
+
+let agent = Agent::new(USEM);
+let mut corpus = agent.corpus();
+corpus.insert("The motor automatically shuts down when its temperature exceeds 85°C.", ());
+let question = "When does the motor shut down?";
+let candidates = corpus.search(Query::new(question), 1)?;
+let evidence = agent
+    .evidence_extractor()
+    .extract(question, &candidates, EvidenceLimits::new(2, 256))?;
+for span in &evidence.spans {
+    // "The motor automatically shuts down when its temperature exceeds 85°C."
+    println!(
+        "{text} (text {index}, bytes {range:?})",
+        text = span.text,
+        index = span.index,
+        range = span.range,
+    );
+}
+```
+
+A span is always one contiguous slice of one hit and is never cut to fit a limit. Keep
+instructions with their governing conditions in the same hit. The extractor cannot detect
+missing conditions when the quoted instruction appears complete. Check `is_abstention`
+and `is_truncated` independently, because a limit can leave no evidence to return:
+
+```rust
+if evidence.is_truncated() {
+    // Report omissions, even if no evidence was returned.
+}
+if evidence.is_abstention() {
+    // No evidence was returned.
+}
+```
+
+With the `chunker` feature, store the `Metadata` of each passage as its payload, and
+`span.source_range(metadata.range.start)` gives the bytes of the span in the source
+document. Run the [evidence example](https://esp-agent.veeso.dev/evidence.html#run-the-evidence-example)
+on an ESP32-S3 with `just run_evidence`.
 
 ### Resolve entities
 

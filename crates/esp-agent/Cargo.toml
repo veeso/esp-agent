@@ -23,6 +23,7 @@ chunker = ["dep:esp-agent-chunker"]
 classifier = ["dep:esp-agent-classifier", "ranking"]
 default = ["search"]
 entity-resolution = ["dep:esp-agent-entity-resolution", "ranking"]
+evidence = ["dep:esp-agent-evidence", "search"]
 f16 = ["esp-agent-model/f16"]
 int8 = ["esp-agent-model/int8"]
 ranking = ["dep:esp-agent-ranking"]
@@ -33,6 +34,7 @@ turns = ["dep:esp-agent-turns", "entity-resolution"]
 esp-agent-chunker = { workspace = true, optional = true }
 esp-agent-classifier = { workspace = true, optional = true }
 esp-agent-entity-resolution = { workspace = true, optional = true }
+esp-agent-evidence = { workspace = true, optional = true }
 esp-agent-model = { workspace = true }
 esp-agent-ranking = { workspace = true, optional = true }
 esp-agent-retrieval = { workspace = true, optional = true }
@@ -62,6 +64,14 @@ required-features = ["search"]
 [[test]]
 name = "entity_resolution"
 required-features = ["entity-resolution"]
+
+[[test]]
+name = "evidence"
+required-features = ["evidence"]
+
+[[test]]
+name = "evidence_example"
+required-features = ["chunker", "classifier", "evidence"]
 
 [[test]]
 name = "home_assistant"

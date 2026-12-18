@@ -11,8 +11,9 @@ console, so an example is also the demo that the documentation links to.
 
 - There is one example per facade capability: `semantic-search` for `search` and `ranking`,
   `chunker`, `classification` and `matcher` for `classifier`, `entity-resolution`, and
-  `home-assistant` for `turns`. A new capability module gets a new example in the change
-  that introduces it.
+  `home-assistant` for `turns`. A new capability module, and therefore every new
+  layer crate behind one, ships with a new example in the change that introduces it. A
+  capability without an example is not finished.
 - `baseline` and `partition-model` are the only exceptions to the console loop below.
   `baseline` runs a frozen workload once at boot and prints its measurements.
   `partition-model` is the S3-only search console that loads its model from a flash

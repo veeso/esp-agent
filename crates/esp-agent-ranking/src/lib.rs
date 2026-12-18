@@ -72,5 +72,5 @@ pub mod _private {
     pub use crate::fusion::{
         Ranked, Ties, best_rows, rank_rows, rank_semantic_groups, search_into,
     };
-    pub use crate::lexical::LexicalFingerprint;
+    pub use crate::lexical::{LexicalFingerprint, tokens};
 }

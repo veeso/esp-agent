@@ -132,6 +132,22 @@ impl Agent {
         )
     }
 
+    /// Creates an [`EvidenceExtractor`] with the default policy and limits.
+    ///
+    /// This is [`EvidenceExtractor::new`] over the embedder of the agent. Call
+    /// [`EvidenceExtractor::with_settings`] with `agent.embedder()` for your own policy and
+    /// limits. The extractor keeps its own copy of the embedder, so it outlives the agent.
+    ///
+    /// [`EvidenceExtractor`]: crate::evidence::EvidenceExtractor
+    /// [`EvidenceExtractor::new`]: crate::evidence::EvidenceExtractor::new
+    /// [`EvidenceExtractor::with_settings`]: crate::evidence::EvidenceExtractor::with_settings
+    #[cfg(feature = "evidence")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "evidence")))]
+    #[must_use]
+    pub fn evidence_extractor(&self) -> crate::evidence::EvidenceExtractor {
+        crate::evidence::EvidenceExtractor::new(&self.embedder)
+    }
+
     /// Creates a [`Conversation`] with no memory of earlier turns.
     ///
     /// This is [`Conversation::new`] over the embedder of the agent. Use

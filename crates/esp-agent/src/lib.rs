@@ -9,7 +9,8 @@
 //! can retrieve relevant instructions, resolve incomplete requests, and present
 //! structured responses within its resource budget.
 //!
-//! Today you can turn text into vectors, search stored texts by meaning, classify text and
+//! Today you can turn text into vectors, search stored texts by meaning, extract verbatim
+//! evidence from the hits, classify text and
 //! route requests to labels, match, clarify, or reject them by policy, and recognize
 //! declared commands with context for follow-ups. The [semantic search console],
 //! [technical fault console], [request matcher], and [home assistant] show these
@@ -43,6 +44,9 @@
 //! * `classifier` re-exports `esp-agent-classifier`, which ranks firmware-defined labels by
 //!   meaning and decides on the ranking with `SemanticClassifier`, `MatchPolicy`,
 //!   `ClassifierLimits`, and `ClassifierError`. It exists only with the `classifier` feature.
+//! * `evidence` re-exports `esp-agent-evidence`, which extracts short, verbatim, attributed evidence
+//!   from the hits of a search: `EvidenceExtractor`, `EvidenceLimits`, `Evidence`, and
+//!   `EvidenceSpan`. It exists only with the `evidence` feature, which enables `search`.
 //! * `entity_resolution` re-exports `esp-agent-entity-resolution`, which holds the catalogs of
 //!   the entities a firmware knows and resolves informal references to their identifiers:
 //!   `Entity`, `EntityCatalog`, `EntityResolver`, `Resolution`, and `ResolveScope`. It exists
@@ -51,7 +55,7 @@
 //!   [`Conversation`](turns::Conversation), the vocabularies, and the turn macros. It exists
 //!   only with the `turns` feature.
 //!
-//! Retrieval, entity resolution, turns, the chunker, and the classifier all build on the model crate. Firmware can use any
+//! Retrieval, entity resolution, evidence, turns, the chunker, and the classifier all build on the model crate. Firmware can use any
 //! of them independently or combine them, with a different type for search payloads and
 //! command actions. To use a subset of the facade, pick one of the feature sets below,
 //! or depend directly on the layer crates you need.
@@ -66,6 +70,7 @@
 //! | `ranking`           | Enable the `ranking` module. `search`, `classifier`, `entity-resolution`, and `turns` enable it.                                   |         |
 //! | `chunker`           | Enable the `chunker` module: splitting documents into traceable passages.                                                         |         |
 //! | `classifier`        | Enable the `classifier` module: classification and routing by meaning.                                                            |         |
+//! | `evidence`          | Enable the `evidence` module: verbatim evidence from search hits. It enables `search`.                                            |         |
 //! | `f16`               | Pool model tables of `f16` weights.                                                                                               |         |
 //! | `int8`              | Pool model tables of 8-bit codes.                                                                                                 |         |
 //!
@@ -77,16 +82,17 @@
 //! esp-agent = { version = "0.9", default-features = false, features = ["classifier", "int8"] }
 //! ```
 //!
-//! | Configuration          | Default features | Additional features                      | Exposes                                                                   |
-//! | ---------------------- | ---------------- | ---------------------------------------- | ------------------------------------------------------------------------- |
-//! | search only            | enabled          | `int8`                                   | model, ranking, and search                                                |
-//! | model only             | disabled         | `int8`                                   | model                                                                     |
-//! | ranking only           | disabled         | `int8`, `ranking`                        | model and ranking                                                         |
-//! | turns only             | disabled         | `int8`, `turns`                          | model, ranking, entity resolution, and turns                              |
-//! | entity resolution only | disabled         | `entity-resolution`, `int8`              | model, ranking, and entity resolution                                     |
-//! | chunker only           | disabled         | `chunker`, `int8`                        | model and chunker                                                         |
-//! | classifier only        | disabled         | `classifier`, `int8`                     | model, ranking, and classifier                                            |
-//! | combined               | enabled          | `chunker`, `classifier`, `int8`, `turns` | model, ranking, search, entity resolution, turns, classifier, and chunker |
+//! | Configuration          | Default features | Additional features                                  | Exposes                                                                             |
+//! | ---------------------- | ---------------- | ---------------------------------------------------- | ----------------------------------------------------------------------------------- |
+//! | search only            | enabled          | `int8`                                               | model, ranking, and search                                                          |
+//! | model only             | disabled         | `int8`                                               | model                                                                               |
+//! | ranking only           | disabled         | `int8`, `ranking`                                    | model and ranking                                                                   |
+//! | turns only             | disabled         | `int8`, `turns`                                      | model, ranking, entity resolution, and turns                                        |
+//! | entity resolution only | disabled         | `entity-resolution`, `int8`                          | model, ranking, and entity resolution                                               |
+//! | chunker only           | disabled         | `chunker`, `int8`                                    | model and chunker                                                                   |
+//! | evidence only          | disabled         | `evidence`, `int8`                                   | model, ranking, search, and evidence                                                |
+//! | classifier only        | disabled         | `classifier`, `int8`                                 | model, ranking, and classifier                                                      |
+//! | combined               | enabled          | `chunker`, `classifier`, `evidence`, `int8`, `turns` | model, ranking, search, entity resolution, turns, classifier, chunker, and evidence |
 //!
 //! A layer whose feature is off is not compiled. `f16` and `int8` add no layer, only the
 //! pooling of their [encodings](model::Encoding), and combine with any configuration.
@@ -116,6 +122,7 @@
 //! | `agent.conversation()`           | `turns`             | `Conversation::new`                                          |
 //! | `agent.conversation_builder()`   | `turns`             | `Conversation::builder`                                      |
 //! | `agent.chunker(config)`          | `chunker`           | `Chunker::new`                                               |
+//! | `agent.evidence_extractor()`     | `evidence`          | `EvidenceExtractor::new`, `EvidenceExtractor::with_settings` |
 //!
 //! Both paths return the same type: the factory calls the direct constructor over the embedder
 //! of the agent, and the direct constructors stay public for firmware that wants one component
@@ -281,6 +288,56 @@
 //! contiguous suffix of the previous passage and shrinks when
 //! the passage would not fit with it. `Chunker::split_sections` takes sections you have
 //! already identified, which must partition the text, and never crosses one.
+//!
+//! # Extracting evidence
+//!
+//! This section needs the `evidence` feature, which enables `search`.
+//!
+//! An `EvidenceExtractor` turns the hits of a search into short, verbatim evidence: the sentences
+//! that answer a question, with the prerequisites and negations they depend on, and the byte range
+//! that locates each one in its hit. It is extractive retrieval, so a span is always one
+//! contiguous slice of one hit, never joined to another and never cut to fit a limit.
+//! `agent.evidence_extractor()` creates it, as does the direct constructor
+//! `EvidenceExtractor::new`. Search with the filters, hints, and ranking you need, then pass the
+//! hits and the question to `extract`:
+//!
+//! ```rust,ignore
+//! use esp_agent::Query;
+//! use esp_agent::evidence::EvidenceLimits;
+//!
+//! let mut corpus = agent.corpus();
+//! corpus.insert("The motor automatically shuts down when its temperature exceeds 85°C.", ());
+//! let question = "When does the motor shut down?";
+//! let candidates = corpus.search(Query::new(question), 1)?;
+//! let evidence = agent
+//!     .evidence_extractor()
+//!     .extract(question, &candidates, EvidenceLimits::new(2, 256))?;
+//! ```
+//!
+//! Each `EvidenceSpan` holds its text, its byte range, its hit, the corpus index and payload of
+//! the hit, and its score. `EvidenceLimits` bound the spans and the bytes of the output, and
+//! `ExtractorLimits` bound the candidates, the sentences, and the context that one call reads.
+//! Call `EvidenceExtractor::with_settings(agent.embedder(), policy, limits)` for your own
+//! `EvidencePolicy`: the similarity threshold, the weight of the identifiers of the question, and
+//! the `ContextCues` of the language.
+//!
+//! Context cues expand spans to keep prerequisites, negations, and references. A span can
+//! fall back to the whole passage, but the extractor rejects detected dangling references.
+//! Keep governing conditions in the same hit as the instruction; the extractor cannot see
+//! missing context across hit boundaries. Abstention and truncation can occur together:
+//!
+//! ```rust,ignore
+//! if evidence.is_truncated() {
+//!     // Report omissions, even if no evidence was returned.
+//! }
+//! if evidence.is_abstention() {
+//!     // No evidence was returned.
+//! }
+//! ```
+//!
+//! `Evidence::is_truncated` is `true` when a limit left candidates, sentences, or spans out, and
+//! `Evidence::omitted` counts them. With the `chunker` feature, store the `Metadata` of each
+//! passage as its payload, and `EvidenceSpan::source_range` maps a span to its source document.
 //!
 //! # Classifying and routing text
 //!
@@ -668,6 +725,9 @@ pub mod classifier;
 #[cfg(feature = "entity-resolution")]
 #[cfg_attr(docsrs, doc(cfg(feature = "entity-resolution")))]
 pub mod entity_resolution;
+#[cfg(feature = "evidence")]
+#[cfg_attr(docsrs, doc(cfg(feature = "evidence")))]
+pub mod evidence;
 pub mod model;
 #[cfg(feature = "ranking")]
 #[cfg_attr(docsrs, doc(cfg(feature = "ranking")))]
