@@ -9,17 +9,17 @@ use crate::config::ChunkError;
 
 /// Counts the tokens of source slices against a limit.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Budget {
-    tokenizer: WordPieceTokenizer,
+pub(crate) struct Budget<B: AsRef<[u8]>> {
+    tokenizer: WordPieceTokenizer<B>,
     max: usize,
 }
 
-impl Budget {
+impl<'m> Budget<&'m [u8]> {
     /// Creates a budget of `max` tokens over the tokenizer of `embedder`.
     ///
     /// The tokenizer may produce one token more than `max`, so a slice that fits exactly is
     /// told apart from one that overflows, even when `max` is the embedder's own limit.
-    pub(crate) fn new(embedder: &Embedder, max: usize) -> Self {
+    pub(crate) fn new(embedder: &Embedder<&'m [u8]>, max: usize) -> Self {
         let mut counter = *embedder;
         counter.config_mut().max_length = max.saturating_add(1);
         Self {

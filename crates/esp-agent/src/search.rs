@@ -111,9 +111,93 @@
 //! ```
 //!
 //! See [`LexicalIndex::heap_size`] to size the index.
+//!
+//! # Packing knowledge on the host
+//!
+//! Firmware can use a `Chunker` to split documents before inserting their passages into a
+//! [`Corpus`], which embeds and indexes them in RAM. With the `corpus-packer` feature, which
+//! enables `search`, the `pack_corpus!` macro does that work while the firmware compiles
+//! and writes a read-only artifact into the firmware image. It expands to
+//! `PackedCorpus::from_bytes(embedder, bytes)`, so it evaluates to a
+//! `Result<PackedCorpus<'static>, PackedCorpusError>`:
+//!
+//! ```rust,ignore
+//! use esp_agent::search::{PackedCorpus, pack_corpus};
+//! use esp_agent::{Embedder, Model, Query, model};
+//!
+//! static USEM: Model = model!("model", encoding = "int8-row");
+//! static EMBEDDER: Embedder = Embedder::new(USEM);
+//!
+//! let corpus: PackedCorpus = pack_corpus!(
+//!     EMBEDDER,
+//!     model = "model",
+//!     encoding = "int8-row",
+//!     sources = ["manuals/px-200.md", "manuals/vx-50.md"],
+//!     chunker = recursive {
+//!         min_tokens: 32,
+//!         max_tokens: 128,
+//!         overlap_tokens: 16,
+//!         separators: ["\n\n", "\n", " "],
+//!     },
+//! )?;
+//! let hits = corpus.search(Query::new("What does error E42 mean?"), 3)?;
+//! ```
+//!
+//! The first argument is the embedder that the firmware uses at run time. `model` is the model
+//! folder and `sources` is one path or a list of paths to UTF-8 documents. Relative paths
+//! resolve against the folder of the `Cargo.toml` of the crate being compiled, as they do for
+//! [`model!`](crate::model!). Pass the `encoding` that the firmware model uses. A document is
+//! named by its path as written, and passages never cross documents. The optional `embedder`
+//! argument sets `max_length` and `normalize`, `chunker` picks a `recursive` or a `semantic`
+//! strategy with its token limits, and `lexical` is `true` by default, `false` to leave the
+//! lexical index out, or `{ candidates: n }`. Without `chunker`, passages have a preferred
+//! minimum of 32 tokens, a maximum of 128, and up to 16 overlap tokens. They split at paragraphs,
+//! lines, and spaces. The build tracks every source
+//! and the model files, so changing one packs the corpus again.
+//!
+//! A corpus is also searched through [`PackedCorpus::search`] with the filters, hints, and
+//! rankings of [`Corpus`], and its hits are [`TextHit`]s that work with the evidence extractor.
+//! Without the lexical index, a lexical or hybrid query fails with
+//! [`SearchError::MissingLexicalIndex`]. Programs that pack on the host, such as a build tool,
+//! use the `esp-agent-corpus-packer` crate and its `CorpusPackerConfig` directly.
+//!
+//! # Loading a packed corpus
+//!
+//! An artifact that was packed earlier, such as a `.espcorpus` file in the firmware image or in
+//! a flash partition, loads with [`PackedCorpus::from_bytes`]. It takes the [`Embedder`](crate::model::Embedder) that
+//! embeds the queries and the bytes, validates the artifact once, and returns a
+//! [`PackedCorpusError`] if the artifact is damaged or was packed for another model or other
+//! embedder settings, or if its metadata tables do not fit on the heap. The vectors, source
+//! text, and lexical index stay in flash. [`PackedCorpus::heap_size`] reports the size of
+//! the metadata tables:
+//!
+//! ```rust,ignore
+//! use esp_agent::search::PackedCorpus;
+//! use esp_agent::{Embedder, Model, Query, model};
+//!
+//! static USEM: Model = model!("model", encoding = "int8-row");
+//!
+//! let embedder = Embedder::new(USEM);
+//! let corpus = PackedCorpus::from_bytes(embedder, include_bytes!("manual.espcorpus"))?;
+//! let hits = corpus.search(Query::new("What does error E42 mean?"), 3)?;
+//! ```
+//!
+//! Each hit carries a [`PackedPassage`] that names its document and byte range, and
+//! [`PackedCorpus::documents`] lists the [`PackedDocument`]s with their names and texts.
+//! [`PackedCorpus::as_bytes`] returns the artifact exactly, without the erased flash after it.
 
+/// Packs documents into a corpus artifact while the firmware compiles and expands to the
+/// expression that loads it with [`PackedCorpus::from_bytes`].
+///
+/// The macro evaluates to a `Result<PackedCorpus<'static>, PackedCorpusError>`. See the
+/// [module guide](crate::search#packing-knowledge-on-the-host) for its arguments.
+#[cfg(feature = "corpus-packer")]
+#[cfg_attr(docsrs, doc(cfg(feature = "corpus-packer")))]
+#[doc(inline)]
+pub use esp_agent_corpus_packer_macros::pack_corpus;
 #[doc(inline)]
 pub use esp_agent_retrieval::{
     Component, Corpus, FusionConfig, Hit, Index, LexicalConfig, LexicalIndex, LexicalScratch,
-    SearchError, SearchStrategy, TextHit,
+    PackedCorpus, PackedCorpusError, PackedDocument, PackedPassage, SearchError, SearchStrategy,
+    TextHit,
 };

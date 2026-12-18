@@ -67,6 +67,15 @@ run_evidence args="": (run_s3 "evidence" args)
 [group('run')]
 run_matcher args="": (run_s3 "matcher" args)
 
+# Flash the packed-corpus console to an ESP32-S3 and open the serial monitor.
+[group('run')]
+run_packed_corpus args="": (run_s3 "packed-corpus" args)
+
+# Flash the packed-corpus firmware that compares the packed and the in-memory corpus to an ESP32-S3 and open the serial monitor.
+[group('run')]
+bench_packed_corpus_s3 args="": download_test_model
+  cargo run --locked --release --package packed-corpus --features compare {{ args }}
+
 # Offset of the `model` partition in examples/partition-model/partitions.csv; keep them equal.
 s3_model_offset := "0x310000"
 
@@ -85,7 +94,7 @@ run_s3_partition args="":
 _run chip_flags scenario args:
   #!/usr/bin/env bash
   set -euo pipefail
-  set -- {{ chip_flags }} {{ if scenario == "" { "" } else if scenario =~ '^(baseline|chunker|classification|entity-resolution|evidence|matcher|semantic-search|home-assistant)$' { "--package " + scenario } else if scenario =~ '^-' { scenario } else { error("unknown scenario '" + scenario + "': use semantic-search, home-assistant, classification, matcher, chunker, entity-resolution, evidence, or baseline") } }} {{ args }}
+  set -- {{ chip_flags }} {{ if scenario == "" { "" } else if scenario =~ '^(baseline|chunker|classification|entity-resolution|evidence|matcher|packed-corpus|semantic-search|home-assistant)$' { "--package " + scenario } else if scenario =~ '^-' { scenario } else { error("unknown scenario '" + scenario + "': use semantic-search, home-assistant, classification, matcher, chunker, entity-resolution, evidence, packed-corpus, or baseline") } }} {{ args }}
   just {{ quote("bench_models_dir=" + bench_models_dir) }} _run_example {{ if scenario == "" { "run-default" } else { "run" } }} "$@"
 
 # Provision explicit baseline model features and optionally run the firmware.

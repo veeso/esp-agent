@@ -20,13 +20,13 @@ use crate::{recursive, semantic};
 /// Split and index with the same embedder configuration, so the token budget that the
 /// chunker checked is the one the store embeds with.
 #[derive(Debug, Clone, Copy)]
-pub struct Chunker<'a> {
-    embedder: Embedder,
-    budget: Budget,
+pub struct Chunker<'a, B: AsRef<[u8]> = &'static [u8]> {
+    embedder: Embedder<B>,
+    budget: Budget<B>,
     config: ChunkConfig<'a>,
 }
 
-impl<'a> Chunker<'a> {
+impl<'a, 'm> Chunker<'a, &'m [u8]> {
     /// Creates a chunker that counts tokens with `embedder` and splits as `config` says.
     ///
     /// # Errors
@@ -34,7 +34,7 @@ impl<'a> Chunker<'a> {
     /// Returns the [`ChunkError`] that names the first invalid limit: a zero or too large
     /// `max_tokens`, a `min_tokens` above it, an `overlap_tokens` that is not below it, an
     /// empty separator, or a threshold that is not between `-1.0` and `1.0`.
-    pub fn new(embedder: &Embedder, config: ChunkConfig<'a>) -> Result<Self, ChunkError> {
+    pub fn new(embedder: &Embedder<&'m [u8]>, config: ChunkConfig<'a>) -> Result<Self, ChunkError> {
         config.validate(embedder)?;
         let mut embedder = *embedder;
         embedder.config_mut().normalize = true;

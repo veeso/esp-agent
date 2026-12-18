@@ -32,6 +32,10 @@ structured responses within resource budgets set by firmware.
 - Return short, verbatim, attributed evidence from search hits, with the prerequisites and
   negations a sentence depends on, or abstain. See the
   [evidence guide](https://esp-agent.veeso.dev/evidence.html).
+- Pack documents on the host into a read-only corpus that the firmware searches in
+  flash, with no run-time chunking, passage embedding, or index building. Semantic
+  and hybrid searches still embed the query on the device. See the
+  [packed knowledge guide](https://esp-agent.veeso.dev/packed-corpus.html).
 - Recognize declared commands and pass typed actions to firmware. The
   [home assistant example](https://esp-agent.veeso.dev/turns.html#example-with-the-home-assistant)
   shows how to clarify which lamp the user means and resolve “it” in a follow-up.
@@ -86,6 +90,13 @@ To extract evidence from search hits, add the `evidence` feature, which enables 
 esp-agent = { version = "0.9", features = ["evidence", "int8"] }
 ```
 
+To pack documents on the host, add the `corpus-packer` feature, which enables `search`.
+
+```toml
+[dependencies]
+esp-agent = { version = "0.9", features = ["corpus-packer", "int8"] }
+```
+
 To recognize commands without search, add the `turns` feature.
 
 ```toml
@@ -130,6 +141,7 @@ data in flash.
 | `EntityResolver`     | `entity-resolution` | `EntityResolver::new(&e, catalog, policy)`, `EntityResolver::with_limits`    |
 | `Conversation`       | `turns`             | `Conversation::new(e)`, `Conversation::builder(e)`                           |
 | `Chunker`            | `chunker`           | `Chunker::new(&e, config)`                                                   |
+| `PackedCorpus`       | `search`            | `PackedCorpus::from_bytes(e, bytes)`                                         |
 | `EvidenceExtractor`  | `evidence`          | `EvidenceExtractor::new(&e)`, `EvidenceExtractor::with_settings`             |
 
 In the table, `e` is an `Embedder`. The library does not route requests or keep
@@ -297,6 +309,44 @@ With the `chunker` feature, store the `Metadata` of each passage as its payload,
 `span.source_range(metadata.range.start)` gives the bytes of the span in the source
 document. Run the [evidence example](https://esp-agent.veeso.dev/evidence.html#run-the-evidence-example)
 on an ESP32-S3 with `just run_evidence`.
+
+### Pack knowledge on the host
+
+Firmware can use a `Chunker` to split documents before inserting their passages
+into a `Corpus`, which embeds and indexes them in RAM. The `pack_corpus!` macro
+does that work at build time and writes a read-only artifact into the firmware
+image. `PackedCorpus` searches it in flash with the same `Query` and the same
+hits. The macro needs the `corpus-packer` feature, which enables `search`, and
+evaluates to a
+`Result<PackedCorpus<'static>, PackedCorpusError>`:
+
+```rust
+use esp_agent::search::{PackedCorpus, pack_corpus};
+use esp_agent::{Embedder, Model, Query, model};
+
+static USEM: Model = model!("model", encoding = "int8-row");
+static EMBEDDER: Embedder = Embedder::new(USEM);
+
+let corpus: PackedCorpus = pack_corpus!(
+    EMBEDDER,
+    model = "model",
+    encoding = "int8-row",
+    sources = ["manuals/px-200.md", "manuals/vx-50.md"],
+    chunker = recursive {
+        min_tokens: 32,
+        max_tokens: 128,
+        overlap_tokens: 16,
+        separators: ["\n\n", "\n", " "],
+    },
+)?;
+let hits = corpus.search(Query::new("What does error E42 mean?"), 3)?;
+```
+
+`PackedCorpus::from_bytes(embedder, bytes)` loads an artifact that was packed
+earlier, such as one in a flash partition. It rejects an artifact that is damaged
+or was packed for another model or other embedder settings. See the
+[Packed Knowledge guide](https://esp-agent.veeso.dev/packed-corpus.html) for the
+arguments, the host library, and the artifact format.
 
 ### Resolve entities
 

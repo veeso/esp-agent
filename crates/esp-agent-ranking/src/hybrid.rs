@@ -150,7 +150,7 @@ impl<T> HybridIndex<T> {
         H: Predicate<T>,
     {
         fusion::search_into(
-            &self.index,
+            self.index.rows(),
             Some(&self.lexical),
             Some(vector),
             &query,

@@ -36,8 +36,10 @@
 //!   [`WordPieceTokenizer`](model::WordPieceTokenizer), [`Scratch`](model::Scratch), and
 //!   [`model!`].
 //! * `search` re-exports [`esp-agent-retrieval`](esp_agent_retrieval), which searches stored
-//!   texts: [`Corpus`](search::Corpus) and [`Index`](search::Index). It exists with the `search`
-//!   feature, which is on by default.
+//!   texts: [`Corpus`](search::Corpus), [`PackedCorpus`](search::PackedCorpus), and
+//!   [`Index`](search::Index). It exists with the `search` feature, which is on by default. The
+//!   `corpus-packer` feature adds the `pack_corpus!` macro, which packs documents while the
+//!   firmware compiles.
 //! * `chunker` re-exports `esp-agent-chunker`, which splits documents into token-bounded passages
 //!   that trace back to their source: `Chunker`, `ChunkConfig`, `Passage`, `Section`, and
 //!   `ChunkError`. It exists only with the `chunker` feature.
@@ -70,6 +72,7 @@
 //! | `ranking`           | Enable the `ranking` module. `search`, `classifier`, `entity-resolution`, and `turns` enable it.                                   |         |
 //! | `chunker`           | Enable the `chunker` module: splitting documents into traceable passages.                                                         |         |
 //! | `classifier`        | Enable the `classifier` module: classification and routing by meaning.                                                            |         |
+//! | `corpus-packer`     | Enable `search::pack_corpus!`, which packs documents into a read-only corpus while the firmware compiles. It enables `search`.    |         |
 //! | `evidence`          | Enable the `evidence` module: verbatim evidence from search hits. It enables `search`.                                            |         |
 //! | `f16`               | Pool model tables of `f16` weights.                                                                                               |         |
 //! | `int8`              | Pool model tables of 8-bit codes.                                                                                                 |         |
@@ -120,6 +123,7 @@
 //! | Component            | Feature             | Constructor                                                                  |
 //! | -------------------- | ------------------- | ---------------------------------------------------------------------------- |
 //! | `Corpus`             | `search`            | `Corpus::new(e)`, `Corpus::with_capacity(e, n)`                              |
+//! | `PackedCorpus`       | `search`            | `PackedCorpus::from_bytes(e, bytes)`                                         |
 //! | `SemanticClassifier` | `classifier`        | `SemanticClassifier::new(&e)`, `SemanticClassifier::with_limits(&e, limits)` |
 //! | `EntityResolver`     | `entity-resolution` | `EntityResolver::new(&e, catalog, policy)`, `EntityResolver::with_limits`    |
 //! | `Conversation`       | `turns`             | `Conversation::new(e)`, `Conversation::builder(e)`                           |
@@ -255,6 +259,70 @@
 //! ```
 //!
 //! See [`search::LexicalIndex::heap_size`] to size the index.
+//!
+//! # Packing knowledge on the host
+//!
+//! This section needs the `corpus-packer` feature, which enables `search`.
+//!
+//! Firmware can use a `Chunker` to split documents before inserting their passages into a
+//! `Corpus`, which embeds and indexes them in RAM. The `search::pack_corpus!` macro does
+//! that work while the firmware compiles and writes a read-only artifact into the firmware
+//! image. It expands to
+//! `PackedCorpus::from_bytes(embedder, bytes)`, so it evaluates to a
+//! `Result<PackedCorpus<'static>, PackedCorpusError>`:
+//!
+//! ```rust,ignore
+//! use esp_agent::search::{PackedCorpus, pack_corpus};
+//! use esp_agent::{Embedder, Model, Query, model};
+//!
+//! static USEM: Model = model!("model", encoding = "int8-row");
+//! static EMBEDDER: Embedder = Embedder::new(USEM);
+//!
+//! let corpus: PackedCorpus = pack_corpus!(
+//!     EMBEDDER,
+//!     model = "model",
+//!     encoding = "int8-row",
+//!     sources = ["manuals/px-200.md", "manuals/vx-50.md"],
+//!     chunker = recursive {
+//!         min_tokens: 32,
+//!         max_tokens: 128,
+//!         overlap_tokens: 16,
+//!         separators: ["\n\n", "\n", " "],
+//!     },
+//! )?;
+//! let hits = corpus.search(Query::new("What does error E42 mean?"), 3)?;
+//! ```
+//!
+//! Relative paths resolve against the folder of the `Cargo.toml` of the crate being compiled,
+//! and a document is named by its path as written. Pass the `encoding` that the firmware model
+//! uses. The optional `embedder`, `chunker`, and `lexical` arguments set the embedder
+//! settings, the chunking strategy, and the lexical index. The build tracks every source and
+//! the model files, so changing one packs the corpus again.
+//!
+//! # Loading a packed corpus
+//!
+//! This section needs the `search` feature.
+//!
+//! `PackedCorpus::from_bytes(embedder, bytes)` loads an artifact that was packed earlier, such
+//! as a `.espcorpus` file in the firmware image or in a flash partition. It validates the
+//! artifact once and returns a `PackedCorpusError` if it is damaged or was packed for another
+//! model or other embedder settings, or if its metadata tables do not fit on the heap.
+//! The vectors, source text, and lexical index stay in flash:
+//!
+//! ```rust,ignore
+//! use esp_agent::search::PackedCorpus;
+//! use esp_agent::{Embedder, Model, Query, model};
+//!
+//! static USEM: Model = model!("model", encoding = "int8-row");
+//!
+//! let embedder = Embedder::new(USEM);
+//! let corpus = PackedCorpus::from_bytes(embedder, include_bytes!("manual.espcorpus"))?;
+//! let hits = corpus.search(Query::new("What does error E42 mean?"), 3)?;
+//! ```
+//!
+//! A packed corpus is searched with the filters, hints, and rankings of a `Corpus`, and its
+//! hits are `TextHit`s with a `PackedPassage` payload that names the document and the byte
+//! range.
 //!
 //! # Splitting documents into passages
 //!

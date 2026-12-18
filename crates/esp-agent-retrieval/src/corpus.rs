@@ -234,7 +234,7 @@ impl<T> Corpus<T> {
         let vector = (strategy != SearchStrategy::Lexical)
             .then(|| self.embedder.embed_scratch(query.text(), scratch));
         search_into(
-            &self.index,
+            self.index.rows(),
             self.lexical.as_ref(),
             vector,
             &query,

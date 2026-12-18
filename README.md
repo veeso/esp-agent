@@ -37,6 +37,10 @@ structured responses within resource budgets set by firmware.
   negations a sentence depends on, or abstain. See the
   [evidence guide](https://esp-agent.veeso.dev/evidence.html) and the
   [manual diagnostics walkthrough](https://esp-agent.veeso.dev/diagnostics.html).
+- Pack documents on the host into a read-only corpus that the firmware searches in
+  flash, with no run-time chunking, passage embedding, or index building. Semantic
+  and hybrid searches still embed the query on the device. See the
+  [packed knowledge guide](https://esp-agent.veeso.dev/packed-corpus.html).
 - Recognize declared commands and pass typed actions to firmware. The
   [home assistant example](https://esp-agent.veeso.dev/turns.html#example-with-the-home-assistant)
   shows how to clarify which lamp the user means and resolve “it” in a follow-up.
@@ -101,6 +105,13 @@ To extract evidence from search hits, add the `evidence` feature, which enables 
 esp-agent = { version = "0.9", features = ["evidence", "int8"] }
 ```
 
+To pack documents on the host, add the `corpus-packer` feature, which enables `search`.
+
+```toml
+[dependencies]
+esp-agent = { version = "0.9", features = ["corpus-packer", "int8"] }
+```
+
 To recognize commands without search, add the `turns` feature.
 
 ```toml
@@ -145,6 +156,7 @@ data in flash.
 | `EntityResolver`     | `entity-resolution` | `EntityResolver::new(&e, catalog, policy)`, `EntityResolver::with_limits`    |
 | `Conversation`       | `turns`             | `Conversation::new(e)`, `Conversation::builder(e)`                           |
 | `Chunker`            | `chunker`           | `Chunker::new(&e, config)`                                                   |
+| `PackedCorpus`       | `search`            | `PackedCorpus::from_bytes(e, bytes)`                                         |
 | `EvidenceExtractor`  | `evidence`          | `EvidenceExtractor::new(&e)`, `EvidenceExtractor::with_settings`             |
 
 In the table, `e` is an `Embedder`. The library does not route requests or keep
@@ -384,6 +396,65 @@ With the `chunker` feature, store the `Metadata` of each passage as its payload,
 `span.source_range(metadata.range.start)` gives the bytes of the span in the source
 document. Run the [evidence example](https://esp-agent.veeso.dev/evidence.html#run-the-evidence-example)
 on an ESP32-S3 with `just run_evidence`.
+
+### Pack knowledge on the host
+
+Firmware can use a `Chunker` to split documents before inserting their passages
+into a `Corpus`, which embeds and indexes them in RAM. The `pack_corpus!` macro
+does that work at build time and writes a read-only artifact into the firmware
+image. `PackedCorpus` searches it in flash with the same `Query` and the same
+hits. The macro needs the `corpus-packer` feature, which enables `search`, and
+evaluates to a
+`Result<PackedCorpus<'static>, PackedCorpusError>`:
+
+```rust
+use esp_agent::search::{PackedCorpus, pack_corpus};
+use esp_agent::{Embedder, Model, Query, model};
+
+static USEM: Model = model!("model", encoding = "int8-row");
+static EMBEDDER: Embedder = Embedder::new(USEM);
+
+let corpus: PackedCorpus = pack_corpus!(
+    EMBEDDER,
+    model = "model",
+    encoding = "int8-row",
+    sources = ["manuals/px-200.md", "manuals/vx-50.md"],
+    chunker = recursive {
+        min_tokens: 32,
+        max_tokens: 128,
+        overlap_tokens: 16,
+        separators: ["\n\n", "\n", " "],
+    },
+)?;
+let hits = corpus.search(Query::new("What does error E42 mean?"), 3)?;
+```
+
+`PackedCorpus::from_bytes(embedder, bytes)` loads an artifact that was packed
+earlier, such as one in a flash partition. It rejects an artifact that is damaged
+or was packed for another model or other embedder settings. See the
+[Packed Knowledge guide](https://esp-agent.veeso.dev/packed-corpus.html) for the
+arguments, the host library, and the artifact format.
+
+The `packed-corpus` example compares loading a packed corpus with building the
+same corpus in memory. `just bench_packed_corpus_s3` now times the first packed
+load and reuses that corpus for the query measurements. The table records an
+earlier run that timed a packed reload and the first in-memory build:
+
+| Measure                  | In-memory `Corpus` | `PackedCorpus`         |
+| ------------------------ | ------------------ | ---------------------- |
+| Setup time               | 593 ms (build)     | 14 ms (reload)         |
+| Heap                     | 109,664 B          | 1,556 B                |
+| Flash                    | 15,858 B           | 73,234 B               |
+| Semantic query           | 2,077 µs           | 3,107 µs               |
+| Hybrid query             | 4,255 µs           | 5,582 µs               |
+| Largest score difference | reference          | 0 (same top 3 indices) |
+
+Measured with the release profile on an ESP32-S3 (revision v0.2) on 2026-12-18.
+The first packed load was not timed, and query latencies are after warm-up. The
+comparison ran with a 204,800-byte heap, because the in-memory corpus fails an
+allocation with the default 73,744-byte heap. The
+[Packed Knowledge guide](https://esp-agent.veeso.dev/packed-corpus.html#measured-costs)
+has the details.
 
 ### Resolve entities
 
@@ -752,21 +823,23 @@ guarantee it will fit. Rebuild any stored embeddings when you switch models.
 
 The library is split into layer crates, and `esp-agent` re-exports them all:
 
-| Crate                         | What it holds                                                                                                                                                                         |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `esp-agent-model`             | `Model`, the WordPiece tokenizer, `Embedder`, and `model!`                                                                                                                            |
-| `esp-agent-chunker`           | `Chunker`, `ChunkConfig`, `Passage`, and `Section` for splitting documents into passages                                                                                              |
-| `esp-agent-classifier`        | `SemanticClassifier`, `RankedLabel`, `MatchPolicy`, and `ClassifierLimits` for classification and routing                                                                             |
-| `esp-agent-entity-resolution` | `EntityCatalog`, `EntityResolver`, `ResolveScope`, `TargetCatalog`, and `TargetLookup`: your entities and the resolution of references to their IDs                                   |
-| `esp-agent-evidence`          | `EvidenceExtractor`, `EvidenceLimits`, `Evidence`, and `EvidenceSpan` for verbatim, attributed evidence from search hits                                                              |
-| `esp-agent-ranking`           | `Ranking`, `Query`, `Index`, and `LexicalIndex`, the ranking that search, classification, and turns share                                                                             |
-| `esp-agent-retrieval`         | `Corpus` and `TextHit`, the stored-text search                                                                                                                                        |
-| `esp-agent-turns`             | `Conversation`, vocabularies, `targets!`, `target!`, and `vocabulary!`                                                                                                                |
-| `esp-agent`                   | The facade: the `Embedder` and `model!` exports, the `model`, `ranking`, `chunker`, `classifier`, `entity_resolution`, `evidence`, `search`, and `turns` modules, and the crate guide |
-| `esp-agent-model-macros`      | The build-time helper of `model!`                                                                                                                                                     |
-| `esp-agent-turns-macros`      | Build-time helpers for the turn macros and the `TurnCommands` derive                                                                                                                  |
-| `esp-agent-patterns`          | The command pattern rules the turn crates share                                                                                                                                       |
-| `esp-agent-pack`              | The model compiler and the `esp-agent-pack` command                                                                                                                                   |
+| Crate                            | What it holds                                                                                                                                                                         |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `esp-agent-model`                | `Model`, the WordPiece tokenizer, `Embedder`, and `model!`                                                                                                                            |
+| `esp-agent-chunker`              | `Chunker`, `ChunkConfig`, `Passage`, and `Section` for splitting documents into passages                                                                                              |
+| `esp-agent-classifier`           | `SemanticClassifier`, `RankedLabel`, `MatchPolicy`, and `ClassifierLimits` for classification and routing                                                                             |
+| `esp-agent-entity-resolution`    | `EntityCatalog`, `EntityResolver`, `ResolveScope`, `TargetCatalog`, and `TargetLookup`: your entities and the resolution of references to their IDs                                   |
+| `esp-agent-evidence`             | `EvidenceExtractor`, `EvidenceLimits`, `Evidence`, and `EvidenceSpan` for verbatim, attributed evidence from search hits                                                              |
+| `esp-agent-ranking`              | `Ranking`, `Query`, `Index`, and `LexicalIndex`, the ranking that search, classification, and turns share                                                                             |
+| `esp-agent-retrieval`            | `Corpus`, `PackedCorpus`, and `TextHit`, the stored-text search                                                                                                                       |
+| `esp-agent-turns`                | `Conversation`, vocabularies, `targets!`, `target!`, and `vocabulary!`                                                                                                                |
+| `esp-agent`                      | The facade: the `Embedder` and `model!` exports, the `model`, `ranking`, `chunker`, `classifier`, `entity_resolution`, `evidence`, `search`, and `turns` modules, and the crate guide |
+| `esp-agent-corpus-packer`        | The host library that packs documents into a corpus artifact: `pack_corpus` and `CorpusPackerConfig`                                                                                  |
+| `esp-agent-corpus-packer-macros` | The build-time helper of `pack_corpus!`                                                                                                                                               |
+| `esp-agent-model-macros`         | The build-time helper of `model!`                                                                                                                                                     |
+| `esp-agent-turns-macros`         | Build-time helpers for the turn macros and the `TurnCommands` derive                                                                                                                  |
+| `esp-agent-patterns`             | The command pattern rules the turn crates share                                                                                                                                       |
+| `esp-agent-pack`                 | The model compiler and the `esp-agent-pack` command                                                                                                                                   |
 
 - `crates/esp-agent-model/src/lib.rs` defines the public `model!` macro. Its
   `compile_model!` helper in `crates/esp-agent-model-macros/` turns
@@ -781,6 +854,8 @@ The library is split into layer crates, and `esp-agent` re-exports them all:
 - `crates/esp-agent-classifier/src/classifier.rs` is `SemanticClassifier`, which embeds the examples of each label once and ranks labels for a `Query` by their best example, and `src/policy.rs` holds `MatchPolicy`, `Evidence`, and `MatchDecision`, which `decide` returns.
 - `crates/esp-agent-evidence/src/extractor.rs` is `EvidenceExtractor`, which scores the sentences of search hits against the query, selects those above a threshold, expands them with `src/context.rs`, merges the spans, and fits them into the output limits. `src/sentences.rs` splits a hit into sentences with byte ranges, `src/settings.rs` holds `EvidenceLimits`, `ExtractorLimits`, `EvidencePolicy`, and `ContextCues`, and `src/evidence.rs` holds `Evidence`, `EvidenceSpan`, `SpanContext`, and `Omitted`.
 - `crates/esp-agent-retrieval/src/corpus.rs` is `Corpus`, which pairs an `Embedder` with an `Index` of `esp-agent-ranking`, keeps the original texts, and searches them for the closest ones with a `Query`.
+- `crates/esp-agent-retrieval/src/packed.rs` is `PackedCorpus`, the read-only corpus that validates a corpus artifact once and searches its vectors, text, and lexical index in place, with `PackedPassage`, `PackedDocument`, and `PackedCorpusError`.
+- `crates/esp-agent-corpus-packer/` is the `std` host library: `src/pack.rs` is `pack_corpus`, which chunks, embeds, and indexes documents, `src/config.rs` holds `CorpusPackerConfig` and `SourceDocument`, and `src/artifact.rs` writes the artifact. `crates/esp-agent-corpus-packer-macros/` compiles `pack_corpus!` on top of it.
 - `crates/esp-agent-entity-resolution/src/lookup.rs` is the `TargetLookup` trait and `TargetMatch`, `src/catalog.rs` is `TargetCatalog<T>`, the read-only catalog that `targets!` builds, `src/entity.rs` is `EntityCatalog<T, S>`, the owned catalog that firmware fills at runtime, with `Entity<T, S>`, and `src/resolver.rs` is `EntityResolver`, which owns a catalog, caches the embedded prototypes of its entities, and resolves a reference within a scope by name, alias, and meaning.
 - `crates/esp-agent-turns/src/conversation.rs` is `Conversation`, which runs conversation turns. `crates/esp-agent-turns/src/context.rs` holds its bounded memory and the `TurnHandler` types. `crates/esp-agent-turns/src/commands.rs` is the `TurnCommands` trait, the switchable `CommandHandler` and its `Vocabulary`, and the matching helpers. `crates/esp-agent-turns/src/runtime_vocabulary.rs` is `RuntimeVocabulary`, the vocabulary that firmware builds from strings at runtime. `crates/esp-agent-turns/src/semantic.rs` ranks the active phrases against a line with the ranking, filter, and hint of the query and reads the target and values of the winner from the original text. `crates/esp-agent-turns/src/spelling.rs` corrects typing mistakes toward the words of the commands and devices. `crates/esp-agent-patterns` holds the pattern rules that the turn crate and the macros share. `crates/esp-agent-turns-macros/src/catalog.rs` and `commands.rs` compile the static catalog and command declarations, `target.rs` compiles the arguments of `target!`, and `vocabulary.rs` compiles `vocabulary!`.
 - `examples/` holds one firmware crate per example, plus the code they share:
@@ -795,6 +870,7 @@ The library is split into layer crates, and `esp-agent` re-exports them all:
     is a serial console for resolving lamp references by name, alias, or description in a room.
   - `examples/home-assistant` drives two simulated lamps through `Conversation::turn`.
     Its catalog, vocabulary, and brightness question live in `src/home.rs`.
+  - `examples/packed-corpus` answers questions about two synthetic manuals that `pack_corpus!` packs at build time and `PackedCorpus` searches in flash, and with its `compare` feature measures it against an in-memory `Corpus`.
   - `examples/baseline` runs the frozen baseline workload once and prints its
     board measurements.
   - `examples/partition-model` is the ESP32-S3 search console that reads its
@@ -911,7 +987,7 @@ cargo install mdbook-mermaid --version 0.17.1 --locked
 ## Run the example
 
 The build and run recipes target the example firmware crates `semantic-search`,
-`chunker`, `evidence`, `classification`, `matcher`, `entity-resolution`, `home-assistant`, and `baseline`, and for the ESP32-S3 also
+`chunker`, `evidence`, `classification`, `matcher`, `entity-resolution`, `home-assistant`, `packed-corpus`, and `baseline`, and for the ESP32-S3 also
 `partition-model`. Select exactly one chip per build. Every command goes
 through a `just` recipe:
 recipes with the suffix `_s3`, `_s31`, `_c5`, `_c6`, `_p4`, `_esp32`, `_s2`, `_c2`, `_c3`, `_c61`, or `_h2` run for one chip.
@@ -990,6 +1066,7 @@ just run_chunker
 just run_evidence
 just run_classification
 just run_matcher
+just run_packed_corpus
 just run_s3 entity-resolution
 just run_s3 home-assistant
 just run_s31 home-assistant

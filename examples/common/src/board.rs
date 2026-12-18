@@ -64,10 +64,19 @@ pub fn init_board() -> (SerialInput<'static>, FLASH<'static>) {
 
     // The reclaimed RAM of the ESP32-S3 holds at most 65552 bytes, so a second region in the
     // main RAM brings the heap to the same size as on the other chips.
-    #[cfg(feature = "esp32s3")]
+    //
+    // The `large-heap` feature gives the ESP32-S3 a 204,800-byte heap (200 KiB) for the
+    // `compare` build of `packed-corpus`, which builds a whole corpus in memory. Other builds
+    // keep the 73,744-byte heap that their documented measurements use.
+    #[cfg(all(feature = "esp32s3", not(feature = "large-heap")))]
     {
         esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: 65552);
         esp_alloc::heap_allocator!(size: 8192);
+    }
+    #[cfg(all(feature = "esp32s3", feature = "large-heap"))]
+    {
+        esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: 65552);
+        esp_alloc::heap_allocator!(size: 139248);
     }
     #[cfg(not(feature = "esp32s3"))]
     esp_alloc::heap_allocator!(size: 73744);

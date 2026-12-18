@@ -4,8 +4,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
-use crate::index::{Component, CosineQuery, Hit, Index, sift_down};
-use crate::lexical::{LexicalIndex, LexicalScratch};
+use crate::index::{Component, CosineQuery, Hit, Rows, sift_down};
+use crate::lexical::{LexicalIndex, LexicalScratch, LexicalSource};
 use crate::query::{Predicate, Query};
 use crate::ranking::{FusionConfig, Ranking, SearchError, SearchStrategy};
 
@@ -23,7 +23,7 @@ pub(crate) struct Candidate {
     fused: f32,
 }
 
-/// Replaces the contents of `hits` with the `top_k` best rows of `index` for `query`.
+/// Replaces the contents of `hits` with the `top_k` best `rows` for `query`.
 ///
 /// This is the corpus search that [`HybridIndex`](crate::HybridIndex) and the text stores of
 /// the other crates share. The ranking of `query` is validated first, in this order: the
@@ -42,11 +42,11 @@ pub(crate) struct Candidate {
 ///
 /// # Panics
 ///
-/// Panics if the ranking has a semantic branch, `top_k` is not zero, `index` holds rows,
-/// and `vector` is `None`, or if `vector` does not have the dimension of `index`.
-pub fn search_into<'i, T, F, H>(
-    index: &'i Index<T>,
-    lexical: Option<&LexicalIndex>,
+/// Panics if the ranking has a semantic branch, `top_k` is not zero, `rows` is not empty,
+/// and `vector` is `None`, or if `vector` does not have the dimension of `rows`.
+pub fn search_into<'i, T, F, H, L>(
+    rows: Rows<'i, T>,
+    lexical: Option<&L>,
     vector: Option<&[f32]>,
     query: &Query<'_, T, F, H>,
     top_k: usize,
@@ -56,6 +56,7 @@ pub fn search_into<'i, T, F, H>(
 where
     F: Predicate<T>,
     H: Predicate<T>,
+    L: LexicalSource,
 {
     let ranking = query.ranking();
     ranking.validate()?;
@@ -65,7 +66,7 @@ where
         _ => Some(lexical.ok_or(SearchError::MissingLexicalIndex)?),
     };
     hits.clear();
-    if top_k == 0 || index.is_empty() {
+    if top_k == 0 || rows.is_empty() {
         return Ok(());
     }
     let eligible = |payload: &T| query.accepts(payload);
@@ -74,14 +75,10 @@ where
         .then(|| vector.expect("a ranking with a semantic branch needs the query vector"));
     if let Some(lexical) = lexical {
         if let Some(vector) = vector {
-            assert_eq!(
-                vector.len(),
-                index.dim(),
-                "query must have `dim` components"
-            );
+            assert_eq!(vector.len(), rows.dim(), "query must have `dim` components");
         }
         pooled_search_into(
-            index,
+            rows,
             lexical,
             vector,
             query.text(),
@@ -93,7 +90,7 @@ where
             hits,
         );
     } else if let Some(vector) = vector {
-        index.search_filtered_into(vector, top_k, eligible, preferred, hits);
+        rows.search_filtered_into(vector, top_k, eligible, preferred, hits);
     }
     Ok(())
 }
@@ -111,8 +108,8 @@ where
     reason = "the search needs the store, the query, and both predicates and buffers"
 )]
 fn pooled_search_into<'k, T>(
-    index: &'k Index<T>,
-    lexical: &LexicalIndex,
+    rows: Rows<'k, T>,
+    lexical: &impl LexicalSource,
     vector: Option<&[f32]>,
     text: &str,
     top_k: usize,
@@ -123,7 +120,7 @@ fn pooled_search_into<'k, T>(
     hits: &mut Vec<Hit<'k, T>>,
 ) {
     hits.clear();
-    let pool = top_k.max(lexical.config().candidates).min(index.len());
+    let pool = top_k.max(lexical.config().candidates).min(rows.len());
     if pool == 0 {
         return;
     }
@@ -143,7 +140,7 @@ fn pooled_search_into<'k, T>(
     let lexical_score = |candidate: &Candidate| candidate.lexical;
     let semantic_score = |candidate: &Candidate| candidate.semantic;
     for (position, &bm25) in scores.iter().enumerate() {
-        let payload = index.payload(position);
+        let payload = rows.payload(position);
         if !eligible(payload) {
             continue;
         }
@@ -155,7 +152,7 @@ fn pooled_search_into<'k, T>(
         };
         keep(lexical_pool, candidate, lexical_score);
         if let Some(query) = &query {
-            let semantic = index.cosine(query, position);
+            let semantic = rows.cosine(query, position);
             keep(
                 semantic_pool,
                 Candidate {
@@ -214,7 +211,7 @@ fn pooled_search_into<'k, T>(
         hits.push(Hit {
             score: candidate.fused,
             index: position,
-            payload: index.payload(position),
+            payload: rows.payload(position),
             semantic: (candidate.semantic_rank != 0).then_some(Component {
                 rank: candidate.semantic_rank as usize,
                 score: candidate.semantic,

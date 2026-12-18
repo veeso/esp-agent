@@ -94,6 +94,18 @@ pub(crate) fn largest_allocation_during(f: impl FnOnce()) -> usize {
     LARGEST.with(Cell::get)
 }
 
+/// Returns the net change in live heap bytes on the calling thread.
+#[cfg(test)]
+#[allow(
+    dead_code,
+    reason = "only the corpus packer checks for retained heap bytes"
+)]
+pub(crate) fn retained_heap_during(f: impl FnOnce()) -> isize {
+    let before = LIVE.with(Cell::get);
+    f();
+    LIVE.with(Cell::get) - before
+}
+
 #[test]
 fn counter_sees_allocations() {
     assert_eq!(
