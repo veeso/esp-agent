@@ -53,7 +53,7 @@ pub(crate) fn vocab_blob(entries: &[(&str, u32)]) -> &'static [u8] {
 }
 
 /// A vocabulary over `entries`.
-pub(crate) fn vocab(entries: &[(&str, u32)]) -> Vocab {
+pub(crate) fn vocab(entries: &[(&str, u32)]) -> Vocab<&'static [u8]> {
     Vocab::new(vocab_blob(entries))
 }
 

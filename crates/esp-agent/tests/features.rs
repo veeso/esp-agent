@@ -28,6 +28,7 @@ pub fn root_query(text: &str) -> esp_agent::Query<'_, u16> { esp_agent::Query::n
 
 const SEARCH: &str = r#"
 pub use esp_agent::search::{Corpus, Hit, Index, TextHit};
+pub use esp_agent::search::{PackedCorpus, PackedCorpusError, PackedDocument, PackedPassage};
 pub fn store(model: Model) -> Corpus<u32> { Corpus::new(Embedder::new(model)) }
 pub fn best(corpus: &Corpus<u32>, query: &str) -> usize { corpus.search(esp_agent::ranking::Query::new(query), 1).unwrap().len() }
 "#;
@@ -55,6 +56,11 @@ pub use esp_agent::entity_resolution::{
 pub fn resolver(e: &Embedder) -> Result<EntityResolver<u8, ()>, ResolverError<u8>> {
     EntityResolver::new(e, EntityCatalog::new(), ResolvePolicy::DEFAULT)
 }
+"#;
+
+const CORPUS_PACKER: &str = r#"
+pub use esp_agent::search::pack_corpus;
+pub use esp_agent::search::Corpus as MemoryCorpus;
 "#;
 
 const CHUNKER: &str = r#"
@@ -108,9 +114,9 @@ const ENTITY_RESOLUTION_ONLY: &str =
 const CLASSIFIER_ONLY: &str = r#", default-features = false, features = ["classifier"]"#;
 const SEARCH_AND_TURNS: &str = r#", features = ["turns"]"#;
 const EVIDENCE_ONLY: &str = r#", default-features = false, features = ["evidence"]"#;
+const CORPUS_PACKER_ONLY: &str = r#", default-features = false, features = ["corpus-packer"]"#;
 const CHUNKER_ONLY: &str = r#", default-features = false, features = ["chunker"]"#;
-const ALL_FEATURES: &str =
-    r#", features = ["chunker", "classifier", "evidence", "f16", "int8", "turns"]"#;
+const ALL_FEATURES: &str = r#", features = ["chunker", "classifier", "corpus-packer", "evidence", "f16", "int8", "turns"]"#;
 
 /// One feature set of the facade and the crates it must and must not compile.
 struct Case {
@@ -121,7 +127,7 @@ struct Case {
     absent: &'static [&'static str],
 }
 
-const CASES: [Case; 10] = [
+const CASES: [Case; 11] = [
     Case {
         name: "minimal",
         attributes: MINIMAL,
@@ -267,6 +273,28 @@ const CASES: [Case; 10] = [
         ],
     },
     Case {
+        name: "corpus-packer-only",
+        attributes: CORPUS_PACKER_ONLY,
+        sources: &[MODEL, RANKING, SEARCH, CORPUS_PACKER],
+        present: &[
+            "esp-agent-model",
+            "esp-agent-ranking",
+            "esp-agent-retrieval",
+        ],
+        absent: &[
+            "esp-agent-evidence",
+            "esp-agent-entity-resolution",
+            "esp-agent-chunker",
+            "esp-agent-classifier",
+            "esp-agent-corpus-packer",
+            "esp-agent-turns",
+            "esp-agent-patterns",
+            "esp-agent-pack",
+            "serde",
+            "serde_json",
+        ],
+    },
+    Case {
         name: "search-and-turns",
         attributes: SEARCH_AND_TURNS,
         sources: &[MODEL, RANKING, SEARCH, ENTITY_RESOLUTION, TURNS],
@@ -295,6 +323,7 @@ const CASES: [Case; 10] = [
             TURNS,
             CLASSIFIER,
             CHUNKER,
+            CORPUS_PACKER,
             EVIDENCE,
         ],
         present: &[
@@ -307,7 +336,12 @@ const CASES: [Case; 10] = [
             "esp-agent-classifier",
             "esp-agent-evidence",
         ],
-        absent: &["esp-agent-pack"],
+        absent: &[
+            "esp-agent-corpus-packer",
+            "esp-agent-pack",
+            "serde",
+            "serde_json",
+        ],
     },
 ];
 
@@ -436,6 +470,125 @@ fn modules_are_absent_without_their_feature() {
 }
 
 #[test]
+fn pack_corpus_expands_in_a_downstream_crate_with_a_keyword_alias() {
+    let suite = tempfile::tempdir().unwrap();
+    let target = suite.path().join("target");
+    let root = suite.path().join("pack-corpus");
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let model = fixtures.join("esp-agent-model/tests/fixtures/tiny-3d");
+    let library_path = serde_json::to_string(env!("CARGO_MANIFEST_DIR")).unwrap();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        format!(
+            "[package]\nname = \"feature-test\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+             [dependencies]\ntype = {{ package = \"esp-agent\", path = {library_path}{CORPUS_PACKER_ONLY} }}\n"
+        ),
+    )
+    .unwrap();
+    let tokenizer = fs::read_to_string(model.join("tokenizer.json")).unwrap();
+    let changed_tokenizer = tokenizer.replace("\"hello\"", "\"world\"");
+    assert_ne!(tokenizer, changed_tokenizer);
+    // Only pack_corpus! reads the mutable model directory. The model! calls
+    // cannot cause a rebuild when it changes.
+    for (folder, contents) in [
+        ("packed-model", &tokenizer),
+        ("other-model", &changed_tokenizer),
+    ] {
+        fs::create_dir(root.join(folder)).unwrap();
+        fs::copy(
+            model.join("model.safetensors"),
+            root.join(folder).join("model.safetensors"),
+        )
+        .unwrap();
+        fs::write(root.join(folder).join("tokenizer.json"), contents).unwrap();
+    }
+    let manual = root.join("manual.md");
+    fs::write(&manual, "hello").unwrap();
+    let source = format!(
+        r#"use std::io::Write;
+         use r#type::search::pack_corpus;
+         use r#type::{{Embedder, model}};
+         static CORPUS: Embedder = Embedder::new(model!({model:?}));
+         static OTHER: Embedder = Embedder::new(model!("other-model"));
+         fn main() {{
+             let corpus = pack_corpus!(
+                 if std::env::args_os().len() > 1 {{ OTHER }} else {{ CORPUS }},
+                 model = "packed-model", sources = "manual.md"
+             ).unwrap();
+             std::io::stdout().write_all(corpus.as_bytes()).unwrap();
+         }}"#
+    );
+    fs::write(root.join("src/main.rs"), source).unwrap();
+    let run = |args: &[&str]| {
+        let output = Command::new(env!("CARGO"))
+            .current_dir(&root)
+            .args([
+                "run",
+                "--quiet",
+                "--offline",
+                "--target",
+                "host-tuple",
+                "--target-dir",
+            ])
+            .arg(&target)
+            .arg("--")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{stderr}",
+            stderr = String::from_utf8_lossy(&output.stderr)
+        );
+        output.stdout
+    };
+    let initial = run(&[]);
+    fs::write(&manual, "hello hello").unwrap();
+    let changed_source = run(&[]);
+    assert_ne!(initial, changed_source, "editing the source must repack it");
+    fs::write(root.join("packed-model/tokenizer.json"), changed_tokenizer).unwrap();
+    let changed_model = run(&["other-model"]);
+    assert_ne!(
+        changed_source, changed_model,
+        "editing the model must repack it"
+    );
+    suite.close().expect("remove feature test directory");
+}
+
+#[test]
+fn pack_corpus_is_absent_without_its_feature() {
+    let suite = tempfile::tempdir().unwrap();
+    let target = suite.path().join("target");
+    for (name, attributes) in [("minimal", MINIMAL), ("default", DEFAULT)] {
+        let root = suite.path().join(name);
+        write_consumer(
+            &root,
+            attributes,
+            "pub use esp_agent::search::pack_corpus;\n",
+        );
+        let output = check(&root, &target, true);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            !output.status.success(),
+            "{name}: pack_corpus must not resolve"
+        );
+        let expected = if name == "minimal" {
+            "unresolved import `esp_agent::search`"
+        } else {
+            "unresolved import `esp_agent::search::pack_corpus`"
+        };
+        let unresolved = stdout
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter_map(|event| event.get("message").cloned())
+            .any(|diagnostic| diagnostic["level"] == "error" && diagnostic["message"] == expected);
+        assert!(unresolved, "{name}: missing `{expected}`\n{stdout}");
+    }
+    suite.close().expect("remove feature test directory");
+}
+
+#[test]
 fn function_local_models_require_their_encoding_feature() {
     let suite = tempfile::tempdir().unwrap();
     let target = suite.path().join("target");
@@ -532,6 +685,10 @@ fn specialized_items_stay_in_their_modules() {
         "Metadata",
         "ModelError",
         "NamedActions",
+        "PackedCorpus",
+        "PackedCorpusError",
+        "PackedDocument",
+        "PackedPassage",
         "Passage",
         "PolicyError",
         "Predicate",
@@ -569,7 +726,7 @@ fn specialized_items_stay_in_their_modules() {
         "cosine_similarity",
         "normalize",
     ];
-    const ROOT_MACROS: &[&str] = &["target", "targets", "vocabulary"];
+    const ROOT_MACROS: &[&str] = &["pack_corpus", "target", "targets", "vocabulary"];
     let suite = tempfile::tempdir().unwrap();
     let target = suite.path().join("target");
     let root = suite.path().join("root-items");

@@ -85,14 +85,17 @@ Then give its bytes to `Model::from_bytes`:
 {{#include ../../examples/partition-model/src/main.rs:partition_load}}
 ```
 
-`from_bytes` needs a `&'static [u8]` and reads it in place, with no alignment
-requirement. The example maps the partition into the data bus of the ESP32-S3
-with `map_flash` from the `src/flash_map.rs` of the `partition-model` example,
-so reading the model copies nothing to RAM. Another way is to read the partition into a buffer in PSRAM and leak it
-for the rest of the program. The buffer can sit at any address.
+`from_bytes` borrows the image slice and reads it in place, with no alignment
+requirement. The backing bytes must outlive the model and any embedder built
+from it. For example, you can read the image into a PSRAM buffer and keep the
+buffer alive while you use the model. You do not need to leak the buffer to
+load it.
 
-The result is a normal `Model`. Use it with `Embedder` and `Corpus` as you
-would a model from `model!`.
+The `partition-model` example uses `map_flash` to get a `&'static [u8]` from
+the ESP32-S3 flash mapping, so reading the model copies nothing to RAM.
+`Embedder::new` can use either a shorter borrow or a static slice. APIs that
+take the default `Embedder`, such as the example's `Corpus::with_capacity`
+call, require `Embedder<&'static [u8]>`.
 
 ## Errors
 
@@ -121,6 +124,19 @@ The demo prints how to flash the model when it gets one of these errors.
   header bytes. Loading takes longer for a larger model. See the
   [model image format](reference/model-image.md#fingerprint) for what the hash covers.
 - Bytes after the end of the image, such as erased flash, are ignored.
+
+## Keep a corpus in a partition
+
+To map a [packed corpus](packed-corpus.md) instead of a model, pack the documents
+on the host and write the artifact to its own data partition starting on a 64 KiB
+boundary. Use the demo's mapping helper once for that partition, then pass the
+mapped slice to `PackedCorpus::from_bytes(embedder, bytes)`. The corpus reads
+its vectors and texts in place and ignores erased bytes after the artifact.
+
+The demo helper permits only one mapping. To load both a model and a corpus
+from separate partitions, have firmware manage both mappings, with page-aligned
+partition starts and non-overlapping virtual ranges that remain mapped and
+read-only for as long as either slice is in use.
 
 ## Try it
 

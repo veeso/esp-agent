@@ -13,57 +13,58 @@ fmt_check args="":
 # Run Clippy for the ESP32-S3.
 [group('code-check')]
 clippy_s3 args="": download_test_model
-  cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-pack {{ args }}
+  cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-corpus-packer --exclude esp-agent-pack {{ args }}
+  cargo clippy --locked --release --package packed-corpus --features compare {{ args }}
 
 # Run Clippy for the ESP32-S31.
 [group('code-check')]
 clippy_s31 args="": download_test_model
-  cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-pack --exclude {{ s3_only_package }} {{ s31_flags }} {{ args }}
+  cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-corpus-packer --exclude esp-agent-pack --exclude {{ s3_only_package }} {{ s31_flags }} {{ args }}
 
 # Run Clippy for the ESP32-C5.
 [group('code-check')]
 clippy_c5 args="": download_test_model
-  cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-pack --exclude {{ s3_only_package }} {{ c5_flags }} {{ args }}
+  cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-corpus-packer --exclude esp-agent-pack --exclude {{ s3_only_package }} {{ c5_flags }} {{ args }}
 
 # Run Clippy for the ESP32-C6.
 [group('code-check')]
 clippy_c6 args="": download_test_model
-  cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-pack --exclude {{ s3_only_package }} {{ c6_flags }} {{ args }}
+  cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-corpus-packer --exclude esp-agent-pack --exclude {{ s3_only_package }} {{ c6_flags }} {{ args }}
 
 # Run Clippy for the ESP32-P4.
 [group('code-check')]
 clippy_p4 args="": download_test_model
-  cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-pack --exclude {{ s3_only_package }} {{ p4_flags }} {{ args }}
+  cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-corpus-packer --exclude esp-agent-pack --exclude {{ s3_only_package }} {{ p4_flags }} {{ args }}
 
 # Run Clippy for the ESP32.
 [group('code-check')]
 clippy_esp32 args="": download_test_model
-  cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-pack --exclude {{ s3_only_package }} {{ esp32_flags }} {{ args }}
+  cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-corpus-packer --exclude esp-agent-pack --exclude {{ s3_only_package }} {{ esp32_flags }} {{ args }}
 
 # Run Clippy for the ESP32-S2.
 [group('code-check')]
 clippy_s2 args="": download_test_model
-  cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-pack --exclude {{ s3_only_package }} {{ s2_flags }} {{ args }}
+  cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-corpus-packer --exclude esp-agent-pack --exclude {{ s3_only_package }} {{ s2_flags }} {{ args }}
 
 # Run Clippy for the ESP32-C2.
 [group('code-check')]
 clippy_c2 args="": download_test_model
-  cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-pack --exclude {{ s3_only_package }} {{ c2_flags }} {{ args }}
+  cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-corpus-packer --exclude esp-agent-pack --exclude {{ s3_only_package }} {{ c2_flags }} {{ args }}
 
 # Run Clippy for the ESP32-C3.
 [group('code-check')]
 clippy_c3 args="": download_test_model
-  cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-pack --exclude {{ s3_only_package }} {{ c3_flags }} {{ args }}
+  cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-corpus-packer --exclude esp-agent-pack --exclude {{ s3_only_package }} {{ c3_flags }} {{ args }}
 
 # Run Clippy for the ESP32-C61.
 [group('code-check')]
 clippy_c61 args="": download_test_model
-  cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-pack --exclude {{ s3_only_package }} {{ c61_flags }} {{ args }}
+  cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-corpus-packer --exclude esp-agent-pack --exclude {{ s3_only_package }} {{ c61_flags }} {{ args }}
 
 # Run Clippy for the ESP32-H2.
 [group('code-check')]
 clippy_h2 args="": download_test_model
-  cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-pack --exclude {{ s3_only_package }} {{ h2_flags }} {{ args }}
+  cargo clippy --locked --workspace --exclude esp-agent-bench --exclude esp-agent-corpus-packer --exclude esp-agent-pack --exclude {{ s3_only_package }} {{ h2_flags }} {{ args }}
 
 # Run Clippy for every supported chip.
 [group('code-check')]
@@ -74,7 +75,7 @@ clippy args="": (clippy_s3 args) (clippy_s31 args) (clippy_c5 args) (clippy_c6 a
 _clippy_features cargo flags args:
   #!/usr/bin/env bash
   set -euo pipefail
-  for features in "--no-default-features" "" "--no-default-features --features ranking" "--no-default-features --features turns" "--no-default-features --features entity-resolution" "--no-default-features --features chunker" "--no-default-features --features classifier" "--no-default-features --features evidence" "--features turns" "--features chunker,classifier,evidence,turns" "--no-default-features --features f16" "--no-default-features --features int8" "--no-default-features --features f16,int8" "--features f16,int8,chunker,classifier,evidence,turns"; do
+  for features in "--no-default-features" "" "--no-default-features --features ranking" "--no-default-features --features turns" "--no-default-features --features entity-resolution" "--no-default-features --features chunker" "--no-default-features --features classifier" "--no-default-features --features evidence" "--no-default-features --features corpus-packer" "--features turns" "--features chunker,classifier,corpus-packer,evidence,turns" "--no-default-features --features f16" "--no-default-features --features int8" "--no-default-features --features f16,int8" "--features f16,int8,chunker,classifier,corpus-packer,evidence,turns"; do
     echo "esp-agent: ${features:-default features}"
     {{ cargo }} clippy --locked --package esp-agent {{ flags }} $features {{ args }}
   done
@@ -139,62 +140,62 @@ clippy_bench args="": download_bench_models
 # Run Clippy for the model packer on this computer with the standard Rust toolchain.
 [group('code-check')]
 clippy_pack args="":
-  {{ host_cargo }} clippy --locked --package esp-agent-pack --all-targets --target host-tuple {{ args }}
+  {{ host_cargo }} clippy --locked --package esp-agent-corpus-packer --package esp-agent-corpus-packer-macros --package esp-agent-pack --all-targets --target host-tuple {{ args }}
 
 # Build the library documentation for the ESP32-S3 and deny warnings.
 [group('code-check')]
 doc_s3 args="":
-  RUSTDOCFLAGS="-D warnings" cargo doc --locked --release --no-deps --package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-entity-resolution --package esp-agent-evidence --package esp-agent-model --package esp-agent-model-macros --package esp-agent-patterns --package esp-agent-ranking --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros --features {{ library_features }} {{ args }}
+  RUSTDOCFLAGS="-D warnings" cargo doc --locked --release --no-deps --package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-corpus-packer-macros --package esp-agent-entity-resolution --package esp-agent-evidence --package esp-agent-model --package esp-agent-model-macros --package esp-agent-patterns --package esp-agent-ranking --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros --features {{ library_features }} {{ args }}
 
 # Build the library documentation for the ESP32-S31 and deny warnings.
 [group('code-check')]
 doc_s31 args="":
-  RUSTDOCFLAGS="-D warnings" cargo doc --locked --release --no-deps --package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-entity-resolution --package esp-agent-evidence --package esp-agent-model --package esp-agent-model-macros --package esp-agent-patterns --package esp-agent-ranking --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros --features {{ library_features }} {{ s31_target }} {{ args }}
+  RUSTDOCFLAGS="-D warnings" cargo doc --locked --release --no-deps --package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-corpus-packer-macros --package esp-agent-entity-resolution --package esp-agent-evidence --package esp-agent-model --package esp-agent-model-macros --package esp-agent-patterns --package esp-agent-ranking --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros --features {{ library_features }} {{ s31_target }} {{ args }}
 
 # Build the library documentation for the ESP32-C5 and deny warnings.
 [group('code-check')]
 doc_c5 args="":
-  RUSTDOCFLAGS="-D warnings" cargo doc --locked --release --no-deps --package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-entity-resolution --package esp-agent-evidence --package esp-agent-model --package esp-agent-model-macros --package esp-agent-patterns --package esp-agent-ranking --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros --features {{ library_features }} {{ c5_target }} {{ args }}
+  RUSTDOCFLAGS="-D warnings" cargo doc --locked --release --no-deps --package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-corpus-packer-macros --package esp-agent-entity-resolution --package esp-agent-evidence --package esp-agent-model --package esp-agent-model-macros --package esp-agent-patterns --package esp-agent-ranking --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros --features {{ library_features }} {{ c5_target }} {{ args }}
 
 # Build the library documentation for the ESP32-C6 and deny warnings.
 [group('code-check')]
 doc_c6 args="":
-  RUSTDOCFLAGS="-D warnings" cargo doc --locked --release --no-deps --package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-entity-resolution --package esp-agent-evidence --package esp-agent-model --package esp-agent-model-macros --package esp-agent-patterns --package esp-agent-ranking --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros --features {{ library_features }} {{ c6_target }} {{ args }}
+  RUSTDOCFLAGS="-D warnings" cargo doc --locked --release --no-deps --package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-corpus-packer-macros --package esp-agent-entity-resolution --package esp-agent-evidence --package esp-agent-model --package esp-agent-model-macros --package esp-agent-patterns --package esp-agent-ranking --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros --features {{ library_features }} {{ c6_target }} {{ args }}
 
 # Build the library documentation for the ESP32-P4 and deny warnings.
 [group('code-check')]
 doc_p4 args="":
-  RUSTDOCFLAGS="-D warnings" cargo doc --locked --release --no-deps --package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-entity-resolution --package esp-agent-evidence --package esp-agent-model --package esp-agent-model-macros --package esp-agent-patterns --package esp-agent-ranking --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros --features {{ library_features }} {{ p4_target }} {{ args }}
+  RUSTDOCFLAGS="-D warnings" cargo doc --locked --release --no-deps --package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-corpus-packer-macros --package esp-agent-entity-resolution --package esp-agent-evidence --package esp-agent-model --package esp-agent-model-macros --package esp-agent-patterns --package esp-agent-ranking --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros --features {{ library_features }} {{ p4_target }} {{ args }}
 
 # Build the library documentation for the ESP32 and deny warnings.
 [group('code-check')]
 doc_esp32 args="":
-  RUSTDOCFLAGS="-D warnings" cargo doc --locked --release --no-deps --package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-entity-resolution --package esp-agent-evidence --package esp-agent-model --package esp-agent-model-macros --package esp-agent-patterns --package esp-agent-ranking --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros --features {{ library_features }} {{ esp32_target }} {{ args }}
+  RUSTDOCFLAGS="-D warnings" cargo doc --locked --release --no-deps --package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-corpus-packer-macros --package esp-agent-entity-resolution --package esp-agent-evidence --package esp-agent-model --package esp-agent-model-macros --package esp-agent-patterns --package esp-agent-ranking --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros --features {{ library_features }} {{ esp32_target }} {{ args }}
 
 # Build the library documentation for the ESP32-S2 and deny warnings.
 [group('code-check')]
 doc_s2 args="":
-  RUSTDOCFLAGS="-D warnings" cargo doc --locked --release --no-deps --package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-entity-resolution --package esp-agent-evidence --package esp-agent-model --package esp-agent-model-macros --package esp-agent-patterns --package esp-agent-ranking --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros --features {{ library_features }} {{ s2_target }} {{ args }}
+  RUSTDOCFLAGS="-D warnings" cargo doc --locked --release --no-deps --package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-corpus-packer-macros --package esp-agent-entity-resolution --package esp-agent-evidence --package esp-agent-model --package esp-agent-model-macros --package esp-agent-patterns --package esp-agent-ranking --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros --features {{ library_features }} {{ s2_target }} {{ args }}
 
 # Build the library documentation for the ESP32-C2 and deny warnings.
 [group('code-check')]
 doc_c2 args="":
-  RUSTDOCFLAGS="-D warnings" cargo doc --locked --release --no-deps --package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-entity-resolution --package esp-agent-evidence --package esp-agent-model --package esp-agent-model-macros --package esp-agent-patterns --package esp-agent-ranking --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros --features {{ library_features }} {{ c2_target }} {{ args }}
+  RUSTDOCFLAGS="-D warnings" cargo doc --locked --release --no-deps --package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-corpus-packer-macros --package esp-agent-entity-resolution --package esp-agent-evidence --package esp-agent-model --package esp-agent-model-macros --package esp-agent-patterns --package esp-agent-ranking --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros --features {{ library_features }} {{ c2_target }} {{ args }}
 
 # Build the library documentation for the ESP32-C3 and deny warnings.
 [group('code-check')]
 doc_c3 args="":
-  RUSTDOCFLAGS="-D warnings" cargo doc --locked --release --no-deps --package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-entity-resolution --package esp-agent-evidence --package esp-agent-model --package esp-agent-model-macros --package esp-agent-patterns --package esp-agent-ranking --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros --features {{ library_features }} {{ c3_target }} {{ args }}
+  RUSTDOCFLAGS="-D warnings" cargo doc --locked --release --no-deps --package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-corpus-packer-macros --package esp-agent-entity-resolution --package esp-agent-evidence --package esp-agent-model --package esp-agent-model-macros --package esp-agent-patterns --package esp-agent-ranking --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros --features {{ library_features }} {{ c3_target }} {{ args }}
 
 # Build the library documentation for the ESP32-C61 and deny warnings.
 [group('code-check')]
 doc_c61 args="":
-  RUSTDOCFLAGS="-D warnings" cargo doc --locked --release --no-deps --package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-entity-resolution --package esp-agent-evidence --package esp-agent-model --package esp-agent-model-macros --package esp-agent-patterns --package esp-agent-ranking --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros --features {{ library_features }} {{ c61_target }} {{ args }}
+  RUSTDOCFLAGS="-D warnings" cargo doc --locked --release --no-deps --package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-corpus-packer-macros --package esp-agent-entity-resolution --package esp-agent-evidence --package esp-agent-model --package esp-agent-model-macros --package esp-agent-patterns --package esp-agent-ranking --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros --features {{ library_features }} {{ c61_target }} {{ args }}
 
 # Build the library documentation for the ESP32-H2 and deny warnings.
 [group('code-check')]
 doc_h2 args="":
-  RUSTDOCFLAGS="-D warnings" cargo doc --locked --release --no-deps --package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-entity-resolution --package esp-agent-evidence --package esp-agent-model --package esp-agent-model-macros --package esp-agent-patterns --package esp-agent-ranking --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros --features {{ library_features }} {{ h2_target }} {{ args }}
+  RUSTDOCFLAGS="-D warnings" cargo doc --locked --release --no-deps --package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-corpus-packer-macros --package esp-agent-entity-resolution --package esp-agent-evidence --package esp-agent-model --package esp-agent-model-macros --package esp-agent-patterns --package esp-agent-ranking --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros --features {{ library_features }} {{ h2_target }} {{ args }}
 
 # Build the library documentation for every supported chip and deny warnings.
 [group('code-check')]

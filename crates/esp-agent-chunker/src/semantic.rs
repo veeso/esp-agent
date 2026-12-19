@@ -15,8 +15,8 @@ use crate::ranges::Budget;
 pub(crate) fn split(
     text: &str,
     range: Range<usize>,
-    embedder: &Embedder,
-    budget: &Budget,
+    embedder: &Embedder<&[u8]>,
+    budget: &Budget<&[u8]>,
     min: usize,
     threshold: f32,
 ) -> Result<Vec<Range<usize>>, ChunkError> {
@@ -44,8 +44,8 @@ pub(crate) fn split(
 /// The passage being built and the sum of the vectors of its units.
 struct Splitter<'a> {
     text: &'a str,
-    embedder: &'a Embedder,
-    budget: &'a Budget,
+    embedder: &'a Embedder<&'a [u8]>,
+    budget: &'a Budget<&'a [u8]>,
     min: usize,
     threshold: f32,
     scratch: Scratch,

@@ -16,10 +16,12 @@ The facade that firmware depends on.
 - Features: `search` (default) re-exports `esp-agent-retrieval`, `ranking` re-exports
   `esp-agent-ranking` (`search`, `classifier`, and `turns` enable it), `entity-resolution` (`turns` enables it) re-exports `esp-agent-entity-resolution`, `evidence` (enables `search`) re-exports `esp-agent-evidence`, `turns`
   re-exports `esp-agent-turns`, `chunker` re-exports `esp-agent-chunker`, and `classifier` re-exports
-  `esp-agent-classifier`. The model layer is always re-exported.
+  `esp-agent-classifier`. `corpus-packer` (enables `search`) adds `search::pack_corpus!`, the
+  macro of `esp-agent-corpus-packer-macros`, to the `search` module, and nothing to the crate root.
+  The model layer is always re-exported.
 - `tests/`: the tests that span layers or include example firmware code:
   `embedder.rs`, `chunker.rs`, `classifier.rs`, `cross_layer.rs`, `entity_resolution.rs`, `evidence.rs`,
-  `home_assistant.rs`, `typos.rs`,
+  `home_assistant.rs`, `packed_corpus.rs`, `typos.rs`,
   `default_model.rs`, `diagnostic.rs`, and `features.rs`.
 
 ## Not here
@@ -32,7 +34,11 @@ The facade that firmware depends on.
 
 - The facade depends on `esp-agent-model`. Its optional layer dependencies are
   `esp-agent-chunker`, `esp-agent-classifier`, `esp-agent-entity-resolution`,
-  `esp-agent-evidence`, `esp-agent-ranking`, `esp-agent-retrieval`, and `esp-agent-turns`.
+  `esp-agent-corpus-packer-macros`, `esp-agent-evidence`, `esp-agent-ranking`,
+  `esp-agent-retrieval`, and `esp-agent-turns`. The macro crate is a proc macro that runs on the
+  build machine: `esp-agent-corpus-packer`, `esp-agent-pack`, and `esp-agent-chunker` never
+  reach the firmware through it. `esp-agent-corpus-packer`, `esp-agent-chunker`, and
+  `esp-agent-ranking` are also dev-dependencies of the tests.
 - Never: `esp-hal` or any chip crate, and no cargo features that select chips.
 
 ## `no_std`
@@ -85,6 +91,9 @@ The facade that firmware depends on.
 - `evidence.rs` needs `evidence`, embeds usem-500k-en, and holds the excerpts that the
   Extracting Evidence guide includes. `evidence_example.rs` needs `chunker`, `classifier`, and `evidence`,
   includes `examples/evidence/src/manual.rs`, and answers the prompts of its banner.
+- `packed_corpus.rs` needs `corpus-packer`, embeds usem-500k-en, checks that `pack_corpus!` writes
+  the bytes of the host packer, that a mismatched embedder is a run-time error, and holds the
+  excerpt that the guide includes for `PackedCorpus::from_bytes`.
 - `home_assistant.rs`, `typos.rs`, and `default_model.rs` include example firmware
   code, which imports `esp_agent::`, so they live here. `typos.rs` and
   `default_model.rs` embed the usem-500k-en model from `just download_test_model`.
@@ -92,8 +101,10 @@ The facade that firmware depends on.
   declare such needs with `required-features` in `Cargo.toml`.
 - `diagnostic.rs` builds downstream crates that depend only on `esp-agent`.
 - `features.rs` builds a downstream crate for each feature set (minimal,
-  default, ranking-only, turns-only, entity-resolution-only, classifier-only, chunker-only, evidence-only, and combined) and pins the layers each one compiles and
-  exposes. It also checks that the crate root exports the curated list, that `Agent` does not exist, and
+  default, ranking-only, turns-only, entity-resolution-only, classifier-only, chunker-only, evidence-only,
+  corpus-packer-only, and combined) and pins the layers each one compiles and
+  exposes. The `corpus-packer` sets must not link `esp-agent-corpus-packer`, `esp-agent-pack`,
+  `esp-agent-chunker`, `serde`, or `serde_json`, and `pack_corpus!` must expand in a downstream crate. It also checks that the crate root exports the curated list, that `Agent` does not exist, and
   that the modules and the `Query` and `Ranking` exports of unselected capabilities are absent.
 
 ## Checks

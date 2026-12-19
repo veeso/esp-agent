@@ -61,6 +61,7 @@ esp32s31 = [
   "esp-hal/unstable",
   "usb-serial-jtag",
 ]
+large-heap = []
 measure = ["esp-alloc/alloc-hooks", "esp-alloc/internal-heap-stats"]
 search = ["esp-agent/search"]
 usb-serial-jtag = []

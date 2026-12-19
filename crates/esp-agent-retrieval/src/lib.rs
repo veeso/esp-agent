@@ -84,12 +84,33 @@
 //! ```
 //!
 //! The index grows with the corpus; [`LexicalIndex::heap_size`] reports its cost.
+//!
+//! # Loading a packed corpus
+//!
+//! A [`PackedCorpus`] is a read-only corpus over a corpus artifact that
+//! `esp-agent-corpus-packer` wrote on the host: passages, vectors, and the optional lexical
+//! index are already computed. [`PackedCorpus::from_bytes`] takes the `Embedder` that embeds
+//! queries and the bytes, which may come from `include_bytes!` or a mapped flash partition at
+//! any alignment and may be followed by erased flash. It validates the artifact once and
+//! returns a [`PackedCorpusError`] for a damaged or truncated artifact or for an embedder
+//! whose model or settings differ from the packing run. The corpus refers to the vectors
+//! and the text inside the slice, and only two small tables, reported by
+//! [`PackedCorpus::heap_size`], are allocated.
+//!
+//! ```rust,ignore
+//! use esp_agent_retrieval::PackedCorpus;
+//!
+//! let corpus = PackedCorpus::from_bytes(Embedder::new(POTION), include_bytes!("manual.espcorpus"))?;
+//! let passages = corpus.len();
+//! let first = corpus.text(0);
+//! ```
 #![no_std]
 #![doc(html_logo_url = "https://esp-agent.veeso.dev/logo-200.png")]
 
 extern crate alloc;
 
 mod corpus;
+mod packed;
 
 #[doc(inline)]
 pub use corpus::{Corpus, TextHit};
@@ -98,3 +119,5 @@ pub use esp_agent_ranking::{
     Component, FusionConfig, Hit, Index, LexicalConfig, LexicalIndex, LexicalScratch, SearchError,
     SearchStrategy,
 };
+#[doc(inline)]
+pub use packed::{PackedCorpus, PackedCorpusError, PackedDocument, PackedPassage};

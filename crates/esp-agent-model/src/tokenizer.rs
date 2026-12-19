@@ -20,21 +20,21 @@ fn read_u32(blob: &[u8], at: usize) -> u32 {
 /// Layout (little-endian): `u32 count`, `count x u32` entry offsets ordered by token
 /// bytes, then entries made of `u32 id`, `u8 len`, token bytes.
 #[derive(Clone, Copy)]
-pub(crate) struct Vocab {
-    blob: &'static [u8],
+pub(crate) struct Vocab<B> {
+    blob: B,
 }
 
-impl core::fmt::Debug for Vocab {
+impl<B: AsRef<[u8]>> core::fmt::Debug for Vocab<B> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("Vocab")
-            .field("blob_bytes", &self.blob.len())
+            .field("blob_bytes", &self.blob.as_ref().len())
             .finish()
     }
 }
 
-impl Vocab {
+impl<'a> Vocab<&'a [u8]> {
     /// Wraps `blob`, which must follow the layout described on [`Vocab`].
-    pub const fn new(blob: &'static [u8]) -> Self {
+    pub const fn new(blob: &'a [u8]) -> Self {
         Self { blob }
     }
 
@@ -101,7 +101,7 @@ impl Vocab {
     }
 
     /// Returns the blob this vocabulary reads in place.
-    pub const fn blob(&self) -> &'static [u8] {
+    pub const fn blob(&self) -> &'a [u8] {
         self.blob
     }
 
@@ -114,7 +114,7 @@ impl Vocab {
         read_u32(self.blob, 0) as usize
     }
 
-    fn entry(&self, index: usize) -> (&'static [u8], u32) {
+    fn entry(&self, index: usize) -> (&[u8], u32) {
         let off = read_u32(self.blob, 4 + 4 * index) as usize;
         let id = read_u32(self.blob, off);
         let len = self.blob[off + 4] as usize;
@@ -158,7 +158,7 @@ impl Vocab {
     }
 }
 
-/// BERT-style WordPiece tokenizer over a vocabulary that stays in flash.
+/// BERT-style WordPiece tokenizer that reads its vocabulary in place.
 ///
 /// It implements one fixed pipeline, the one potion-2M declares in its `tokenizer.json`. The
 /// pipeline of a model's `tokenizer.json` is not read, so a model must use the same one:
@@ -171,16 +171,17 @@ impl Vocab {
 /// No special tokens are added, which is what static (Model2Vec) embedding models expect.
 ///
 /// The vocabulary is **not** parsed or copied: the [`model!`](crate::model!) macro compiles
-/// it into a sorted binary blob that is binary-searched where it lives, in flash.
+/// it into a sorted binary blob that is binary-searched where it lives. The backing byte
+/// slice is usually static, but can also borrow the vocabulary of a loaded image.
 #[derive(Debug, Clone, Copy)]
-pub struct WordPieceTokenizer {
-    vocab: Vocab,
+pub struct WordPieceTokenizer<B: AsRef<[u8]> = &'static [u8]> {
+    vocab: Vocab<B>,
     unk_id: u32,
     max_chars_per_word: usize,
     max_length: usize,
 }
 
-impl WordPieceTokenizer {
+impl<'a> WordPieceTokenizer<&'a [u8]> {
     /// Creates a tokenizer over `vocab`.
     ///
     /// * `unk_id`: the id of the `[UNK]` token.
@@ -188,7 +189,7 @@ impl WordPieceTokenizer {
     /// * `max_length`: truncation, counted in tokens (including `[UNK]`s), like the
     ///   reference implementation which truncates before `[UNK]`s are removed.
     pub(crate) const fn new(
-        vocab: Vocab,
+        vocab: Vocab<&'a [u8]>,
         unk_id: u32,
         max_chars_per_word: usize,
         max_length: usize,

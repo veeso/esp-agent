@@ -52,6 +52,7 @@ mod fusion;
 mod hybrid;
 mod index;
 mod lexical;
+mod packed_lexical;
 mod query;
 mod ranking;
 
@@ -72,5 +73,7 @@ pub mod _private {
     pub use crate::fusion::{
         Ranked, Ties, best_rows, rank_rows, rank_semantic_groups, search_into,
     };
-    pub use crate::lexical::{LexicalFingerprint, tokens};
+    pub use crate::index::Rows;
+    pub use crate::lexical::{LexicalFingerprint, LexicalSource, PackedLexicalTooLarge, tokens};
+    pub use crate::packed_lexical::{InvalidLexicalSection, PackedLexicalIndex};
 }

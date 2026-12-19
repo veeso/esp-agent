@@ -106,6 +106,24 @@ assert_eq!(*hits[0].payload, 42);
 
 See [Search](https://esp-agent.veeso.dev/search.html#hybrid-search) for fusion, filters, and how to size the index.
 
+## Load a packed corpus
+
+A corpus artifact that `esp-agent-corpus-packer` wrote on the host holds the
+passages, their vectors, and the lexical index. `PackedCorpus::from_bytes`
+validates it once and refers to its vectors and text in place, at any
+alignment. The bytes can stay in flash; the metadata tables and query buffers
+still need heap space. The `pack_corpus!` macro of
+`esp-agent` and the `esp-agent-corpus-packer` host library write the artifact, and the
+[Packed Knowledge guide](https://esp-agent.veeso.dev/packed-corpus.html) shows how.
+
+```rust
+use esp_agent_retrieval::PackedCorpus;
+
+let corpus = PackedCorpus::from_bytes(Embedder::new(POTION), include_bytes!("manual.espcorpus"))?;
+let passages = corpus.len();
+let first = corpus.text(0);
+```
+
 ## License
 
 Licensed under the [Apache License 2.0](LICENSE).

@@ -1,0 +1,37 @@
+[package]
+name = "esp-agent-corpus-packer"
+version.workspace = true
+categories = [
+  "artificial-intelligence",
+  "development-tools::build-utils",
+  "text-processing",
+]
+edition.workspace = true
+exclude = ["/tests"]
+homepage.workspace = true
+keywords = [
+  "embeddings",
+  "esp32",
+  "semantic-search",
+  "vector-search",
+]
+license.workspace = true
+readme = "README.md"
+repository.workspace = true
+rust-version.workspace = true
+description = "Packs documents into a read-only corpus artifact that esp-agent firmware searches in flash"
+
+[dependencies]
+esp-agent-chunker = { workspace = true }
+esp-agent-model = { workspace = true, features = ["f16", "int8"] }
+esp-agent-pack = { workspace = true }
+esp-agent-ranking = { workspace = true }
+esp-agent-retrieval = { workspace = true }
+
+[lints.clippy]
+missing_errors_doc = "warn"
+missing_panics_doc = "warn"
+
+[lints.rust]
+missing_debug_implementations = "warn"
+missing_docs = "warn"

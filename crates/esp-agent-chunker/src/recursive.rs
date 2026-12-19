@@ -12,7 +12,7 @@ pub(crate) fn split(
     text: &str,
     range: Range<usize>,
     separators: &[&str],
-    budget: &Budget,
+    budget: &Budget<&[u8]>,
     min: usize,
 ) -> Result<Vec<Range<usize>>, ChunkError> {
     if budget.fits(&text[range.clone()]) {
@@ -40,7 +40,7 @@ pub(crate) fn split(
 /// that range is under the minimum and the joined range still fits.
 fn merge(
     text: &str,
-    budget: &Budget,
+    budget: &Budget<&[u8]>,
     min: usize,
     merged: &mut Vec<Range<usize>>,
     pieces: Vec<Range<usize>>,

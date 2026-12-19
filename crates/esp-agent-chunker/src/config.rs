@@ -89,7 +89,7 @@ impl ChunkConfig<'_> {
         }
     }
 
-    pub(crate) fn validate(&self, embedder: &Embedder) -> Result<(), ChunkError> {
+    pub(crate) fn validate(&self, embedder: &Embedder<&[u8]>) -> Result<(), ChunkError> {
         let Limits { min, max, overlap } = self.limits();
         if max == 0 {
             return Err(ChunkError::ZeroMaxTokens);

@@ -54,6 +54,12 @@ for hit in corpus.search(Query::new("What does a watchdog reset mean?"), 3).expe
 [ranking, a filter, and a hint](ranking.md), also drives classification and
 turns.
 
+Firmware can use a [`Chunker`](chunker.md) to split documents before inserting
+their passages into a `Corpus`, which embeds and indexes them in RAM. To do that
+work on the build machine and search the result in flash, pack the documents
+into a `PackedCorpus`, which takes the same `Query` and returns the same hits.
+See [Packed Knowledge](packed-corpus.md).
+
 ## Ranking rules
 
 A semantic search ranks entries by descending cosine similarity and keeps

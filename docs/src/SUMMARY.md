@@ -11,6 +11,7 @@
 - [Classification and Routing](classification.md)
 - [Splitting Documents](chunker.md)
 - [Extracting Evidence](evidence.md)
+- [Packed Knowledge](packed-corpus.md)
 - [Diagnosing from a Manual](diagnostics.md)
 - [Turns](turns.md)
 - [Building an Agent](building-an-agent.md)
@@ -23,6 +24,7 @@
 
 - [Crates](crates.md)
 - [Model Image Format](reference/model-image.md)
+- [Corpus Artifact Format](reference/corpus-format.md)
 - [Turn macros](reference/turn-macros.md)
 - [Vocabularies](reference/vocabularies.md)
 

@@ -14,6 +14,11 @@ const K1: f32 = 1.2;
 /// Strength of the length normalization in the BM25 formula.
 const B: f32 = 0.75;
 
+/// The packed BM25 section does not fit in the artifact.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PackedLexicalTooLarge;
+
 /// How a [`LexicalIndex`] and the searches that use it are sized.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LexicalConfig {
@@ -337,48 +342,246 @@ impl LexicalIndex {
         Ok(())
     }
 
+    /// Returns the packed BM25 section length without writing any bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PackedLexicalTooLarge`] if the section or its end after `prefix` bytes
+    /// cannot be represented.
+    #[doc(hidden)]
+    pub fn packed_size(&self, prefix: usize) -> Result<usize, PackedLexicalTooLarge> {
+        self.packed_shape(prefix).map(|(len, _)| len)
+    }
+
+    /// Returns the packed section length and posting count.
+    fn packed_shape(&self, prefix: usize) -> Result<(usize, usize), PackedLexicalTooLarge> {
+        let pairs = self
+            .postings
+            .iter()
+            .map(Vec::len)
+            .try_fold(0, usize::checked_add)
+            .ok_or(PackedLexicalTooLarge)?;
+        let term_bytes = self
+            .terms
+            .iter()
+            .map(|term| term.len())
+            .try_fold(0, usize::checked_add)
+            .ok_or(PackedLexicalTooLarge)?;
+        let len = packed_len(
+            prefix,
+            self.lengths.len(),
+            self.terms.len(),
+            pairs,
+            term_bytes,
+        )
+        .ok_or(PackedLexicalTooLarge)?;
+        Ok((len, pairs))
+    }
+
+    /// Appends the index as a packed BM25 section to `out`.
+    ///
+    /// The layout is little-endian and independent of the native layout of Rust types, so a
+    /// [`PackedLexicalIndex`](crate::_private::PackedLexicalIndex) scores from the bytes
+    /// exactly as this index scores from its heap. A `candidates` value that does not fit
+    /// 32 bits is stored as `u32::MAX`, which a search treats the same way.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PackedLexicalTooLarge`] without changing `out` if the section or the
+    /// resulting artifact cannot be represented.
+    #[doc(hidden)]
+    pub fn encode_packed(&self, out: &mut Vec<u8>) -> Result<(), PackedLexicalTooLarge> {
+        let (len, pairs) = self.packed_shape(out.len())?;
+        out.reserve_exact(len);
+        // The encoded length bounds every count and cumulative offset below.
+        let candidates = u32::try_from(self.config.candidates).unwrap_or(u32::MAX);
+        for value in [
+            candidates,
+            self.lengths.len() as u32,
+            self.terms.len() as u32,
+            pairs as u32,
+        ] {
+            out.extend(value.to_le_bytes());
+        }
+        out.extend(self.total_length.to_le_bytes());
+        for length in &self.lengths {
+            out.extend(length.to_le_bytes());
+        }
+        let mut at = 0_usize;
+        out.extend(0_u32.to_le_bytes());
+        for term in &self.terms {
+            at += term.len();
+            out.extend((at as u32).to_le_bytes());
+        }
+        let mut at = 0_usize;
+        out.extend(0_u32.to_le_bytes());
+        for posting in &self.postings {
+            at += posting.len();
+            out.extend((at as u32).to_le_bytes());
+        }
+        for &(entry, frequency) in self.postings.iter().flatten() {
+            out.extend(entry.to_le_bytes());
+            out.extend(frequency.to_le_bytes());
+        }
+        for term in &self.terms {
+            out.extend(term.as_bytes());
+        }
+        Ok(())
+    }
+}
+
+/// Sizes the header, entry lengths, two offset tables, postings, and term bytes.
+fn packed_len(
+    prefix: usize,
+    entries: usize,
+    terms: usize,
+    pairs: usize,
+    term_bytes: usize,
+) -> Option<usize> {
+    let len = 24_usize
+        .checked_add(entries.checked_mul(4)?)?
+        .checked_add(terms.checked_add(1)?.checked_mul(8)?)?
+        .checked_add(pairs.checked_mul(6)?)?
+        .checked_add(term_bytes)?;
+    let total = prefix.checked_add(len)?;
+    (total <= (u32::MAX as usize).min(isize::MAX as usize)).then_some(len)
+}
+
+/// A store of BM25 postings that scores a query for every entry.
+///
+/// [`LexicalIndex`] scores from the heap and
+/// [`PackedLexicalIndex`](crate::_private::PackedLexicalIndex) scores from bytes in place,
+/// both through the same arithmetic.
+#[doc(hidden)]
+pub trait LexicalSource {
+    /// Returns the configuration the postings were built with.
+    fn config(&self) -> LexicalConfig;
+
+    /// Returns the number of indexed entries.
+    fn len(&self) -> usize;
+
+    /// Returns `true` when there are no entries.
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     /// Fills `scratch.scores` with the BM25 score of `query` for every entry.
     ///
-    /// Query terms are deduplicated and terms the index does not know are ignored, so a
+    /// Query terms are deduplicated and terms the postings do not know are ignored, so a
     /// query without known terms scores every entry `0.0`. A warm `scratch` does not
     /// allocate.
-    pub(crate) fn score_into(&self, query: &str, scratch: &mut LexicalScratch) {
-        scratch.scores.clear();
-        scratch.scores.resize(self.len(), 0.0);
-        scratch.seen.clear();
-        let bytes = self.terms.len().div_ceil(8);
-        scratch.seen.reserve_exact(bytes);
-        scratch.seen.resize(bytes, 0);
-        if self.is_empty() {
-            return;
+    fn score_into(&self, query: &str, scratch: &mut LexicalScratch);
+}
+
+impl LexicalSource for LexicalIndex {
+    fn config(&self) -> LexicalConfig {
+        self.config
+    }
+
+    fn len(&self) -> usize {
+        self.lengths.len()
+    }
+
+    fn score_into(&self, query: &str, scratch: &mut LexicalScratch) {
+        score(self, query, scratch);
+    }
+}
+
+impl Postings for LexicalIndex {
+    fn entries(&self) -> usize {
+        self.lengths.len()
+    }
+
+    fn total_length(&self) -> u64 {
+        self.total_length
+    }
+
+    fn term_count(&self) -> usize {
+        self.terms.len()
+    }
+
+    fn term_bytes(&self, position: usize) -> &[u8] {
+        self.terms[position].as_bytes()
+    }
+
+    fn posting_len(&self, term: usize) -> usize {
+        self.postings[term].len()
+    }
+
+    fn posting(&self, term: usize) -> impl Iterator<Item = (u32, u16)> {
+        self.postings[term].iter().copied()
+    }
+
+    fn entry_length(&self, entry: usize) -> u32 {
+        self.lengths[entry]
+    }
+}
+
+/// The reads that BM25 scoring needs, shared by the heap and the packed postings.
+pub(crate) trait Postings {
+    /// The number of indexed entries.
+    fn entries(&self) -> usize;
+    /// The number of tokens of all entries.
+    fn total_length(&self) -> u64;
+    /// The number of distinct terms.
+    fn term_count(&self) -> usize;
+    /// The UTF-8 bytes of the lowercased term at `position` in sorted order.
+    fn term_bytes(&self, position: usize) -> &[u8];
+    /// The number of entries of the posting list of `term`.
+    fn posting_len(&self, term: usize) -> usize;
+    /// The `(entry, term frequency)` pairs of `term`, by increasing entry.
+    fn posting(&self, term: usize) -> impl Iterator<Item = (u32, u16)>;
+    /// The number of tokens of `entry`.
+    fn entry_length(&self, entry: usize) -> u32;
+}
+
+/// Scores `query` against `postings`, one BM25 score per entry, in `scratch.scores`.
+pub(crate) fn score<P: Postings>(postings: &P, query: &str, scratch: &mut LexicalScratch) {
+    let entries = postings.entries();
+    scratch.scores.clear();
+    scratch.scores.resize(entries, 0.0);
+    scratch.seen.clear();
+    let bytes = postings.term_count().div_ceil(8);
+    scratch.seen.reserve_exact(bytes);
+    scratch.seen.resize(bytes, 0);
+    if entries == 0 {
+        return;
+    }
+    let entries = entries as f32;
+    let average = postings.total_length() as f32 / entries;
+    for token in tokens(query) {
+        let Some(term) = find_term(postings, token) else {
+            continue;
+        };
+        let byte = &mut scratch.seen[term / 8];
+        let mask = 1 << (term % 8);
+        if *byte & mask != 0 {
+            continue;
         }
-        let entries = self.len() as f32;
-        let average = self.total_length as f32 / entries;
-        for token in tokens(query) {
-            let Ok(term) = self
-                .terms
-                .binary_search_by(|term| cmp_folded(token, term).reverse())
-            else {
-                continue;
-            };
-            let byte = &mut scratch.seen[term / 8];
-            let mask = 1 << (term % 8);
-            if *byte & mask != 0 {
-                continue;
-            }
-            *byte |= mask;
-            let posting = &self.postings[term];
-            let frequency_of_term = posting.len() as f32;
-            let idf =
-                libm::logf(1.0 + (entries - frequency_of_term + 0.5) / (frequency_of_term + 0.5));
-            for &(entry, frequency) in posting {
-                let frequency = f32::from(frequency);
-                let length = self.lengths[entry as usize] as f32;
-                let norm = K1 * (1.0 - B + B * length / average);
-                scratch.scores[entry as usize] += idf * frequency * (K1 + 1.0) / (frequency + norm);
-            }
+        *byte |= mask;
+        let frequency_of_term = postings.posting_len(term) as f32;
+        let idf = libm::logf(1.0 + (entries - frequency_of_term + 0.5) / (frequency_of_term + 0.5));
+        for (entry, frequency) in postings.posting(term) {
+            let frequency = f32::from(frequency);
+            let length = postings.entry_length(entry as usize) as f32;
+            let norm = K1 * (1.0 - B + B * length / average);
+            scratch.scores[entry as usize] += idf * frequency * (K1 + 1.0) / (frequency + norm);
         }
     }
+}
+
+/// Finds the position of the term that is `token` lowercased.
+fn find_term<P: Postings>(postings: &P, token: &str) -> Option<usize> {
+    let (mut low, mut high) = (0, postings.term_count());
+    while low < high {
+        let middle = low + (high - low) / 2;
+        match cmp_folded(token, postings.term_bytes(middle)) {
+            Ordering::Less => high = middle,
+            Ordering::Greater => low = middle + 1,
+            Ordering::Equal => return Some(middle),
+        }
+    }
+    None
 }
 
 /// A term of a text that [`LexicalIndex::try_insert`] has prepared but not yet added.
@@ -458,14 +661,34 @@ impl<'a> Iterator for Tokens<'a> {
     }
 }
 
-/// Compares a raw token with a lowercased term without allocating.
-fn cmp_folded(token: &str, term: &str) -> Ordering {
-    token.chars().flat_map(char::to_lowercase).cmp(term.chars())
+/// Compares a raw token with a lowercased term in lexicographic UTF-8 byte order.
+fn cmp_folded(token: &str, term: &[u8]) -> Ordering {
+    token
+        .chars()
+        .flat_map(char::to_lowercase)
+        .flat_map(|ch| {
+            let mut bytes = [0; 4];
+            let len = ch.encode_utf8(&mut bytes).len();
+            bytes.into_iter().take(len)
+        })
+        .cmp(term.iter().copied())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn packed_length_rejects_oversize_sections_and_artifacts() {
+        let limit = (u32::MAX as usize).min(isize::MAX as usize);
+        assert_eq!(packed_len(0, 2, 2, 3, 9), Some(83));
+        assert_eq!(packed_len(limit - 32, 0, 0, 0, 0), Some(32));
+        assert_eq!(packed_len(limit - 31, 0, 0, 0, 0), None);
+        assert_eq!(packed_len(0, 0, 0, 0, limit), None);
+        assert_eq!(packed_len(0, 0, 0, limit, 0), None);
+        assert_eq!(packed_len(0, usize::MAX, 0, 0, 0), None);
+        assert_eq!(packed_len(0, 0, usize::MAX, 0, 0), None);
+    }
 
     #[test]
     fn tokens_keep_codes_numbers_and_units_whole() {

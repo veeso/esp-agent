@@ -49,7 +49,7 @@ pub(crate) struct CosineQuery<'q> {
 
 impl<'q> CosineQuery<'q> {
     pub(crate) fn new(vector: &'q [f32]) -> Self {
-        let squared_norm = dot(vector, vector);
+        let squared_norm = dot(vector.iter().copied(), vector.iter().copied());
         Self {
             vector,
             squared_norm,
@@ -57,6 +57,243 @@ impl<'q> CosineQuery<'q> {
             wide_norm: Cell::new(None),
         }
     }
+}
+
+/// The two ways a table of vectors is stored.
+#[derive(Debug, Clone, Copy)]
+enum Vectors<'a> {
+    /// `f32` values in native layout.
+    F32(&'a [f32]),
+    /// `f32` values as four little-endian bytes each, at any alignment.
+    LeBytes(&'a [u8]),
+}
+
+/// A borrowed table of vectors with a payload each, which scores its rows against a query.
+///
+/// The vectors are `f32` values or little-endian bytes of `f32` values, so a table in flash
+/// is searched in place without a copy and at any alignment. Both representations give
+/// bit-identical scores.
+#[derive(Debug)]
+pub struct Rows<'a, T> {
+    dim: usize,
+    vectors: Vectors<'a>,
+    payloads: &'a [T],
+}
+
+impl<T> Clone for Rows<'_, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for Rows<'_, T> {}
+
+impl<'a, T> Rows<'a, T> {
+    /// Views `vectors` as `payloads.len()` rows of `dim` floats, row `i` belonging to `payloads[i]`.
+    ///
+    /// # Panics
+    ///
+    /// Panics unless `vectors.len()` is `dim * payloads.len()`.
+    #[must_use]
+    pub fn new(dim: usize, vectors: &'a [f32], payloads: &'a [T]) -> Self {
+        assert!(
+            dim.checked_mul(payloads.len()) == Some(vectors.len()),
+            "rows must hold `dim` floats per payload"
+        );
+        Self {
+            dim,
+            vectors: Vectors::F32(vectors),
+            payloads,
+        }
+    }
+
+    /// Views little-endian `vectors` as `payloads.len()` rows of `dim` floats.
+    ///
+    /// The bytes need no alignment.
+    ///
+    /// # Panics
+    ///
+    /// Panics unless `vectors.len()` is `dim * 4 * payloads.len()`.
+    #[must_use]
+    pub fn from_le_bytes(dim: usize, vectors: &'a [u8], payloads: &'a [T]) -> Self {
+        assert!(
+            dim.checked_mul(4)
+                .and_then(|row| row.checked_mul(payloads.len()))
+                == Some(vectors.len()),
+            "rows must hold `dim` floats per payload"
+        );
+        Self {
+            dim,
+            vectors: Vectors::LeBytes(vectors),
+            payloads,
+        }
+    }
+
+    /// Returns the number of components in every row.
+    #[must_use]
+    pub const fn dim(&self) -> usize {
+        self.dim
+    }
+
+    /// Returns the number of rows.
+    #[must_use]
+    pub const fn len(&self) -> usize {
+        self.payloads.len()
+    }
+
+    /// Returns `true` when there are no rows.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.payloads.is_empty()
+    }
+
+    /// Replaces the contents of `hits` with the `k` best eligible entries for `query`.
+    ///
+    /// Entries whose payload fails `eligible` are skipped before they are scored, so they
+    /// never compete for a place. Among the eligible ones, entries that pass `preferred`
+    /// rank ahead of the rest, then the order is descending score and ascending insertion
+    /// position.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `query.len()` is not equal to [`dim`](Self::dim).
+    pub fn search_filtered_into<E, P>(
+        &self,
+        query: &[f32],
+        k: usize,
+        eligible: E,
+        preferred: P,
+        hits: &mut Vec<Hit<'a, T>>,
+    ) where
+        E: Fn(&T) -> bool,
+        P: Fn(&T) -> bool,
+    {
+        assert_eq!(query.len(), self.dim, "query must have `dim` components");
+        hits.clear();
+        let limit = k.min(self.len());
+        if limit == 0 {
+            return;
+        }
+        hits.reserve(limit);
+        // Keep ordinary hits before preferred hits so the boundary records each
+        // hint decision without extra storage or calling the predicate during sorting.
+        let mut ordinary = 0;
+
+        let query = CosineQuery::new(query);
+        let mut heapified = false;
+        for (index, payload) in self.payloads.iter().enumerate() {
+            if !eligible(payload) {
+                continue;
+            }
+            let hit = Hit {
+                score: self.cosine(&query, index),
+                index,
+                payload,
+                semantic: None,
+                lexical: None,
+            };
+            let hinted = preferred(payload);
+            if hits.len() < limit {
+                hits.push(hit);
+                if !hinted {
+                    let last = hits.len() - 1;
+                    hits.swap(ordinary, last);
+                    ordinary += 1;
+                }
+                continue;
+            }
+
+            // Only the group containing the worst hit needs a heap.
+            if ordinary == 0 && !hinted {
+                continue;
+            }
+            let heap_len = if ordinary == 0 { limit } else { ordinary };
+            let heap = &mut hits[..heap_len];
+            if !heapified {
+                for root in (0..heap_len / 2).rev() {
+                    sift_down(heap, root, rank);
+                }
+                heapified = true;
+            }
+            if hinted && ordinary > 0 {
+                // Evict the worst ordinary hit and extend the preferred suffix.
+                ordinary -= 1;
+                heap.swap(0, ordinary);
+                heap[ordinary] = hit;
+                sift_down(&mut heap[..ordinary], 0, rank);
+                // Once the last ordinary hit leaves, the preferred group takes over.
+                heapified = ordinary > 0;
+            } else if rank(&hit, &heap[0]).is_lt() {
+                heap[0] = hit;
+                sift_down(heap, 0, rank);
+            }
+        }
+        hits[..ordinary].sort_unstable_by(rank);
+        hits[ordinary..].sort_unstable_by(rank);
+        hits.rotate_left(ordinary);
+    }
+
+    /// Returns the payload of row `index`.
+    pub(crate) fn payload(&self, index: usize) -> &'a T {
+        &self.payloads[index]
+    }
+
+    /// Returns the cosine similarity between `query` and row `index`.
+    pub(crate) fn cosine(&self, query: &CosineQuery<'_>, index: usize) -> f32 {
+        debug_assert_eq!(query.vector.len(), self.dim);
+        match self.vectors {
+            Vectors::F32(vectors) => {
+                let row = &vectors[index * self.dim..(index + 1) * self.dim];
+                cosine_row(query, row.iter().copied())
+            }
+            Vectors::LeBytes(vectors) => {
+                let row = &vectors[index * self.dim * 4..(index + 1) * self.dim * 4];
+                cosine_row(
+                    query,
+                    row.as_chunks::<4>()
+                        .0
+                        .iter()
+                        .map(|b| f32::from_le_bytes(*b)),
+                )
+            }
+        }
+    }
+}
+
+/// Returns the cosine similarity between `query` and a row of floats.
+fn cosine_row<R>(query: &CosineQuery<'_>, row: R) -> f32
+where
+    R: Iterator<Item = f32> + Clone,
+{
+    let row_squared_norm = dot(row.clone(), row.clone());
+    let score = if query.squared_norm.is_normal() && row_squared_norm.is_normal() {
+        normalized_dot(
+            query.vector.iter().copied(),
+            row,
+            query.norm * libm::sqrtf(row_squared_norm),
+        )
+    } else {
+        // Squared norms can underflow or overflow in f32.
+        let query_norm = match query.wide_norm.get() {
+            Some(norm) => norm,
+            None => {
+                let norm = libm::sqrt(wide_dot(
+                    query.vector.iter().copied(),
+                    query.vector.iter().copied(),
+                ));
+                query.wide_norm.set(Some(norm));
+                norm
+            }
+        };
+        let denominator = query_norm * libm::sqrt(wide_dot(row.clone(), row.clone()));
+        if denominator == 0.0 {
+            0.0
+        } else {
+            (wide_dot(query.vector.iter().copied(), row) / denominator) as f32
+        }
+    };
+    // Canonicalize signed zero so equally close candidates tie.
+    score + 0.0
 }
 
 /// Stores vectors with a payload each and returns the ones closest to a query.
@@ -167,93 +404,15 @@ impl<T> Index<T> {
     ///
     /// Panics if `query.len()` is not equal to [`dim`](Self::dim).
     pub fn search_into<'a>(&'a self, query: &[f32], k: usize, hits: &mut Vec<Hit<'a, T>>) {
-        self.search_filtered_into(query, k, |_| true, |_| false, hits);
+        self.rows()
+            .search_filtered_into(query, k, |_| true, |_| false, hits);
     }
 
-    /// Replaces the contents of `hits` with the `k` best eligible entries for `query`.
-    ///
-    /// Entries whose payload fails `eligible` are skipped before they are scored, so they
-    /// never compete for a place. Among the eligible ones, entries that pass `preferred`
-    /// rank ahead of the rest, then the order is descending score and ascending insertion
-    /// position.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `query.len()` is not equal to [`dim`](Self::dim).
-    pub(crate) fn search_filtered_into<'a, E, P>(
-        &'a self,
-        query: &[f32],
-        k: usize,
-        eligible: E,
-        preferred: P,
-        hits: &mut Vec<Hit<'a, T>>,
-    ) where
-        E: Fn(&T) -> bool,
-        P: Fn(&T) -> bool,
-    {
-        assert_eq!(query.len(), self.dim, "query must have `dim` components");
-        hits.clear();
-        let limit = k.min(self.len());
-        if limit == 0 {
-            return;
-        }
-        hits.reserve(limit);
-        // Keep ordinary hits before preferred hits so the boundary records each
-        // hint decision without extra storage or calling the predicate during sorting.
-        let mut ordinary = 0;
-
-        let query = CosineQuery::new(query);
-        let mut heapified = false;
-        for (index, payload) in self.payloads.iter().enumerate() {
-            if !eligible(payload) {
-                continue;
-            }
-            let hit = Hit {
-                score: self.cosine(&query, index),
-                index,
-                payload,
-                semantic: None,
-                lexical: None,
-            };
-            let hinted = preferred(payload);
-            if hits.len() < limit {
-                hits.push(hit);
-                if !hinted {
-                    let last = hits.len() - 1;
-                    hits.swap(ordinary, last);
-                    ordinary += 1;
-                }
-                continue;
-            }
-
-            // Only the group containing the worst hit needs a heap.
-            if ordinary == 0 && !hinted {
-                continue;
-            }
-            let heap_len = if ordinary == 0 { limit } else { ordinary };
-            let heap = &mut hits[..heap_len];
-            if !heapified {
-                for root in (0..heap_len / 2).rev() {
-                    sift_down(heap, root, rank);
-                }
-                heapified = true;
-            }
-            if hinted && ordinary > 0 {
-                // Evict the worst ordinary hit and extend the preferred suffix.
-                ordinary -= 1;
-                heap.swap(0, ordinary);
-                heap[ordinary] = hit;
-                sift_down(&mut heap[..ordinary], 0, rank);
-                // Once the last ordinary hit leaves, the preferred group takes over.
-                heapified = ordinary > 0;
-            } else if rank(&hit, &heap[0]).is_lt() {
-                heap[0] = hit;
-                sift_down(heap, 0, rank);
-            }
-        }
-        hits[..ordinary].sort_unstable_by(rank);
-        hits[ordinary..].sort_unstable_by(rank);
-        hits.rotate_left(ordinary);
+    /// Returns the borrowed view of the entries that scores them.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn rows(&self) -> Rows<'_, T> {
+        Rows::new(self.dim, &self.vectors, &self.payloads)
     }
 
     /// Returns the vector and the payload of entry `row`, or `None` when it is out of bounds.
@@ -266,43 +425,6 @@ impl<T> Index<T> {
     /// Returns every entry as a vector and its payload, in insertion order.
     pub fn iter(&self) -> impl ExactSizeIterator<Item = (&[f32], &T)> {
         (0..self.len()).map(|row| (self.row(row), &self.payloads[row]))
-    }
-
-    /// Returns the payload of entry `index`.
-    pub(crate) fn payload(&self, index: usize) -> &T {
-        &self.payloads[index]
-    }
-
-    /// Returns the cosine similarity between `query` and entry `index`.
-    pub(crate) fn cosine(&self, query: &CosineQuery<'_>, index: usize) -> f32 {
-        debug_assert_eq!(query.vector.len(), self.dim);
-        let row = self.row(index);
-        let row_squared_norm = dot(row, row);
-        let score = if query.squared_norm.is_normal() && row_squared_norm.is_normal() {
-            normalized_dot(
-                query.vector,
-                row,
-                query.norm * libm::sqrtf(row_squared_norm),
-            )
-        } else {
-            // Squared norms can underflow or overflow in f32.
-            let query_norm = match query.wide_norm.get() {
-                Some(norm) => norm,
-                None => {
-                    let norm = libm::sqrt(wide_dot(query.vector, query.vector));
-                    query.wide_norm.set(Some(norm));
-                    norm
-                }
-            };
-            let denominator = query_norm * libm::sqrt(wide_dot(row, row));
-            if denominator == 0.0 {
-                0.0
-            } else {
-                (wide_dot(query.vector, row) / denominator) as f32
-            }
-        };
-        // Canonicalize signed zero so equally close candidates tie.
-        score + 0.0
     }
 
     /// Returns the vector of entry `index`.
@@ -333,15 +455,23 @@ pub(crate) fn sift_down<T>(hits: &mut [T], mut root: usize, rank: impl Fn(&T, &T
     }
 }
 
-fn dot(a: &[f32], b: &[f32]) -> f32 {
-    a.iter().zip(b).map(|(x, y)| x * y).sum()
+fn dot<A, B>(a: A, b: B) -> f32
+where
+    A: Iterator<Item = f32>,
+    B: Iterator<Item = f32>,
+{
+    a.zip(b).map(|(x, y)| x * y).sum()
 }
 
-fn normalized_dot(a: &[f32], b: &[f32], denominator: f32) -> f32 {
+fn normalized_dot<A, B>(a: A, b: B, denominator: f32) -> f32
+where
+    A: Iterator<Item = f32>,
+    B: Iterator<Item = f32>,
+{
     // Keep ordinary terms at firmware precision even when another product underflows.
     let mut sum = 0.0;
     let mut tiny_sum = 0.0;
-    for (&x, &y) in a.iter().zip(b) {
+    for (x, y) in a.zip(b) {
         let product = x * y;
         if product.abs() < f32::MIN_POSITIVE && x != 0.0 && y != 0.0 {
             tiny_sum += f64::from(x) * f64::from(y);
@@ -356,11 +486,12 @@ fn normalized_dot(a: &[f32], b: &[f32], denominator: f32) -> f32 {
     }
 }
 
-fn wide_dot(a: &[f32], b: &[f32]) -> f64 {
-    a.iter()
-        .zip(b)
-        .map(|(&x, &y)| f64::from(x) * f64::from(y))
-        .sum()
+fn wide_dot<A, B>(a: A, b: B) -> f64
+where
+    A: Iterator<Item = f32>,
+    B: Iterator<Item = f32>,
+{
+    a.zip(b).map(|(x, y)| f64::from(x) * f64::from(y)).sum()
 }
 
 impl<T, V> Extend<(V, T)> for Index<T>
@@ -384,7 +515,7 @@ mod tests {
     use alloc::vec;
     use alloc::vec::Vec;
 
-    use super::Index;
+    use super::{Hit, Index, Rows};
 
     fn three_entries() -> Index<char> {
         let mut index = Index::new(2);
@@ -574,7 +705,9 @@ mod tests {
         let mut hits = Vec::new();
         for preferred in preferences {
             for k in [0, 1, 5, 15, 40] {
-                index.search_filtered_into(&query, k, eligible, preferred, &mut hits);
+                index
+                    .rows()
+                    .search_filtered_into(&query, k, eligible, preferred, &mut hits);
 
                 let ranked = full.iter().filter(|hit| eligible(hit.payload));
                 let want: Vec<usize> = ranked
@@ -588,6 +721,49 @@ mod tests {
                 assert_eq!(got, want, "k = {k}");
             }
         }
+    }
+
+    #[test]
+    fn little_endian_rows_rank_and_score_like_the_index() {
+        let rows: [[f32; 3]; 5] = [
+            [1.0, 0.0, -1.0],
+            [1e-30, 1.0, 0.5],
+            [f32::MAX, 0.0, 1.0],
+            [0.0, 0.0, 0.0],
+            [-0.6, 0.8, 0.0],
+        ];
+        let mut index = Index::new(3);
+        for (payload, row) in rows.iter().enumerate() {
+            index.insert(row, payload as u8);
+        }
+        // One leading byte puts the table at an odd address, as `include_bytes!` may.
+        let mut buffer = vec![0_u8];
+        buffer.extend(rows.iter().flatten().flat_map(|value| value.to_le_bytes()));
+        let payloads: Vec<u8> = (0..5).collect();
+        let packed = Rows::from_le_bytes(3, &buffer[1..], &payloads);
+        let key = |hit: &Hit<'_, u8>| (hit.index, hit.score.to_bits(), *hit.payload);
+        for query in [
+            [1.0, 1.0, 1.0],
+            [1e-30, 0.0, 0.0],
+            [0.0, 0.0, 0.0],
+            [-1.0, 2.0, 0.5],
+        ] {
+            for k in [0, 2, 5] {
+                let mut want = Vec::new();
+                index.search_into(&query, k, &mut want);
+                let mut got = Vec::new();
+                packed.search_filtered_into(&query, k, |_| true, |_| false, &mut got);
+                let want: Vec<_> = want.iter().map(key).collect();
+                let got: Vec<_> = got.iter().map(key).collect();
+                assert_eq!(got, want, "query {query:?}, k {k}");
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "rows must hold `dim` floats per payload")]
+    fn little_endian_rows_reject_a_table_of_another_size() {
+        let _ = Rows::from_le_bytes(2, &[0_u8; 12], &[0_u8, 1]);
     }
 
     #[test]

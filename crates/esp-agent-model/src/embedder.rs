@@ -47,31 +47,31 @@ impl Default for EmbedderConfig {
 /// [`Model`]'s table, and the rows are mean-pooled into one vector of [`dim`](Self::dim)
 /// floats.
 ///
-/// The table is read in place from flash, so an embedder never copies it and each lookup
+/// The table is read in place, so an embedder never copies it and each lookup
 /// touches only the rows of the tokens in the text. An embedder is `Copy`: embedders that
 /// share one [`Model`] keep their own [`EmbedderConfig`].
 #[derive(Debug, Clone, Copy)]
-pub struct Embedder {
-    model: Model,
+pub struct Embedder<B: AsRef<[u8]> = &'static [u8]> {
+    model: Model<B>,
     config: EmbedderConfig,
 }
 
-impl Embedder {
+impl<'a> Embedder<&'a [u8]> {
     /// Creates an embedder over `model` with the default [`EmbedderConfig`].
     #[must_use]
-    pub const fn new(model: Model) -> Self {
+    pub const fn new(model: Model<&'a [u8]>) -> Self {
         Self::with_config(model, EmbedderConfig::DEFAULT)
     }
 
     /// Creates an embedder over `model` with `config`.
     #[must_use]
-    pub const fn with_config(model: Model, config: EmbedderConfig) -> Self {
+    pub const fn with_config(model: Model<&'a [u8]>, config: EmbedderConfig) -> Self {
         Self { model, config }
     }
 
     /// Returns the model this embedder reads.
     #[must_use]
-    pub const fn model(&self) -> &Model {
+    pub const fn model(&self) -> &Model<&'a [u8]> {
         &self.model
     }
 
@@ -95,7 +95,7 @@ impl Embedder {
     /// Returns a tokenizer over the model's vocabulary that truncates at the configured
     /// [`max_length`](EmbedderConfig::max_length).
     #[must_use]
-    pub fn tokenizer(&self) -> WordPieceTokenizer {
+    pub fn tokenizer(&self) -> WordPieceTokenizer<&'a [u8]> {
         self.model.tokenizer(self.config.max_length)
     }
 
@@ -220,7 +220,7 @@ impl Embedder {
         ids: &[u32],
         out: &mut [f32],
         factor: f32,
-        decode: impl Fn(usize, &'static [u8]) -> R,
+        decode: impl Fn(usize, &'a [u8]) -> R,
     ) where
         R: Iterator<Item = f32>,
     {

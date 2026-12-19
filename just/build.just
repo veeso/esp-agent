@@ -1,5 +1,5 @@
 # Example firmware crates that run on every supported chip.
-example_packages := "--package baseline --package chunker --package classification --package entity-resolution --package evidence --package home-assistant --package matcher --package semantic-search"
+example_packages := "--package baseline --package chunker --package classification --package entity-resolution --package evidence --package home-assistant --package matcher --package packed-corpus --package semantic-search"
 
 # Example firmware crate that only runs on the ESP32-S3.
 s3_only_package := "partition-model"
@@ -13,10 +13,10 @@ s31_target := "--target riscv32imafc-unknown-none-elf"
 p4_target := s31_target
 
 # Cargo flags that select each RISC-V chip: its target and the example chip feature.
-c5_flags := c5_target + " --no-default-features --features baseline/esp32c5 --features chunker/esp32c5 --features classification/esp32c5 --features entity-resolution/esp32c5 --features evidence/esp32c5 --features home-assistant/esp32c5 --features matcher/esp32c5 --features semantic-search/esp32c5"
-c6_flags := c6_target + " --no-default-features --features baseline/esp32c6 --features chunker/esp32c6 --features classification/esp32c6 --features entity-resolution/esp32c6 --features evidence/esp32c6 --features home-assistant/esp32c6 --features matcher/esp32c6 --features semantic-search/esp32c6"
-p4_flags := p4_target + " --no-default-features --features baseline/esp32p4 --features chunker/esp32p4 --features classification/esp32p4 --features entity-resolution/esp32p4 --features evidence/esp32p4 --features home-assistant/esp32p4 --features matcher/esp32p4 --features semantic-search/esp32p4"
-s31_flags := s31_target + " --no-default-features --features baseline/esp32s31 --features chunker/esp32s31 --features classification/esp32s31 --features entity-resolution/esp32s31 --features evidence/esp32s31 --features home-assistant/esp32s31 --features matcher/esp32s31 --features semantic-search/esp32s31"
+c5_flags := c5_target + " --no-default-features --features baseline/esp32c5 --features chunker/esp32c5 --features classification/esp32c5 --features entity-resolution/esp32c5 --features evidence/esp32c5 --features home-assistant/esp32c5 --features matcher/esp32c5 --features packed-corpus/esp32c5 --features semantic-search/esp32c5"
+c6_flags := c6_target + " --no-default-features --features baseline/esp32c6 --features chunker/esp32c6 --features classification/esp32c6 --features entity-resolution/esp32c6 --features evidence/esp32c6 --features home-assistant/esp32c6 --features matcher/esp32c6 --features packed-corpus/esp32c6 --features semantic-search/esp32c6"
+p4_flags := p4_target + " --no-default-features --features baseline/esp32p4 --features chunker/esp32p4 --features classification/esp32p4 --features entity-resolution/esp32p4 --features evidence/esp32p4 --features home-assistant/esp32p4 --features matcher/esp32p4 --features packed-corpus/esp32p4 --features semantic-search/esp32p4"
+s31_flags := s31_target + " --no-default-features --features baseline/esp32s31 --features chunker/esp32s31 --features classification/esp32s31 --features entity-resolution/esp32s31 --features evidence/esp32s31 --features home-assistant/esp32s31 --features matcher/esp32s31 --features packed-corpus/esp32s31 --features semantic-search/esp32s31"
 
 # Cargo flag that selects the target of the ESP32 and the ESP32-S2.
 esp32_target := "--target xtensa-esp32-none-elf"
@@ -31,12 +31,12 @@ c61_target := c5_target
 h2_target := c5_target
 
 # Cargo flags that select the new chips: their target and the example chip feature.
-esp32_flags := esp32_target + " --no-default-features --features baseline/esp32 --features chunker/esp32 --features classification/esp32 --features entity-resolution/esp32 --features evidence/esp32 --features home-assistant/esp32 --features matcher/esp32 --features semantic-search/esp32"
-s2_flags := s2_target + " --no-default-features --features baseline/esp32s2 --features chunker/esp32s2 --features classification/esp32s2 --features entity-resolution/esp32s2 --features evidence/esp32s2 --features home-assistant/esp32s2 --features matcher/esp32s2 --features semantic-search/esp32s2"
-c2_flags := c2_target + " --no-default-features --features baseline/esp32c2 --features chunker/esp32c2 --features classification/esp32c2 --features entity-resolution/esp32c2 --features evidence/esp32c2 --features home-assistant/esp32c2 --features matcher/esp32c2 --features semantic-search/esp32c2"
-c3_flags := c3_target + " --no-default-features --features baseline/esp32c3 --features chunker/esp32c3 --features classification/esp32c3 --features entity-resolution/esp32c3 --features evidence/esp32c3 --features home-assistant/esp32c3 --features matcher/esp32c3 --features semantic-search/esp32c3"
-c61_flags := c61_target + " --no-default-features --features baseline/esp32c61 --features chunker/esp32c61 --features classification/esp32c61 --features entity-resolution/esp32c61 --features evidence/esp32c61 --features home-assistant/esp32c61 --features matcher/esp32c61 --features semantic-search/esp32c61"
-h2_flags := h2_target + " --no-default-features --features baseline/esp32h2 --features chunker/esp32h2 --features classification/esp32h2 --features entity-resolution/esp32h2 --features evidence/esp32h2 --features home-assistant/esp32h2 --features matcher/esp32h2 --features semantic-search/esp32h2"
+esp32_flags := esp32_target + " --no-default-features --features baseline/esp32 --features chunker/esp32 --features classification/esp32 --features entity-resolution/esp32 --features evidence/esp32 --features home-assistant/esp32 --features matcher/esp32 --features packed-corpus/esp32 --features semantic-search/esp32"
+s2_flags := s2_target + " --no-default-features --features baseline/esp32s2 --features chunker/esp32s2 --features classification/esp32s2 --features entity-resolution/esp32s2 --features evidence/esp32s2 --features home-assistant/esp32s2 --features matcher/esp32s2 --features packed-corpus/esp32s2 --features semantic-search/esp32s2"
+c2_flags := c2_target + " --no-default-features --features baseline/esp32c2 --features chunker/esp32c2 --features classification/esp32c2 --features entity-resolution/esp32c2 --features evidence/esp32c2 --features home-assistant/esp32c2 --features matcher/esp32c2 --features packed-corpus/esp32c2 --features semantic-search/esp32c2"
+c3_flags := c3_target + " --no-default-features --features baseline/esp32c3 --features chunker/esp32c3 --features classification/esp32c3 --features entity-resolution/esp32c3 --features evidence/esp32c3 --features home-assistant/esp32c3 --features matcher/esp32c3 --features packed-corpus/esp32c3 --features semantic-search/esp32c3"
+c61_flags := c61_target + " --no-default-features --features baseline/esp32c61 --features chunker/esp32c61 --features classification/esp32c61 --features entity-resolution/esp32c61 --features evidence/esp32c61 --features home-assistant/esp32c61 --features matcher/esp32c61 --features packed-corpus/esp32c61 --features semantic-search/esp32c61"
+h2_flags := h2_target + " --no-default-features --features baseline/esp32h2 --features chunker/esp32h2 --features classification/esp32h2 --features entity-resolution/esp32h2 --features evidence/esp32h2 --features home-assistant/esp32h2 --features matcher/esp32h2 --features packed-corpus/esp32h2 --features semantic-search/esp32h2"
 
 # Standard Rust toolchain for regular computers; keep it equal to `workspace.package.rust-version`.
 host_toolchain := "1.100"
@@ -45,10 +45,10 @@ host_toolchain := "1.100"
 host_cargo := "cargo +" + host_toolchain
 
 # Library packages that build and test on regular computers.
-host_packages := "--package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-entity-resolution --package esp-agent-evidence --package esp-agent-model --package esp-agent-model-macros --package esp-agent-pack --package esp-agent-patterns --package esp-agent-ranking --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros"
+host_packages := "--package esp-agent --package esp-agent-chunker --package esp-agent-classifier --package esp-agent-corpus-packer --package esp-agent-corpus-packer-macros --package esp-agent-entity-resolution --package esp-agent-evidence --package esp-agent-model --package esp-agent-model-macros --package esp-agent-pack --package esp-agent-patterns --package esp-agent-ranking --package esp-agent-retrieval --package esp-agent-turns --package esp-agent-turns-macros"
 
 # Every facade feature the library tests and documentation enable.
-library_features := "esp-agent/chunker,esp-agent/classifier,esp-agent/entity-resolution,esp-agent/evidence,esp-agent/f16,esp-agent/int8,esp-agent/turns"
+library_features := "esp-agent/chunker,esp-agent/classifier,esp-agent/corpus-packer,esp-agent/entity-resolution,esp-agent/evidence,esp-agent/f16,esp-agent/int8,esp-agent/turns"
 
 # Folder the example firmware and the tests embed the model from.
 example_model_dir := "examples/common/model"

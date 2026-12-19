@@ -89,16 +89,17 @@ impl fmt::Display for ModelError {
 
 impl core::error::Error for ModelError {}
 
-/// A WordPiece tokenizer and its embedding table, read in place from flash.
+/// A WordPiece tokenizer and its embedding table, read in place from model bytes.
 ///
 /// Create one with [`model!`](crate::model!), or at run time from a packed image with
-/// [`Model::from_bytes`]. A `Model` is a handful of words that point
-/// at the model data, so it is `Copy` and can be shared by any number of embedders.
+/// [`Model::from_bytes`]. A `Model` is a handful of words that point at the model data,
+/// so it is `Copy` and can be shared by any number of embedders. The byte slice defaults
+/// to `&'static [u8]` for firmware; loading a borrowed image ties the model to that slice.
 #[derive(Clone, Copy)]
-pub struct Model {
-    vocab: Vocab,
-    table: &'static [u8],
-    scales: &'static [u8],
+pub struct Model<B: AsRef<[u8]> = &'static [u8]> {
+    vocab: Vocab<B>,
+    table: B,
+    scales: B,
     encoding: Encoding,
     vocab_size: usize,
     dim: usize,
@@ -107,13 +108,13 @@ pub struct Model {
     fingerprint: u64,
 }
 
-impl core::fmt::Debug for Model {
+impl<B: AsRef<[u8]>> core::fmt::Debug for Model<B> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("Model")
             .field("vocab", &self.vocab)
-            .field("table_bytes", &self.table.len())
+            .field("table_bytes", &self.table.as_ref().len())
             .field("encoding", &self.encoding)
-            .field("scales_bytes", &self.scales.len())
+            .field("scales_bytes", &self.scales.as_ref().len())
             .field("vocab_size", &self.vocab_size)
             .field("dim", &self.dim)
             .field("unk_id", &self.unk_id)
@@ -123,7 +124,7 @@ impl core::fmt::Debug for Model {
     }
 }
 
-impl Model {
+impl<'a> Model<&'a [u8]> {
     /// Returns the number of floats in every embedding.
     #[must_use]
     pub const fn dim(&self) -> usize {
@@ -200,7 +201,7 @@ impl Model {
     /// The image holds the vocabulary, the scales, and the table in one slice, so firmware can map a
     /// flash partition, or copy it to PSRAM, and pass the bytes here. The bytes are read in
     /// place and need no alignment. Bytes after the end of the image, such as erased flash,
-    /// are ignored. They are `'static` because a `Model` is `Copy` and shared by embedders.
+    /// are ignored. The returned model borrows the image for as long as it is used.
     ///
     /// A packed model and a model embedded with [`model!`](crate::model!) produce identical
     /// embeddings when the folder, encoding, input, and embedder configuration match.
@@ -226,7 +227,7 @@ impl Model {
     /// weight or are negative, [`ModelError::InvalidVocabulary`] when the vocabulary is
     /// malformed, and [`ModelError::FingerprintMismatch`] when the content does not match
     /// the fingerprint in the header.
-    pub fn from_bytes(bytes: &'static [u8]) -> Result<Self, ModelError> {
+    pub fn from_bytes(bytes: &'a [u8]) -> Result<Self, ModelError> {
         let header = bytes.get(..HEADER_LEN).ok_or(ModelError::Truncated)?;
         if header[..MAGIC.len()] != MAGIC {
             return Err(ModelError::NotAModelImage);
@@ -328,17 +329,17 @@ impl Model {
     /// Returns the little-endian `f32` scales: none, one, or one per row, as the encoding
     /// says.
     #[cfg(feature = "int8")]
-    pub(crate) const fn scales(&self) -> &'static [u8] {
+    pub(crate) const fn scales(&self) -> &'a [u8] {
         self.scales
     }
 
     /// Returns the table, a `[vocab_size, dim]` row-major matrix stored as the encoding says.
-    pub(crate) const fn table(&self) -> &'static [u8] {
+    pub(crate) const fn table(&self) -> &'a [u8] {
         self.table
     }
 
     /// Returns a tokenizer over this model's vocabulary that truncates at `max_length` tokens.
-    pub(crate) const fn tokenizer(&self, max_length: usize) -> WordPieceTokenizer {
+    pub(crate) const fn tokenizer(&self, max_length: usize) -> WordPieceTokenizer<&'a [u8]> {
         WordPieceTokenizer::new(self.vocab, self.unk_id, self.max_chars_per_word, max_length)
     }
 }
@@ -371,7 +372,7 @@ const fn scales_len(encoding: Encoding, vocab_size: usize) -> usize {
 }
 
 /// Slices `len` bytes at `offset` out of `bytes`, or reports the image as truncated.
-fn section(bytes: &'static [u8], offset: usize, len: usize) -> Result<&'static [u8], ModelError> {
+fn section(bytes: &[u8], offset: usize, len: usize) -> Result<&[u8], ModelError> {
     offset
         .checked_add(len)
         .and_then(|end| bytes.get(offset..end))
