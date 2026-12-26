@@ -14,7 +14,7 @@ use std::time::Instant;
 use esp_agent::model::{Embedder, Model, Scratch};
 use esp_agent::ranking::{Query, Ranking};
 use esp_agent::search::{Corpus, LexicalConfig, LexicalScratch};
-use esp_agent::turns::{Conversation, RuntimeVocabulary};
+use esp_agent::turns::{Conversation, DraftLimits, RuntimeVocabulary};
 use esp_agent_bench::baseline::SEARCH_CASES;
 use esp_agent_bench::console::SubmittedLine;
 use esp_agent_bench::corpus::{CORPUS, TOP_K};
@@ -102,7 +102,10 @@ fn allocations(bench: &BenchModel) -> String {
             .expect("a semantic search cannot fail");
     });
 
-    let mut conversation = Conversation::builder(embedder).context(2).build();
+    let mut conversation = Conversation::builder(embedder)
+        .context(2)
+        .drafts(DraftLimits::default())
+        .build();
     let mut home = Home::new(&embedder);
     let line = SubmittedLine::Complete(String::from("turn on the desk lamp"));
     let turn = first_and_warmed(|| {

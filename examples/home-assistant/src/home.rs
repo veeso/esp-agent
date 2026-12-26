@@ -15,8 +15,8 @@ use esp_agent::entity_resolution::{
 use esp_agent::model::Embedder;
 use esp_agent::ranking::{Query, Ranking, SearchError};
 use esp_agent::turns::{
-    Command, Conversation, TargetSelector, TurnCommands, TurnHandler, TurnOutcome, TurnQuery,
-    Vocabulary,
+    Command, DraftConversation, DraftTurnOutcome, TargetSelector, TurnCommands, TurnHandler,
+    TurnQuery, Vocabulary,
 };
 
 use crate::console::SubmittedLine;
@@ -78,7 +78,7 @@ fn lamps() -> EntityCatalog<Lamp, Room> {
 // ANCHOR: examples
 /// What the user can ask a lamp to do, with the arguments read from the original input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, TurnCommands)]
-#[commands(previous = "it", cancel("cancel", "never mind"))]
+#[commands(previous = "it", cancel("cancel", "never mind"), drafts)]
 pub enum Action {
     /// Switch the lamp on.
     #[command("turn on {target}", "turn {target} on", "switch on {target}")]
@@ -92,8 +92,6 @@ pub enum Action {
         /// The new brightness.
         level: Percent,
     },
-    /// Ask which brightness the user wants. The firmware builds it from a shorter command.
-    BeginDim,
 }
 
 /// A brightness in percent, from 0 to 100.
@@ -124,8 +122,6 @@ pub enum HomeError {
     NoTarget,
     /// The identifier is not in the catalog.
     UnknownTarget(Lamp),
-    /// The brightness question needs exactly one lamp.
-    NameOneLamp,
 }
 
 /// A command that ran, with the targets it ran on.
@@ -149,10 +145,9 @@ pub struct Home {
     lamps: [LampState; 2],
     /// Resolves what the user says to a lamp, by name, alias, or description.
     resolver: EntityResolver<Lamp, Room>,
-    /// Shares the first short dim lookup between the spelling probe, parse, and dispatch.
-    dim_match: RefCell<Option<(Box<str>, TargetMatch<Lamp>)>>,
-    /// The lamp whose brightness the user was asked for, while the question is open.
-    awaiting_brightness: Option<Lamp>,
+    /// Shares the first description lookup of a line between the draft check and the
+    /// resolution of its targets.
+    draft_match: RefCell<Option<(Box<str>, TargetMatch<Lamp>)>>,
 }
 
 impl Home {
@@ -173,64 +168,62 @@ impl Home {
                 brightness: 100,
             }),
             resolver,
-            dim_match: RefCell::default(),
-            awaiting_brightness: None,
+            draft_match: RefCell::default(),
         }
     }
 
-    /// Checks the whole selector without rescoring it on the final parse.
-    fn names_short_dim_target(&self, selector: &str) -> bool {
-        if self.resolver.contains_exact_selector(selector) {
-            return true;
+    /// Tells whether a selector that joins words, such as "desk and floor", is declared as a
+    /// whole. Such a phrase is never resolved by meaning.
+    fn declares(&self, target: TargetSelector<'_>) -> bool {
+        match target {
+            TargetSelector::Explicit(selector) if is_coordinated(selector) => {
+                self.resolver.contains_exact_selector(selector)
+            }
+            _ => true,
         }
-        let mut cached = self.dim_match.borrow_mut();
-        if let Some((name, matched)) = cached.as_ref()
-            && name.as_ref() == selector
-        {
-            return !matches!(matched, TargetMatch::Missing);
-        }
-        let matched = self.resolver.resolve_targets(selector);
-        let found = !matches!(matched, TargetMatch::Missing);
-        // A spelling candidate must not evict the original selector before the final parse.
-        if cached.is_none() {
-            *cached = Some((Box::from(selector), matched));
-        }
-        found
     }
 
     /// Handles a submitted serial line and returns the reply to print, if any.
     pub fn respond(
         &mut self,
-        conversation: &mut Conversation<Action, Lamp>,
+        conversation: &mut DraftConversation<Action, Lamp>,
         line: &SubmittedLine,
     ) -> Option<String> {
         let input = line.text().trim_start();
-        // A new command abandons the question even if the editor truncated the line.
-        if self.awaiting_brightness.is_some() && starts_like_command(input) {
-            self.awaiting_brightness = None;
+        // A new command abandons the question, even if the editor truncated the line.
+        if starts_like_command(input) {
+            conversation.cancel();
         }
         if matches!(line, SubmittedLine::Truncated(_)) {
             return Some(String::from("Please enter a shorter, complete command."));
         }
         let input = input.trim_end();
         if input.is_empty() {
-            // An empty line drops both questions, so `|` must evaluate both sides.
-            let cancelled = conversation.cancel() | self.awaiting_brightness.take().is_some();
-            return cancelled.then(|| String::from("Okay, never mind."));
+            return conversation
+                .cancel()
+                .then(|| String::from("Okay, never mind."));
         }
+        // ANCHOR: brightness_followup
         let query = Query::new(input).with_ranking(Ranking::word_overlap());
-        let outcome = conversation
-            .turn(query, MIN_SIMILARITY, self)
-            .expect("word overlap ranks without postings");
-        *self.dim_match.get_mut() = None;
-        // A new command replaces the question, even when it did not run.
-        if matches!(
-            outcome,
-            TurnOutcome::Clarify(_) | TurnOutcome::NeedTarget | TurnOutcome::Failed(_)
-        ) {
-            self.awaiting_brightness = None;
+        let outcome = conversation.turn(query, MIN_SIMILARITY, self);
+        *self.draft_match.get_mut() = None;
+        let mut outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(error) => return Some(alloc::format!("That line was not handled: {error}.")),
+        };
+        // A brightness question is about one lamp.
+        if conversation.pending_field().is_some() && conversation.pending_targets().len() > 1 {
+            conversation.cancel();
+            return Some(String::from("Please name one lamp to dim."));
+        }
+        // A refused answer leaves its question open, so ask it again.
+        if let DraftTurnOutcome::Rejected(_) = outcome
+            && let Some(field) = conversation.pending_field()
+        {
+            outcome = DraftTurnOutcome::NeedField(field);
         }
         Some(self.reply(&outcome))
+        // ANCHOR_END: brightness_followup
     }
 
     #[cfg(test)]
@@ -258,10 +251,10 @@ impl Home {
     }
 
     /// Writes the reply to `outcome` in plain English.
-    pub fn reply(&self, outcome: &TurnOutcome<Done, HomeError, Lamp>) -> String {
+    pub fn reply(&self, outcome: &DraftTurnOutcome<Done, HomeError, Lamp, ActionField>) -> String {
         let mut reply = String::new();
         match outcome {
-            TurnOutcome::Executed(done) => {
+            DraftTurnOutcome::Executed(done) => {
                 let subject = || capitalize(&self.name_of(&done.targets));
                 let verb = if done.targets.len() == 1 { "is" } else { "are" };
                 let _ = match done.action {
@@ -275,17 +268,15 @@ impl Home {
                             level = level.0
                         )
                     }
-                    Action::BeginDim => return String::from(BRIGHTNESS_QUESTION),
                 };
             }
-            TurnOutcome::Failed(error) => {
+            DraftTurnOutcome::Failed(error) => {
                 let _ = match error {
                     HomeError::NoTarget => write!(reply, "That command has no lamp."),
                     HomeError::UnknownTarget(id) => write!(reply, "I do not know the lamp {id:?}."),
-                    HomeError::NameOneLamp => write!(reply, "Please name one lamp to dim."),
                 };
             }
-            TurnOutcome::Clarify(choices) => {
+            DraftTurnOutcome::Clarify(choices) => {
                 let _ = write!(reply, "Which lamp, ");
                 for (position, id) in choices.iter().enumerate() {
                     if position > 0 {
@@ -303,15 +294,16 @@ impl Home {
                 }
                 reply.push('?');
             }
-            TurnOutcome::Cancelled => reply.push_str("Okay, never mind."),
-            TurnOutcome::NeedTarget => {
+            DraftTurnOutcome::Cancelled => reply.push_str("Okay, never mind."),
+            DraftTurnOutcome::NeedTarget => {
                 reply.push_str("Please give the full command and name a lamp.")
             }
-            TurnOutcome::Unrecognized if self.awaiting_brightness.is_some() => {
-                reply.push_str(BRIGHTNESS_QUESTION);
+            DraftTurnOutcome::NeedField(ActionField::Target) => reply.push_str("Which lamp?"),
+            DraftTurnOutcome::NeedField(ActionField::SetBrightnessLevel) => {
+                reply.push_str("To what brightness?");
             }
-            TurnOutcome::Unrecognized => {
-                reply.push_str("Sorry, I did not understand. Try \"Turn on the lamp\".");
+            DraftTurnOutcome::Rejected(_) | DraftTurnOutcome::Unrecognized => {
+                reply.push_str(UNKNOWN);
             }
         }
         reply
@@ -321,28 +313,8 @@ impl Home {
 /// The lowest similarity at which a turn is accepted as a command.
 const MIN_SIMILARITY: f32 = 0.20;
 
-/// What the firmware asks after "dim <lamp>".
-const BRIGHTNESS_QUESTION: &str = "To what brightness?";
-
-// ANCHOR: brightness_followup
-/// Recognizes "dim <lamp>" when the whole selector names a lamp or is the word "it".
-fn begin_dim<'a>(input: &'a str, home: &Home) -> Option<Command<'a, Action>> {
-    let rest = strip_prefix_ignore_case(trim_sentence(input), "dim ")?.trim();
-    if has_brightness_argument(rest) {
-        return None;
-    }
-    let target = if rest.eq_ignore_ascii_case("it") {
-        TargetSelector::Previous
-    } else if home.names_short_dim_target(rest) {
-        TargetSelector::Explicit(rest)
-    } else {
-        return None;
-    };
-    Some(Command {
-        action: Action::BeginDim,
-        target,
-    })
-}
+/// What the home says to a line that it does not run.
+const UNKNOWN: &str = "Sorry, I did not understand. Try \"Turn on the lamp\".";
 
 /// Tells whether the line opens with a command verb, whether or not it is a valid command.
 fn starts_like_command(input: &str) -> bool {
@@ -352,17 +324,6 @@ fn starts_like_command(input: &str) -> bool {
             .any(|verb| first.eq_ignore_ascii_case(verb))
     })
 }
-
-/// Reads a bare brightness such as "37 percent" or "37%".
-fn parse_level(input: &str) -> Option<Percent> {
-    let input = trim_sentence(input);
-    strip_suffix_ignore_case(input, " percent")
-        .or_else(|| strip_suffix_ignore_case(input, "%"))?
-        .trim()
-        .parse()
-        .ok()
-}
-// ANCHOR_END: brightness_followup
 
 // ANCHOR: handler
 impl TurnHandler<Action> for Home {
@@ -388,51 +349,62 @@ impl TurnHandler<Action> for Home {
         if !is_single_affirmative_line(input) {
             return Ok(None);
         }
-        // A bare brightness answers the question that this firmware asked.
-        if let Some(lamp) = self.awaiting_brightness
-            && let Some(level) = parse_level(input)
-        {
-            return Ok(Some(Command {
-                action: Action::SetBrightness { level },
-                target: TargetSelector::Explicit(lamp.name()),
-            }));
-        }
-        let command = match begin_dim(input, self) {
-            Some(command) => Some(command),
-            None => Vocabulary::<Action>::derived().parse_turn(
-                input,
-                embedder,
-                min_similarity,
-                query,
-                &self.resolver,
-            )?,
-        };
-        Ok(command.filter(|command| match command.target {
-            TargetSelector::Explicit(selector) if is_coordinated(selector) => {
-                self.resolver.contains_exact_selector(selector)
-            }
-            _ => true,
-        }))
+        let command = Vocabulary::<Action>::derived().parse_turn(
+            input,
+            embedder,
+            min_similarity,
+            query,
+            &self.resolver,
+        )?;
+        Ok(command.filter(|command| self.declares(command.target)))
     }
 
     fn cancels(&self, input: &str) -> bool {
         Vocabulary::<Action>::derived().cancels(input)
     }
 
-    fn on_cancel(&mut self, _pending: Option<Action>) {
-        // The conversation already dropped its own question; only the firmware's is left.
-        self.awaiting_brightness = None;
+    /// Holds the commands that the patterns read to the rules of `parse`.
+    fn accepts_pattern_command(&self, line: &str, target: Option<&str>) -> bool {
+        is_single_affirmative_line(line)
+            && target.is_none_or(|selector| self.declares(TargetSelector::Explicit(selector)))
     }
 
     fn resolve_targets(&self, selector: &str) -> TargetMatch<Lamp> {
+        if !self.declares(TargetSelector::Explicit(selector)) {
+            return TargetMatch::Missing;
+        }
         if let Some((_, matched)) = self
-            .dim_match
+            .draft_match
             .borrow_mut()
             .take_if(|(name, _)| name.as_ref() == selector)
         {
             return matched;
         }
         self.resolver.resolve_targets(selector)
+    }
+
+    /// Checks a whole selector, such as "the lamp next to the couch", without rescoring it
+    /// when its targets are resolved.
+    fn accepts_draft_target(&self, selector: &str) -> bool {
+        if !self.declares(TargetSelector::Explicit(selector)) {
+            return false;
+        }
+        if self.resolver.contains_exact_selector(selector) {
+            return true;
+        }
+        let mut cached = self.draft_match.borrow_mut();
+        if let Some((name, matched)) = cached.as_ref()
+            && name.as_ref() == selector
+        {
+            return !matches!(matched, TargetMatch::Missing);
+        }
+        let matched = self.resolver.resolve_targets(selector);
+        let found = !matches!(matched, TargetMatch::Missing);
+        // A spelling candidate must not evict the original selector before it is resolved.
+        if cached.is_none() {
+            *cached = Some((Box::from(selector), matched));
+        }
+        found
     }
 
     fn visit_words(&self, visit: &mut dyn FnMut(&str)) {
@@ -470,24 +442,16 @@ impl TurnHandler<Action> for Home {
         {
             return Err(HomeError::UnknownTarget(*unknown));
         }
-        if action == Action::BeginDim {
-            let &[lamp] = targets else {
-                return Err(HomeError::NameOneLamp);
-            };
-            self.awaiting_brightness = Some(lamp);
-        } else {
-            for lamp in self
-                .lamps
-                .iter_mut()
-                .filter(|lamp| targets.contains(&lamp.id))
-            {
-                match action {
-                    Action::SetBrightness { level } => lamp.brightness = level.0,
-                    Action::TurnOn | Action::BeginDim => lamp.on = true,
-                    Action::TurnOff => lamp.on = false,
-                }
+        for lamp in self
+            .lamps
+            .iter_mut()
+            .filter(|lamp| targets.contains(&lamp.id))
+        {
+            match action {
+                Action::SetBrightness { level } => lamp.brightness = level.0,
+                Action::TurnOn => lamp.on = true,
+                Action::TurnOff => lamp.on = false,
             }
-            self.awaiting_brightness = None;
         }
         Ok(Done {
             action,
@@ -503,20 +467,6 @@ fn is_coordinated(selector: &str) -> bool {
         || selector
             .split(|ch: char| !ch.is_alphanumeric())
             .any(|word| word.eq_ignore_ascii_case("and") || word.eq_ignore_ascii_case("or"))
-}
-
-/// Leaves full or malformed level arguments to the vocabulary's typed parser.
-fn has_brightness_argument(selector: &str) -> bool {
-    let mut previous = "";
-    selector.split_whitespace().any(|word| {
-        let argument = word.contains('%')
-            || word.eq_ignore_ascii_case("percent")
-            || word.bytes().any(|byte| byte.is_ascii_digit())
-            // A location such as "next to the couch" is still part of the selector.
-            || (word.eq_ignore_ascii_case("to") && !previous.eq_ignore_ascii_case("next"));
-        previous = word;
-        argument
-    })
 }
 
 /// Keeps separate clauses and explicit rejections out of the command parser.
@@ -540,24 +490,6 @@ fn is_single_affirmative_line(input: &str) -> bool {
         .next()
         .is_some_and(|word| word.eq_ignore_ascii_case("no") || word.eq_ignore_ascii_case("not"))
         && !words.any(|word| word.eq_ignore_ascii_case("not"))
-}
-
-/// Removes surrounding whitespace and trailing sentence punctuation.
-fn trim_sentence(text: &str) -> &str {
-    text.trim().trim_end_matches(['.', '!', '?']).trim_end()
-}
-
-fn strip_prefix_ignore_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
-    let head = text.get(..prefix.len())?;
-    head.eq_ignore_ascii_case(prefix)
-        .then(|| &text[prefix.len()..])
-}
-
-fn strip_suffix_ignore_case<'a>(text: &'a str, suffix: &str) -> Option<&'a str> {
-    let start = text.len().checked_sub(suffix.len())?;
-    text.get(start..)?
-        .eq_ignore_ascii_case(suffix)
-        .then(|| &text[..start])
 }
 
 fn capitalize(text: &str) -> String {

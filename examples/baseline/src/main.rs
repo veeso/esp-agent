@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 use esp_agent::model::{Embedder, Model, Scratch};
 use esp_agent::ranking::Query;
 use esp_agent::search::{Corpus, Hit, LexicalScratch};
-use esp_agent::turns::Conversation;
+use esp_agent::turns::{Conversation, DraftLimits};
 use esp_backtrace as _;
 use esp_hal::clock::CpuClock;
 use esp_hal::delay::Delay;
@@ -298,6 +298,7 @@ fn turn_pass(model: Model, verdicts: &mut [bool; TURN_CASES.len()]) -> Pass {
         let embedder = Embedder::new(model);
         let mut conversation = Conversation::builder(embedder)
             .context(CONTEXT_TARGETS)
+            .drafts(DraftLimits::default())
             .build();
         let mut home = Home::new(&embedder);
         let mut last = None;

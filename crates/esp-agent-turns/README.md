@@ -63,6 +63,12 @@ compete, and returns `Executed`, `Failed`, `Clarify`, `NeedTarget`, `Unrecognize
 or `Cancelled`. `context(2)` keeps at most two targets in each list of the
 memory.
 
+Add `#[commands(drafts)]` to the action enum to read unfinished commands.
+`Action::parse_draft` returns a typed draft without running anything, and
+`Conversation::builder(..).drafts(DraftLimits::default())` builds a
+`DraftConversation` that asks for the missing target and values, one turn at a
+time. See the [Turns guide](https://esp-agent.veeso.dev/turns.html#typed-drafts).
+
 ## License
 
 Licensed under the [Apache License 2.0](LICENSE).

@@ -14,6 +14,8 @@ use crate::commands::trim_vocabulary;
 use crate::context::{
     Command, Context, Pending, TargetSelector, TurnHandler, TurnOutcome, TurnQuery,
 };
+use crate::draft_conversation::DraftBuilder;
+use crate::drafts::DraftLimits;
 use crate::semantic::{CommandCandidate, valid_threshold};
 use crate::spelling::{Words, has_selector, offset, original_selector};
 
@@ -79,6 +81,19 @@ impl ConversationBuilder {
     pub const fn context(mut self, max_targets: usize) -> Self {
         self.max_targets = max_targets;
         self
+    }
+
+    /// Opts into typed command drafts, bounded by `limits`.
+    ///
+    /// The built [`DraftConversation`](crate::DraftConversation) also asks for the values that
+    /// an unfinished command misses, one turn at a time.
+    #[must_use]
+    pub const fn drafts(self, limits: DraftLimits) -> DraftBuilder {
+        DraftBuilder {
+            embedder: self.embedder,
+            max_targets: self.max_targets,
+            limits,
+        }
     }
 
     /// Builds the conversation.
@@ -212,29 +227,9 @@ where
         Hd: TurnHandler<A, Target = T>,
     {
         handler.check_ranking(query.ranking())?;
-        let parts = query.into_parts();
-        let filter = |candidate: &CommandCandidate<'_>| {
-            parts
-                .filter
-                .as_ref()
-                .is_none_or(|filter| filter.test(candidate))
-        };
-        let hint = |candidate: &CommandCandidate<'_>| {
-            parts.hint.as_ref().is_some_and(|hint| hint.test(candidate))
-        };
-        let previous_capture = Cell::new(None);
-        let mut turn_query = TurnQuery::new(parts.ranking).with_tests(
-            parts
-                .filter
-                .is_some()
-                .then_some(&filter as &dyn Fn(&CommandCandidate<'_>) -> bool),
-            parts
-                .hint
-                .is_some()
-                .then_some(&hint as &dyn Fn(&CommandCandidate<'_>) -> bool),
-        );
-        turn_query.previous_capture = Some(&previous_capture);
-        self.run_turn(parts.text, min_similarity, &turn_query, handler)
+        with_turn_query(query, |input, turn_query| {
+            self.run_turn(input, min_similarity, turn_query, handler)
+        })
     }
 
     /// Runs a turn whose ranking the handler already accepted.
@@ -248,7 +243,20 @@ where
     where
         H: TurnHandler<A, Target = T>,
     {
-        let corrected = self.correct(input, min_similarity, query, handler)?;
+        let corrected = correct(
+            input,
+            min_similarity,
+            query,
+            handler,
+            |line, accepts| self.understands(line, query, handler, accepts),
+            |line, visit| match handler.parse(line, &self.embedder, 1.0, query) {
+                Ok(Some(command)) => {
+                    visit(command.target);
+                    true
+                }
+                _ => false,
+            },
+        )?;
         let input = corrected.as_deref().unwrap_or(input);
         if handler.cancels(input) {
             let pending = self.take_pending();
@@ -273,111 +281,6 @@ where
         })
     }
 
-    /// Returns `input` without its typing mistakes, or `None` if there is nothing to
-    /// correct.
-    fn correct<H>(
-        &self,
-        input: &str,
-        min_similarity: f32,
-        query: &TurnQuery<'_>,
-        handler: &H,
-    ) -> Result<Option<String>, SearchError>
-    where
-        H: TurnHandler<A, Target = T>,
-    {
-        if !valid_threshold(min_similarity)
-            || min_similarity >= 1.0
-            || self.understands(input, query, handler, |target| match target {
-                Some(TargetSelector::Explicit(name)) => handler.recognizes_target(name),
-                _ => true,
-            })?
-        {
-            return Ok(None);
-        }
-        let line = trim_vocabulary(input);
-        let eligible = |name: &str| handler.names_target(name);
-        let preserves = |original: Option<&str>, corrected: Option<&str>| {
-            let blocks = |name: &str| {
-                if !handler.recognizes_target(name) {
-                    return false;
-                }
-                // A correction may turn part of a longer selector into a command literal.
-                !eligible(name)
-                    || original.zip(corrected).is_some_and(|(written, fixed)| {
-                        name.len() > written.len()
-                            && handler.resolve_targets(name) != handler.resolve_targets(fixed)
-                    })
-            };
-            // An exact selector is not a typo, even if another eligible selector is similar.
-            !original.is_some_and(|name| Some(name) != corrected && handler.recognizes_target(name))
-                && !has_selector(line, original, blocks)
-        };
-        let mut words = Words::default();
-        handler.visit_words(&mut |word| words.add(word));
-        // The probes of a ranking that can run do not fail, and the first one above already
-        // proved it, so a failure here only means that the line is not understood.
-        let understood = |corrected: &str| {
-            if let Some(capture) = query.previous_capture {
-                capture.set(None);
-            }
-            self.understands(corrected, query, handler, |target| match target {
-                Some(TargetSelector::Explicit(name)) => {
-                    eligible(name)
-                        && preserves(original_selector(line, corrected, name), Some(name))
-                }
-                Some(TargetSelector::Previous) => {
-                    let Some((start, len)) = query.previous_capture.and_then(Cell::get) else {
-                        // A targetless command must not replace a declared reply.
-                        return !handler.recognizes_target(line);
-                    };
-                    // Keep an unchanged reference, but not one that replaces or truncates
-                    // a declared selector.
-                    !corrected
-                        .get(start..start + len)
-                        .and_then(|name| Some((original_selector(line, corrected, name)?, name)))
-                        .is_some_and(|(written, fixed)| {
-                            has_selector(line, Some(written), |name| {
-                                (name != written || written != fixed)
-                                    && handler.recognizes_target(name)
-                            })
-                        })
-                }
-                None => preserves(None, None),
-            })
-            .unwrap_or(false)
-        };
-        let irregular_spacing = line
-            .split(' ')
-            .any(|word| word.is_empty() || word.contains(char::is_whitespace));
-        let accept = |candidate: &str| {
-            if understood(candidate) {
-                return Some(String::from(candidate));
-            }
-            if !irregular_spacing {
-                return None;
-            }
-            // Find the capture with single-space command literals, then put back the
-            // selector from the spelling candidate, including its original separators.
-            let mut normalized = candidate.split_whitespace().collect::<Vec<_>>().join(" ");
-            let command = handler
-                .parse(&normalized, &self.embedder, 1.0, query)
-                .ok()??;
-            if let TargetSelector::Explicit(name) = command.target {
-                let start = offset(&normalized, name)?;
-                let end = start + name.len();
-                let selector = original_selector(candidate, &normalized, name)?;
-                normalized.replace_range(start..end, selector);
-            }
-            understood(&normalized).then_some(normalized)
-        };
-        Ok(words.correct(line, min_similarity, accept).or_else(|| {
-            // A paraphrase is ranked by meaning, but it can still misspell its device.
-            words.correct_part(line, min_similarity, |original, name| {
-                eligible(name) && preserves(Some(original), Some(name))
-            })
-        }))
-    }
-
     /// Tells whether `line` is a cancel phrase, an exact command for a known target, or the
     /// answer to the pending question.
     fn understands<H>(
@@ -385,7 +288,7 @@ where
         line: &str,
         query: &TurnQuery<'_>,
         handler: &H,
-        accepts: impl FnOnce(Option<TargetSelector<'_>>) -> bool,
+        accepts: &dyn Fn(Option<TargetSelector<'_>>) -> bool,
     ) -> Result<bool, SearchError>
     where
         H: TurnHandler<A, Target = T>,
@@ -401,7 +304,7 @@ where
                     .iter()
                     .copied()
                     .filter(|&target| handler.target_available(target));
-                Self::matching_choice(available, line, handler).is_some() && accepts(None)
+                matching_choice(available, line, handler).is_some() && accepts(None)
             }),
         })
     }
@@ -440,13 +343,12 @@ where
         self.context.pending = None;
         let matched = match command.target {
             TargetSelector::Explicit(selector) => handler.resolve_targets(selector),
-            TargetSelector::Previous => match self.context.last.as_slice() {
-                [] => TargetMatch::Missing,
-                &[target] if handler.target_available(target) => {
+            TargetSelector::Previous => match previous_targets(&self.context.last, handler) {
+                Previous::Nothing => return TurnOutcome::NeedTarget,
+                Previous::One(target) => {
                     return self.dispatch(command.action, &[target], handler);
                 }
-                &[_] => return TurnOutcome::NeedTarget,
-                choices => TargetMatch::Ambiguous(
+                Previous::Several(choices) => TargetMatch::Ambiguous(
                     choices
                         .iter()
                         .copied()
@@ -488,34 +390,13 @@ where
         if pending.choices.is_empty() {
             return TurnOutcome::NeedTarget;
         }
-        if let Some(target) = Self::matching_choice(pending.choices.iter().copied(), input, handler)
-        {
+        if let Some(target) = matching_choice(pending.choices.iter().copied(), input, handler) {
             self.dispatch(pending.action, &[target], handler)
         } else {
             let choices = pending.choices.clone();
             self.context.pending = Some(pending);
             TurnOutcome::Clarify(choices)
         }
-    }
-
-    /// Finds a unique reply match, giving canonical names priority among available choices.
-    fn matching_choice<H>(
-        choices: impl Iterator<Item = T> + Clone,
-        reply: &str,
-        handler: &H,
-    ) -> Option<T>
-    where
-        H: TurnHandler<A, Target = T>,
-    {
-        let mut names = choices
-            .clone()
-            .filter(|&target| handler.matches_target_name(target, reply));
-        if let Some(target) = names.next() {
-            return names.next().is_none().then_some(target);
-        }
-        let mut matches = choices.filter(|&target| handler.matches_target(target, reply));
-        let target = matches.next()?;
-        matches.next().is_none().then_some(target)
     }
 
     /// Runs `action` on `targets` and remembers them only if it succeeds and they fit.
@@ -539,4 +420,191 @@ where
             Err(error) => TurnOutcome::Failed(error),
         }
     }
+}
+
+/// Runs `run` with the text of `query` and the [`TurnQuery`] that its handler reads.
+pub(crate) fn with_turn_query<F, H, R>(
+    query: Query<'_, CommandCandidate<'static>, F, H, CommandCandidate<'static>>,
+    run: impl FnOnce(&str, &TurnQuery<'_>) -> R,
+) -> R
+where
+    F: for<'c> Predicate<CommandCandidate<'c>>,
+    H: for<'c> Predicate<CommandCandidate<'c>>,
+{
+    let parts = query.into_parts();
+    let filter = |candidate: &CommandCandidate<'_>| {
+        parts
+            .filter
+            .as_ref()
+            .is_none_or(|filter| filter.test(candidate))
+    };
+    let hint = |candidate: &CommandCandidate<'_>| {
+        parts.hint.as_ref().is_some_and(|hint| hint.test(candidate))
+    };
+    let previous_capture = Cell::new(None);
+    let mut turn_query = TurnQuery::new(parts.ranking).with_tests(
+        parts
+            .filter
+            .is_some()
+            .then_some(&filter as &dyn Fn(&CommandCandidate<'_>) -> bool),
+        parts
+            .hint
+            .is_some()
+            .then_some(&hint as &dyn Fn(&CommandCandidate<'_>) -> bool),
+    );
+    turn_query.previous_capture = Some(&previous_capture);
+    run(parts.text, &turn_query)
+}
+
+/// What a reference such as "it" stands for.
+pub(crate) enum Previous<'m, T> {
+    /// Nothing is remembered, or the one remembered target is gone.
+    Nothing,
+    /// The one remembered target, which is still available.
+    One(T),
+    /// A remembered group, whose members the user chooses between.
+    Several(&'m [T]),
+}
+
+/// Reads what "it" refers to among the targets of the last successful command.
+pub(crate) fn previous_targets<'m, A, H: TurnHandler<A>>(
+    last: &'m [H::Target],
+    handler: &H,
+) -> Previous<'m, H::Target> {
+    match last {
+        [] => Previous::Nothing,
+        &[target] if handler.target_available(target) => Previous::One(target),
+        &[_] => Previous::Nothing,
+        choices => Previous::Several(choices),
+    }
+}
+
+/// Finds a unique reply match, giving canonical names priority among available choices.
+pub(crate) fn matching_choice<A, H: TurnHandler<A>>(
+    choices: impl Iterator<Item = H::Target> + Clone,
+    reply: &str,
+    handler: &H,
+) -> Option<H::Target> {
+    let mut names = choices
+        .clone()
+        .filter(|&target| handler.matches_target_name(target, reply));
+    if let Some(target) = names.next() {
+        return names.next().is_none().then_some(target);
+    }
+    let mut matches = choices.filter(|&target| handler.matches_target(target, reply));
+    let target = matches.next()?;
+    matches.next().is_none().then_some(target)
+}
+
+/// Returns `input` without its typing mistakes, or `None` if there is nothing to
+/// correct.
+pub(crate) fn correct<A, H, E>(
+    input: &str,
+    min_similarity: f32,
+    query: &TurnQuery<'_>,
+    handler: &H,
+    understands: impl Fn(&str, &dyn Fn(Option<TargetSelector<'_>>) -> bool) -> Result<bool, E>,
+    command_target: impl Fn(&str, &dyn Fn(TargetSelector<'_>)) -> bool,
+) -> Result<Option<String>, E>
+where
+    H: TurnHandler<A>,
+{
+    if !valid_threshold(min_similarity)
+        || min_similarity >= 1.0
+        || understands(input, &|target| match target {
+            Some(TargetSelector::Explicit(name)) => handler.recognizes_target(name),
+            _ => true,
+        })?
+    {
+        return Ok(None);
+    }
+    let line = trim_vocabulary(input);
+    let eligible = |name: &str| handler.names_target(name);
+    let preserves = |original: Option<&str>, corrected: Option<&str>| {
+        let blocks = |name: &str| {
+            if !handler.recognizes_target(name) {
+                return false;
+            }
+            // A correction may turn part of a longer selector into a command literal.
+            !eligible(name)
+                || original.zip(corrected).is_some_and(|(written, fixed)| {
+                    name.len() > written.len()
+                        && handler.resolve_targets(name) != handler.resolve_targets(fixed)
+                })
+        };
+        // An exact selector is not a typo, even if another eligible selector is similar.
+        !original.is_some_and(|name| Some(name) != corrected && handler.recognizes_target(name))
+            && !has_selector(line, original, blocks)
+    };
+    let mut words = Words::default();
+    handler.visit_words(&mut |word| words.add(word));
+    // The probes of a ranking that can run do not fail, and the first one above already
+    // proved it, so a failure here only means that the line is not understood.
+    let understood = |corrected: &str| {
+        if let Some(capture) = query.previous_capture {
+            capture.set(None);
+        }
+        understands(corrected, &|target| match target {
+            Some(TargetSelector::Explicit(name)) => {
+                eligible(name) && preserves(original_selector(line, corrected, name), Some(name))
+            }
+            Some(TargetSelector::Previous) => {
+                let Some((start, len)) = query.previous_capture.and_then(Cell::get) else {
+                    // A targetless command must not replace a declared reply.
+                    return !handler.recognizes_target(line);
+                };
+                // Keep an unchanged reference, but not one that replaces or truncates
+                // a declared selector.
+                !corrected
+                    .get(start..start + len)
+                    .and_then(|name| Some((original_selector(line, corrected, name)?, name)))
+                    .is_some_and(|(written, fixed)| {
+                        has_selector(line, Some(written), |name| {
+                            (name != written || written != fixed) && handler.recognizes_target(name)
+                        })
+                    })
+            }
+            None => preserves(None, None),
+        })
+        .unwrap_or(false)
+    };
+    let irregular_spacing = line
+        .split(' ')
+        .any(|word| word.is_empty() || word.contains(char::is_whitespace));
+    let accept = |candidate: &str| {
+        if understood(candidate) {
+            return Some(String::from(candidate));
+        }
+        if !irregular_spacing {
+            return None;
+        }
+        // Find the capture with single-space command literals, then put back the
+        // selector from the spelling candidate, including its original separators.
+        let mut normalized = candidate.split_whitespace().collect::<Vec<_>>().join(" ");
+        let span = Cell::new(None);
+        let found = command_target(&normalized, &|target| {
+            if let TargetSelector::Explicit(name) = target {
+                span.set(Some(
+                    offset(&normalized, name).map(|start| (start, name.len())),
+                ));
+            }
+        });
+        if !found {
+            return None;
+        }
+        if let Some(span) = span.get() {
+            let (start, len) = span?;
+            let end = start + len;
+            let name = &normalized[start..end];
+            let selector = original_selector(candidate, &normalized, name)?;
+            normalized.replace_range(start..end, selector);
+        }
+        understood(&normalized).then_some(normalized)
+    };
+    Ok(words.correct(line, min_similarity, accept).or_else(|| {
+        // A paraphrase is ranked by meaning, but it can still misspell its device.
+        words.correct_part(line, min_similarity, |original, name| {
+            eligible(name) && preserves(Some(original), Some(name))
+        })
+    }))
 }

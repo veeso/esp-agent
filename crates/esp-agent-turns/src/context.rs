@@ -72,6 +72,8 @@ pub struct TurnQuery<'q> {
     lexical_matches_vocabulary: bool,
     /// The captured previous-target reference from the current exact parse, if any.
     pub(crate) previous_capture: Option<&'q Cell<Option<(usize, usize)>>>,
+    /// Receives the number of captures of the phrase that a ranking picked, if any.
+    pub(crate) ranked_captures: Option<&'q Cell<usize>>,
 }
 
 impl<'q> TurnQuery<'q> {
@@ -85,6 +87,7 @@ impl<'q> TurnQuery<'q> {
             lexical: None,
             lexical_matches_vocabulary: false,
             previous_capture: None,
+            ranked_captures: None,
         }
     }
 
@@ -294,6 +297,39 @@ pub trait TurnHandler<A> {
     /// [`names_target`](Self::names_target).
     fn recognizes_target(&self, selector: &str) -> bool {
         self.names_target(selector)
+    }
+
+    /// Returns whether the derived patterns of the action are the vocabulary of the handler.
+    ///
+    /// A [`DraftConversation`](crate::DraftConversation) reads no line with the patterns while
+    /// this is `false`, and leaves every command to [`parse`](Self::parse). The default is
+    /// `true`, and a [`CommandHandler`](crate::CommandHandler) answers `true` only with the
+    /// derived vocabulary.
+    fn reads_derived_patterns(&self) -> bool {
+        true
+    }
+
+    /// Returns whether a command that the patterns of the action read in `line` may run.
+    ///
+    /// A [`DraftConversation`](crate::DraftConversation) reads commands with the derived
+    /// patterns and not with [`parse`](Self::parse), so a handler that restricts commands in
+    /// `parse` applies the same rules here. `target` is the selector as written, when the
+    /// line has one, and it is also asked about a reply that gives a missing target, the
+    /// previous word included. A refused command drops the pending one and is left to `parse`,
+    /// and a refused reply leaves its question open. The default accepts every line.
+    fn accepts_pattern_command(&self, _line: &str, _target: Option<&str>) -> bool {
+        true
+    }
+
+    /// Returns whether `selector` can be the target of an unfinished command.
+    ///
+    /// A [`DraftConversation`](crate::DraftConversation) asks only about a selector that holds
+    /// a word which also introduces a value, such as the "to" of "the lamp next to the couch",
+    /// when reading that word as a separator gives an invalid value, and about the words
+    /// before such a word or before a number. The default delegates to
+    /// [`recognizes_target`](Self::recognizes_target).
+    fn accepts_draft_target(&self, selector: &str) -> bool {
+        self.recognizes_target(selector)
     }
 
     /// Returns whether `target` can still be offered in a clarification.

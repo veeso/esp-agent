@@ -9,6 +9,10 @@ The turn layer: everything a conversation needs to recognize and run commands.
 - `src/conversation.rs`: `Conversation` and `ConversationBuilder`, which run a
   turn and keep its bounded memory.
 - `src/context.rs`: the memory, `TurnQuery`, and the `TurnHandler` types of a turn.
+- `src/drafts.rs`: the bounded recognition of complete and unfinished commands,
+  `DraftCommands`, `CommandDraft`, and `DraftLimits`.
+- `src/draft_conversation.rs`: `DraftConversation`, which completes drafts
+  across turns.
 - `src/commands.rs`: `TurnCommands`, `CommandHandler`, `Vocabulary`, and the
   exact matchers.
 - `src/runtime_vocabulary.rs`: `RuntimeVocabulary`, built from strings at run

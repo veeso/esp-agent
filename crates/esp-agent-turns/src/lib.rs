@@ -29,6 +29,13 @@
 //! }
 //! ```
 //!
+//! # Completing a command
+//!
+//! `#[commands(drafts)]` on an action enum also reads unfinished commands, such as "dim the
+//! lamp". `Action::parse_draft` returns a typed [`CommandDraft`] without running anything, and
+//! [`ConversationBuilder::drafts`] builds a [`DraftConversation`], which asks for the target and
+//! then for one value at a time.
+//!
 //! # Declaring devices and commands
 //!
 //! [`targets!`] builds a [`TargetCatalog`](esp_agent_entity_resolution::TargetCatalog) of
@@ -73,6 +80,8 @@ extern crate alloc;
 mod commands;
 mod context;
 mod conversation;
+mod draft_conversation;
+mod drafts;
 mod runtime_vocabulary;
 mod semantic;
 mod spelling;
@@ -83,6 +92,10 @@ pub use commands::{ActiveVocabulary, CommandHandler, TurnCommands, Vocabulary};
 pub use context::{Command, TargetSelector, TurnHandler, TurnOutcome, TurnQuery};
 #[doc(inline)]
 pub use conversation::{Conversation, ConversationBuilder};
+#[doc(inline)]
+pub use draft_conversation::{DraftBuilder, DraftConversation, DraftTurnOutcome};
+#[doc(inline)]
+pub use drafts::{CommandDraft, DraftCommands, DraftError, DraftLimits, ParseOutcome, Rejection};
 #[doc(no_inline)]
 pub use esp_agent_model::Embedder;
 #[doc(inline)]
@@ -244,6 +257,7 @@ pub mod _private {
     pub use esp_agent_turns_macros::{compile_target, compile_targets, compile_vocabulary};
 
     pub use crate::commands::{CaptureMatch, selector, split, trim_sentence, trim_vocabulary};
+    pub use crate::drafts::parse_draft;
     pub use crate::runtime_vocabulary::RuntimeMatch;
     pub use crate::semantic::{Declared, ExactParse, PhraseSpec, TARGET_SLOT};
 }

@@ -66,6 +66,7 @@ impl Bindings {
 pub(crate) fn expand(input: proc_macro2::TokenStream) -> syn::Result<TokenStream> {
     let source = input.to_string();
     let input: DeriveInput = syn::parse2(input)?;
+    let input_item = &input;
     let Data::Enum(data) = &input.data else {
         return Err(syn::Error::new(
             input.ident.span(),
@@ -76,6 +77,7 @@ pub(crate) fn expand(input: proc_macro2::TokenStream) -> syn::Result<TokenStream
         previous,
         cancel,
         library,
+        drafts,
     } = commands_attributes(&input)?;
 
     let mut seen = HashSet::new();
@@ -115,19 +117,11 @@ pub(crate) fn expand(input: proc_macro2::TokenStream) -> syn::Result<TokenStream
         Normalization::Derive,
     );
     // These function aliases keep argument patterns from resolving to caller constants.
-    // Keep them out of the names that the enum and its generic bounds refer to.
-    let mut prefix = "__".to_owned();
-    let parameters = loop {
-        let parameters = ["action", "fields", "field", "text", "matcher"]
-            .map(|name| format_ident!("{prefix}{name}", span = Span::mixed_site()));
-        if parameters
-            .iter()
-            .all(|name| !source.contains(&name.to_string()))
-        {
-            break parameters;
-        }
-        prefix.push('_');
-    };
+    let parameters = fresh_names(
+        &source,
+        "__",
+        ["action", "fields", "field", "text", "matcher"],
+    );
     let named_actions = named_actions(&library, &names, &actions, &parameters);
     let cancel = (!cancel.is_empty()).then(|| {
         quote! {
@@ -143,8 +137,13 @@ pub(crate) fn expand(input: proc_macro2::TokenStream) -> syn::Result<TokenStream
             .map(move |pattern| phrase_spec(library, index, action, pattern))
     });
     let [action, values, field, text, _] = &parameters;
+    let drafts = drafts
+        .then(|| crate::drafts::expand(&library, input_item, &source, &names, &actions))
+        .transpose()?;
 
     Ok(quote! {
+        #drafts
+
         const _: () = {
             #(use ::core::mem::drop as #parameters;)*
             #[automatically_derived]
@@ -190,6 +189,25 @@ pub(crate) fn expand(input: proc_macro2::TokenStream) -> syn::Result<TokenStream
             }
         };
     })
+}
+
+/// Names generated bindings, with underscores added to `prefix` until `source` holds none.
+///
+/// The expansion declares each name as a function alias, so the name must differ from those
+/// that the enum and its generic bounds refer to.
+pub(crate) fn fresh_names<const N: usize>(
+    source: &str,
+    prefix: &str,
+    names: [&str; N],
+) -> [Ident; N] {
+    let mut prefix = prefix.to_owned();
+    while names
+        .iter()
+        .any(|name| source.contains(&format!("{prefix}{name}")))
+    {
+        prefix.push('_');
+    }
+    names.map(|name| format_ident!("{prefix}{name}", span = Span::mixed_site()))
 }
 
 /// Generates the declaration of one phrase that a turn can rank.
@@ -461,6 +479,8 @@ struct Attributes {
     previous: Option<LitStr>,
     /// The normalized cancel phrases, empty when there is no `cancel` clause.
     cancel: Vec<String>,
+    /// Whether the enum emits typed drafts.
+    drafts: bool,
 }
 
 /// Reads the library path, previous-target word, and cancel phrases on the enum.
@@ -468,6 +488,7 @@ fn commands_attributes(input: &DeriveInput) -> syn::Result<Attributes> {
     let mut library = None;
     let mut previous = None;
     let mut cancel = None;
+    let mut drafts = false;
     for attribute in input
         .attrs
         .iter()
@@ -495,9 +516,16 @@ fn commands_attributes(input: &DeriveInput) -> syn::Result<Attributes> {
                 }
                 cancel = Some(cancel_phrases(&phrases)?);
                 Ok(())
+            } else if meta.path.is_ident("drafts") {
+                if drafts {
+                    return Err(meta.error("repeated `drafts` clause"));
+                }
+                drafts = true;
+                Ok(())
             } else {
                 Err(meta.error(
-                    "expected `crate = path`, `previous = \"word\"` or `cancel(\"phrase\", ..)`",
+                    "expected `crate = path`, `previous = \"word\"`, `cancel(\"phrase\", ..)` \
+                     or `drafts`",
                 ))
             }
         })?;
@@ -506,6 +534,7 @@ fn commands_attributes(input: &DeriveInput) -> syn::Result<Attributes> {
         library,
         previous,
         cancel: cancel.unwrap_or_default(),
+        drafts,
     })
 }
 
@@ -807,15 +836,30 @@ mod tests {
             ),
             ("crate = a, crate = b", "repeated `crate` clause"),
             (r#"cancel("a"), cancel("b")"#, "repeated `cancel` clause"),
+            ("drafts, drafts", "repeated `drafts` clause"),
             (
                 r#"other = "x""#,
-                "expected `crate = path`, `previous = \"word\"` or `cancel(\"phrase\", ..)`",
+                "expected `crate = path`, `previous = \"word\"`, `cancel(\"phrase\", ..)` \
+                 or `drafts`",
             ),
         ] {
             let source = format!("#[commands({attribute})] enum Op {{}}");
             let error = super::expand(source.parse().unwrap()).unwrap_err();
             assert_eq!(error.to_string(), expected, "{attribute}");
         }
+    }
+
+    #[test]
+    fn drafts_report_colliding_field_names() {
+        let error = super::expand(
+            "#[commands(drafts)] enum Op { \
+             #[command(\"a {target} {b_c}\")] A { b_c: u8 }, \
+             #[command(\"b {target} {c}\")] AB { c: u8 } }"
+                .parse()
+                .unwrap(),
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), "duplicate draft field name `ABC`");
     }
 
     #[test]

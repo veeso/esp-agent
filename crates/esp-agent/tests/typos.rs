@@ -12,8 +12,8 @@ use esp_agent::entity_resolution::TargetCatalog;
 use esp_agent::model::{Embedder, Model, model};
 use esp_agent::ranking::{LexicalConfig, Query, Ranking};
 use esp_agent::turns::{
-    CommandCandidate, CommandHandler, Conversation, RuntimeVocabulary, TurnCommands, TurnOutcome,
-    targets,
+    CommandCandidate, CommandHandler, Conversation, DraftLimits, RuntimeVocabulary, TurnCommands,
+    TurnOutcome, targets,
 };
 
 type TargetId = u32;
@@ -29,7 +29,10 @@ type Reaction = (Option<String>, [Option<(bool, u8)>; 2]);
 /// Says `lines` in a new conversation and returns the reaction to the last one.
 fn react(lines: &[&str]) -> Reaction {
     let embedder = Embedder::new(USEM);
-    let mut conversation = Conversation::builder(embedder).context(2).build();
+    let mut conversation = Conversation::builder(embedder)
+        .context(2)
+        .drafts(DraftLimits::default())
+        .build();
     let mut home = home::Home::new(&embedder);
     let mut reply = None;
     for line in lines {

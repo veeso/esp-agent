@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 use esp_agent::model::{Embedder, Model, Scratch};
 use esp_agent::ranking::{Query, Ranking};
 use esp_agent::search::{Corpus, FusionConfig, LexicalConfig, LexicalScratch, SearchStrategy};
-use esp_agent::turns::Conversation;
+use esp_agent::turns::{Conversation, DraftLimits};
 
 use crate::baseline::{
     CaseKind, SEARCH_CASES, SearchCase, SearchExpect, TURN_CASES, search_passes, turn_passes,
@@ -142,7 +142,10 @@ pub fn run_turns(model: Model) -> Vec<CaseResult> {
         .iter()
         .map(|case| {
             let embedder = Embedder::new(model);
-            let mut conversation = Conversation::builder(embedder).context(2).build();
+            let mut conversation = Conversation::builder(embedder)
+                .context(2)
+                .drafts(DraftLimits::default())
+                .build();
             let mut home = Home::new(&embedder);
             let mut last = None;
             for line in case.lines {
