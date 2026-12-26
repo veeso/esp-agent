@@ -20,9 +20,9 @@ flags are required.
 
 ```toml
 [dependencies]
-esp-agent-entity-resolution = "0.9"
-esp-agent-model = "0.9"
-esp-agent-ranking = "0.9"
+esp-agent-entity-resolution = "0.10"
+esp-agent-model = "0.10"
+esp-agent-ranking = "0.10"
 ```
 
 The identifier type and the scope type are yours, for example enums:

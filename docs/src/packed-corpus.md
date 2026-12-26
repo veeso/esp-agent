@@ -26,7 +26,7 @@ Packing is behind the `corpus-packer` [feature flag](crates.md#feature-flags) of
 
 ```toml
 [dependencies]
-esp-agent = { version = "0.9", features = ["corpus-packer", "int8"] }
+esp-agent = { version = "0.10", features = ["corpus-packer", "int8"] }
 ```
 
 ## Pack documents with `pack_corpus!`
@@ -159,7 +159,7 @@ Programs that pack on the host, such as a build script or a command, use the
 
 ```toml
 [build-dependencies]
-esp-agent-corpus-packer = "0.9"
+esp-agent-corpus-packer = "0.10"
 ```
 
 `pack_corpus(model_dir, &documents, &config)` takes the model folder, the

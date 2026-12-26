@@ -15,7 +15,7 @@ Enable the features of the four capabilities. `evidence` enables `search`, and `
 
 ```toml
 [dependencies]
-esp-agent = { version = "0.9", default-features = false, features = ["chunker", "classifier", "evidence", "int8"] }
+esp-agent = { version = "0.10", default-features = false, features = ["chunker", "classifier", "evidence", "int8"] }
 ```
 
 ## The manual

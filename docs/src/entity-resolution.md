@@ -15,7 +15,7 @@ of `esp-agent`, which `turns` enables. Enable `int8` for the µSEM model used be
 
 ```toml
 [dependencies]
-esp-agent = { version = "0.9", default-features = false, features = ["entity-resolution", "int8"] }
+esp-agent = { version = "0.10", default-features = false, features = ["entity-resolution", "int8"] }
 ```
 
 ## Declare entities with scopes

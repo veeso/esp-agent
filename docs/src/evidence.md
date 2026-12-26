@@ -17,7 +17,7 @@ Extraction is behind the `evidence` [feature flag](crates.md#feature-flags) of
 
 ```toml
 [dependencies]
-esp-agent = { version = "0.9", features = ["evidence", "int8"] }
+esp-agent = { version = "0.10", features = ["evidence", "int8"] }
 ```
 
 ## Extract evidence from a search

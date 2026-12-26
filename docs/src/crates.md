@@ -100,25 +100,25 @@ Each capability exists with its feature. Embedding, `Embedder`,
 The model layer is always available, with embedding. A layer whose
 feature is off is not compiled. Pick the setting that matches what the firmware does:
 
-| Configuration          | Cargo setting                                                                                 | Exposes                                         |
-| ---------------------- | --------------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| default                | `esp-agent = "0.9"`                                                                           | model, ranking, and search                      |
-| minimal                | `esp-agent = { version = "0.9", default-features = false }`                                   | model                                           |
-| ranking only           | `esp-agent = { version = "0.9", default-features = false, features = ["ranking"] }`           | model and ranking                               |
-| turns only             | `esp-agent = { version = "0.9", default-features = false, features = ["turns"] }`             | model, ranking, entity resolution, and turns    |
-| entity resolution only | `esp-agent = { version = "0.9", default-features = false, features = ["entity-resolution"] }` | model, ranking, and entity resolution           |
-| chunker only           | `esp-agent = { version = "0.9", default-features = false, features = ["chunker"] }`           | model and chunker                               |
-| corpus packer          | `esp-agent = { version = "0.9", features = ["corpus-packer"] }`                               | model, ranking, and search, with `pack_corpus!` |
-| evidence only          | `esp-agent = { version = "0.9", default-features = false, features = ["evidence"] }`          | model, ranking, search, and evidence            |
-| classifier only        | `esp-agent = { version = "0.9", default-features = false, features = ["classifier"] }`        | model, ranking, and classifier                  |
-| combined               | `esp-agent = { version = "0.9", features = ["chunker", "classifier", "evidence", "turns"] }`  | every module                                    |
+| Configuration          | Cargo setting                                                                                  | Exposes                                         |
+| ---------------------- | ---------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| default                | `esp-agent = "0.10"`                                                                           | model, ranking, and search                      |
+| minimal                | `esp-agent = { version = "0.10", default-features = false }`                                   | model                                           |
+| ranking only           | `esp-agent = { version = "0.10", default-features = false, features = ["ranking"] }`           | model and ranking                               |
+| turns only             | `esp-agent = { version = "0.10", default-features = false, features = ["turns"] }`             | model, ranking, entity resolution, and turns    |
+| entity resolution only | `esp-agent = { version = "0.10", default-features = false, features = ["entity-resolution"] }` | model, ranking, and entity resolution           |
+| chunker only           | `esp-agent = { version = "0.10", default-features = false, features = ["chunker"] }`           | model and chunker                               |
+| corpus packer          | `esp-agent = { version = "0.10", features = ["corpus-packer"] }`                               | model, ranking, and search, with `pack_corpus!` |
+| evidence only          | `esp-agent = { version = "0.10", default-features = false, features = ["evidence"] }`          | model, ranking, search, and evidence            |
+| classifier only        | `esp-agent = { version = "0.10", default-features = false, features = ["classifier"] }`        | model, ranking, and classifier                  |
+| combined               | `esp-agent = { version = "0.10", features = ["chunker", "classifier", "evidence", "turns"] }`  | every module                                    |
 
 The [home assistant](turns.md#example-with-the-home-assistant) leaves search out
 and enables `int8` for its µSEM model.
 
 ```toml
 [dependencies]
-esp-agent = { version = "0.9", default-features = false, features = ["int8", "turns"] }
+esp-agent = { version = "0.10", default-features = false, features = ["int8", "turns"] }
 ```
 
 ## Table encodings
@@ -130,7 +130,7 @@ table of 8-bit codes:
 
 ```toml
 [dependencies]
-esp-agent = { version = "0.9", default-features = false, features = ["int8"] }
+esp-agent = { version = "0.10", default-features = false, features = ["int8"] }
 ```
 
 `model!` quantizes the table while the firmware compiles:
@@ -179,8 +179,8 @@ instead for an F16 table.
 
 ```toml
 [dependencies]
-esp-agent-model = { version = "0.9", features = ["int8"] }
-esp-agent-turns = "0.9"
+esp-agent-model = { version = "0.10", features = ["int8"] }
+esp-agent-turns = "0.10"
 ```
 
 ```rust
