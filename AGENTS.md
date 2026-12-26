@@ -167,8 +167,10 @@ keep building for the host target as well as for every supported chip.
   `src/runtime_vocabulary.rs` is `RuntimeVocabulary`, built from strings at run
   time, `src/semantic.rs` ranks the active phrases against a turn by meaning and
   binds the winner's target and values from the original input, and
-  `src/spelling.rs` corrects typing mistakes. `src/lib.rs` defines `targets!`,
-  `target!`, and `vocabulary!`.
+  `src/spelling.rs` corrects typing mistakes, `src/drafts.rs` recognizes complete and
+  unfinished commands and holds `DraftCommands` and `CommandDraft`, and
+  `src/draft_conversation.rs` is `DraftConversation`, which completes them across turns.
+  `src/lib.rs` defines `targets!`, `target!`, and `vocabulary!`.
 - `crates/esp-agent-turns-macros/` compiles the turn macros and
   `#[derive(TurnCommands)]`.
 - `crates/esp-agent-patterns/` parses and validates command patterns for the

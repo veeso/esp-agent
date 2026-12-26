@@ -3,6 +3,7 @@
 
 mod catalog;
 mod commands;
+mod drafts;
 mod target;
 mod vocabulary;
 

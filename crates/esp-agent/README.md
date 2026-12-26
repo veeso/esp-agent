@@ -519,42 +519,44 @@ german.insert_previous("TurnOff", "ausschalten")?;
 handler.set_vocabulary(german);
 ```
 
-To ask for a value that a command lacks, write the handler by hand and call the
-derived parser from `parse`. The conversation owns the question about the target. The
-firmware owns the question about the value, because only it knows the value is
-missing:
+To ask for a value that a command lacks, such as the brightness in “Dim the
+lamp”, add `drafts` to the action enum and build a draft conversation. It asks
+which target, then one value at a time, and keeps what it has for each session:
 
 ```rust
-fn parse<'a>(
-    &self,
-    input: &'a str,
-    embedder: &Embedder,
-    min_similarity: f32,
-    query: &TurnQuery<'_>,
-) -> Result<Option<Command<'a, Action>>, SearchError> {
-    if let Some(lamp) = self.awaiting_brightness.get()
-        && let Some(level) = parse_level(input)
-    {
-        return Ok(LAMPS.name(lamp).map(|name| Command {
-            action: Action::SetBrightness { level },
-            target: TargetSelector::Explicit(name),
-        }));
-    }
-    let command = match begin_dim(input) {
-        Some(command) => Some(command),
-        None => Vocabulary::<Action>::derived().parse_turn(
-            input,
-            embedder,
-            min_similarity,
-            query,
-            &LAMPS,
-        )?,
-    };
-    if command.is_some() {
-        self.awaiting_brightness.set(None);
-    }
-    Ok(command)
+use esp_agent::Query;
+use esp_agent::turns::{Conversation, DraftLimits, DraftTurnOutcome};
+
+#[derive(TurnCommands)]
+#[commands(previous = "it", cancel("cancel", "never mind"), drafts)]
+enum Action {
+    #[command("dim {target} to {level} percent", "dim {target} to {level}%")]
+    SetBrightness { level: Percent },
 }
+
+let mut conversation = Conversation::builder(EMBEDDER)
+    .context(8)
+    .drafts(DraftLimits::default())
+    .build();
+let mut handler = Action::handler(&LAMPS, |action, ids| home.dispatch(action, ids));
+match conversation.turn(Query::new("dim the desk lamp"), 0.75, &mut handler)? {
+    DraftTurnOutcome::NeedField(ActionField::SetBrightnessLevel) => ask_level(),
+    _ => {}
+}
+```
+
+`Action::parse_draft` reads the same patterns without running anything, to review
+or complete a command yourself.
+
+The conversation has no clock, so your firmware decides when a question expires.
+Cancel it on a timeout, and forget the session when the operator changes. A late
+“37%” then finds nothing to complete:
+
+```rust
+// On a timeout: drops the question, and “it” still means the last lamp.
+conversation.cancel();
+// When the operator changes: also drops the remembered targets.
+conversation.forget();
 ```
 
 See the [Turns](https://github.com/veeso/esp-agent/blob/main/docs/src/turns.md) guide and the

@@ -644,11 +644,36 @@
 //!
 //! The macros and the handler are independent. A handwritten [`TurnHandler`](turns::TurnHandler) can call
 //! [`Vocabulary::parse_turn`](turns::Vocabulary::parse_turn) or [`TurnCommands::parse_command`](turns::TurnCommands::parse_command) from its `parse`, try input of its
-//! own after it, and use a catalog for the two lookups. That is the way to ask a question the
-//! conversation does not manage, such as the value a command is missing. The firmware example in
-//! the repository asks "To what brightness?" this way. Generated exact matchers borrow the input.
+//! own after it, and use a catalog for the two lookups. Generated exact matchers borrow the input.
 //! Field conversions and handwritten parsers can allocate. Ranking allocates temporary buffers.
 //! Both macros check their declarations while the firmware compiles.
+//!
+//! # Completing a command
+//!
+//! `#[commands(drafts)]` on an action enum also reads unfinished commands, such as "dim the
+//! lamp". `Action::parse_draft` returns a typed [`CommandDraft`](turns::CommandDraft) without
+//! running anything, and [`ConversationBuilder::drafts`](turns::ConversationBuilder::drafts)
+//! builds a [`DraftConversation`](turns::DraftConversation), which asks for the target and then
+//! for one value at a time. It returns a [`DraftTurnOutcome`](turns::DraftTurnOutcome), keeps
+//! typed values and target IDs for one session, and reports a
+//! [`DraftError`](turns::DraftError) for a line over its [`DraftLimits`](turns::DraftLimits).
+//! Firmware calls [`DraftConversation::cancel`](turns::DraftConversation::cancel) when a
+//! question expires:
+//!
+//! ```rust,ignore
+//! use esp_agent::turns::{DraftLimits, DraftTurnOutcome};
+//!
+//! let mut conversation = Conversation::builder(EMBEDDER)
+//!     .context(8)
+//!     .drafts(DraftLimits::default())
+//!     .build();
+//! match conversation.turn(Query::new("dim the desk lamp"), 0.75, &mut handler)? {
+//!     DraftTurnOutcome::NeedField(ActionField::SetBrightnessLevel) => ask_level(),
+//!     _ => {}
+//! }
+//! ```
+//!
+//! The firmware example in the repository asks "To what brightness?" this way.
 //!
 //! # Resolving entities
 //!

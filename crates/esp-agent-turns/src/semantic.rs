@@ -1014,6 +1014,10 @@ fn rank<'a, T>(
         }
         None => TargetSelector::Previous,
     };
+    if let Some(captures) = query.ranked_captures {
+        // Every alias that can bind the line has the captures of the winner.
+        captures.set(first.slots.len());
+    }
     Ok(Some(Command { action, target }))
 }
 

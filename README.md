@@ -627,42 +627,44 @@ german.insert_previous("TurnOff", "ausschalten")?;
 handler.set_vocabulary(german);
 ```
 
-To ask for a value that a command lacks, write the handler by hand and call the
-derived parser from `parse`. The conversation owns the question about the target. The
-firmware owns the question about the value, because only it knows the value is
-missing:
+To ask for a value that a command lacks, such as the brightness in “Dim the
+lamp”, add `drafts` to the action enum and build a draft conversation. It asks
+which target, then one value at a time, and keeps what it has for each session:
 
 ```rust
-fn parse<'a>(
-    &self,
-    input: &'a str,
-    embedder: &Embedder,
-    min_similarity: f32,
-    query: &TurnQuery<'_>,
-) -> Result<Option<Command<'a, Action>>, SearchError> {
-    if let Some(lamp) = self.awaiting_brightness.get()
-        && let Some(level) = parse_level(input)
-    {
-        return Ok(LAMPS.name(lamp).map(|name| Command {
-            action: Action::SetBrightness { level },
-            target: TargetSelector::Explicit(name),
-        }));
-    }
-    let command = match begin_dim(input) {
-        Some(command) => Some(command),
-        None => Vocabulary::<Action>::derived().parse_turn(
-            input,
-            embedder,
-            min_similarity,
-            query,
-            &LAMPS,
-        )?,
-    };
-    if command.is_some() {
-        self.awaiting_brightness.set(None);
-    }
-    Ok(command)
+use esp_agent::Query;
+use esp_agent::turns::{Conversation, DraftLimits, DraftTurnOutcome};
+
+#[derive(TurnCommands)]
+#[commands(previous = "it", cancel("cancel", "never mind"), drafts)]
+enum Action {
+    #[command("dim {target} to {level} percent", "dim {target} to {level}%")]
+    SetBrightness { level: Percent },
 }
+
+let mut conversation = Conversation::builder(EMBEDDER)
+    .context(8)
+    .drafts(DraftLimits::default())
+    .build();
+let mut handler = Action::handler(&LAMPS, |action, ids| home.dispatch(action, ids));
+match conversation.turn(Query::new("dim the desk lamp"), 0.75, &mut handler)? {
+    DraftTurnOutcome::NeedField(ActionField::SetBrightnessLevel) => ask_level(),
+    _ => {}
+}
+```
+
+`Action::parse_draft` reads the same patterns without running anything, to review
+or complete a command yourself.
+
+The conversation has no clock, so your firmware decides when a question expires.
+Cancel it on a timeout, and forget the session when the operator changes. A late
+“37%” then finds nothing to complete:
+
+```rust
+// On a timeout: drops the question, and “it” still means the last lamp.
+conversation.cancel();
+// When the operator changes: also drops the remembered targets.
+conversation.forget();
 ```
 
 See the [Turns](https://github.com/veeso/esp-agent/blob/main/docs/src/turns.md) guide and the
@@ -857,7 +859,7 @@ The library is split into layer crates, and `esp-agent` re-exports them all:
 - `crates/esp-agent-retrieval/src/packed.rs` is `PackedCorpus`, the read-only corpus that validates a corpus artifact once and searches its vectors, text, and lexical index in place, with `PackedPassage`, `PackedDocument`, and `PackedCorpusError`.
 - `crates/esp-agent-corpus-packer/` is the `std` host library: `src/pack.rs` is `pack_corpus`, which chunks, embeds, and indexes documents, `src/config.rs` holds `CorpusPackerConfig` and `SourceDocument`, and `src/artifact.rs` writes the artifact. `crates/esp-agent-corpus-packer-macros/` compiles `pack_corpus!` on top of it.
 - `crates/esp-agent-entity-resolution/src/lookup.rs` is the `TargetLookup` trait and `TargetMatch`, `src/catalog.rs` is `TargetCatalog<T>`, the read-only catalog that `targets!` builds, `src/entity.rs` is `EntityCatalog<T, S>`, the owned catalog that firmware fills at runtime, with `Entity<T, S>`, and `src/resolver.rs` is `EntityResolver`, which owns a catalog, caches the embedded prototypes of its entities, and resolves a reference within a scope by name, alias, and meaning.
-- `crates/esp-agent-turns/src/conversation.rs` is `Conversation`, which runs conversation turns. `crates/esp-agent-turns/src/context.rs` holds its bounded memory and the `TurnHandler` types. `crates/esp-agent-turns/src/commands.rs` is the `TurnCommands` trait, the switchable `CommandHandler` and its `Vocabulary`, and the matching helpers. `crates/esp-agent-turns/src/runtime_vocabulary.rs` is `RuntimeVocabulary`, the vocabulary that firmware builds from strings at runtime. `crates/esp-agent-turns/src/semantic.rs` ranks the active phrases against a line with the ranking, filter, and hint of the query and reads the target and values of the winner from the original text. `crates/esp-agent-turns/src/spelling.rs` corrects typing mistakes toward the words of the commands and devices. `crates/esp-agent-patterns` holds the pattern rules that the turn crate and the macros share. `crates/esp-agent-turns-macros/src/catalog.rs` and `commands.rs` compile the static catalog and command declarations, `target.rs` compiles the arguments of `target!`, and `vocabulary.rs` compiles `vocabulary!`.
+- `crates/esp-agent-turns/src/conversation.rs` is `Conversation`, which runs conversation turns. `crates/esp-agent-turns/src/context.rs` holds its bounded memory and the `TurnHandler` types. `crates/esp-agent-turns/src/commands.rs` is the `TurnCommands` trait, the switchable `CommandHandler` and its `Vocabulary`, and the matching helpers. `crates/esp-agent-turns/src/runtime_vocabulary.rs` is `RuntimeVocabulary`, the vocabulary that firmware builds from strings at runtime. `crates/esp-agent-turns/src/semantic.rs` ranks the active phrases against a line with the ranking, filter, and hint of the query and reads the target and values of the winner from the original text. `crates/esp-agent-turns/src/spelling.rs` corrects typing mistakes toward the words of the commands and devices. `crates/esp-agent-turns/src/drafts.rs` recognizes unfinished commands, and `src/draft_conversation.rs` is `DraftConversation`, which completes them across turns. `crates/esp-agent-patterns` holds the pattern rules that the turn crate and the macros share. `crates/esp-agent-turns-macros/src/catalog.rs` and `commands.rs` compile the static catalog and command declarations, `target.rs` compiles the arguments of `target!`, and `vocabulary.rs` compiles `vocabulary!`.
 - `examples/` holds one firmware crate per example, plus the code they share:
   - `examples/semantic-search` embeds the usem-500k-en model, indexes sample
     sentences in a `Corpus`, and runs an interactive serial search
@@ -868,8 +870,8 @@ The library is split into layer crates, and `esp-agent` re-exports them all:
   - `examples/matcher` matches, clarifies, or rejects requests entered at the serial prompt with `SemanticClassifier::decide`.
   - [`examples/entity-resolution`](https://esp-agent.veeso.dev/entity-resolution.html#run-the-entity-resolution-example)
     is a serial console for resolving lamp references by name, alias, or description in a room.
-  - `examples/home-assistant` drives two simulated lamps through `Conversation::turn`.
-    Its catalog, vocabulary, and brightness question live in `src/home.rs`.
+  - `examples/home-assistant` drives two simulated lamps through `DraftConversation::turn`.
+    Its catalog, vocabulary, and replies live in `src/home.rs`.
   - `examples/packed-corpus` answers questions about two synthetic manuals that `pack_corpus!` packs at build time and `PackedCorpus` searches in flash, and with its `compare` feature measures it against an in-memory `Corpus`.
   - `examples/baseline` runs the frozen baseline workload once and prints its
     board measurements.
@@ -1100,16 +1102,15 @@ Which lamp, the desk lamp or the floor lamp?
 The floor lamp is at 12 percent.
 ```
 
-The firmware can also ask for a missing value. After "Dim the lamp" the
-conversation asks which lamp, and the firmware then asks for the brightness.
-Any new command cancels that question:
+The conversation can also ask for a missing value. After "Dim the lamp" it asks
+which lamp, and then for the brightness. Any new command cancels that question:
 
 ```text
 > Dim the lamp
 Which lamp, the desk lamp or the floor lamp?
 > The desk one
 To what brightness?
-> 150 percent
+> 150%
 To what brightness?
 > 37 percent
 The desk lamp is at 37 percent.

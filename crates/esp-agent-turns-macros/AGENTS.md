@@ -10,6 +10,7 @@ The proc macros of the turn layer:
 - `src/target.rs`: `compile_target!`, behind `target!`.
 - `src/vocabulary.rs`: `compile_vocabulary!`, behind `vocabulary!`.
 - `src/commands.rs`: `#[derive(TurnCommands)]`.
+- `src/drafts.rs`: the field enum and `DraftCommands` of `#[commands(drafts)]`.
 
 ## Not here
 

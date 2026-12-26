@@ -283,6 +283,18 @@ previous target. Without it, every target is explicit.
 The derive stores them, normalized, in `TurnCommands::CANCEL`, which the adapter
 and `Vocabulary::derived()` use. Without it, nothing cancels.
 
+`#[commands(drafts)]`, alone or next to the other clauses, also reads
+[unfinished commands](../turns.md#typed-drafts). For an enum named `Action`, the
+derive then implements `DraftCommands` and adds these items with the visibility
+of the enum:
+
+- `ActionField` has the variant `Target` and one variant for each field of each
+  command, named after both, such as `SetBrightnessLevel` for the `level` of
+  `SetBrightness`.
+- `ActionDraft<'_>` is the `CommandDraft` of the enum. It also takes the generic
+  parameters of the enum, if it has any.
+- `Action::parse_draft(input, &limits)` reads a line without running anything.
+
 ### Patterns
 
 A pattern is literals and captures in braces. Literals match ignoring ASCII
@@ -319,6 +331,10 @@ It also rejects an empty `cancel()` list, a second `cancel` clause, and a cancel
 phrase that holds a capture or a brace, is empty after trimming, or repeats
 another ignoring case.
 
+With `drafts`, it rejects a second `drafts` clause and two fields that get the
+same `ActionField` variant, such as the field `b_c` of `A` and the field `c` of
+`AB`, which are both `ABC`.
+
 ### The adapter
 
 `Action::handler(&CATALOG, callback)` returns a `TurnHandler` that parses with
@@ -340,7 +356,7 @@ accepts the same catalogs. See [Vocabularies](vocabularies.md). For a handler of
 your own, call `Action::parse_command` from `parse` for exact commands, or
 `Vocabulary::<Action>::derived().parse_turn(input, embedder, min_similarity, query, &CATALOG)`
 to include commands that only resemble a pattern, as the
-[firmware example](../turns.md#a-question-that-the-firmware-owns) does.
+[firmware example](../turns.md#example-with-the-home-assistant) does.
 
 When storing a handler for a local catalog, pass `&catalog` rather than
 `&&catalog`. An extra temporary reference cannot outlive the call.

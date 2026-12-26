@@ -234,6 +234,20 @@ postings whose ordered rows differ from the active vocabulary's rows.
   `NeedTarget` without keeping a pending question.
 - `matches_target_name` checks for a canonical name among the available choices.
   It is optional. When any canonical name matches, only those matches count.
+- `reads_derived_patterns` tells a [draft conversation](#typed-drafts) whether the
+  derived patterns are your vocabulary. While it is `false`, every command goes to
+  `parse`. The default is `true`, and a `CommandHandler` answers `true` only with
+  the derived vocabulary.
+- `accepts_pattern_command` is asked only by a [draft conversation](#typed-drafts),
+  which reads commands from the derived patterns and not from `parse`. A handler
+  that restricts commands in `parse` applies the same rules here. A refused
+  command drops the pending one and goes to `parse`. It is also asked about a reply
+  that gives a missing target, such as “it”, and a refused reply leaves the
+  question open. The default accepts every line.
+- `accepts_draft_target` is asked only by a
+  [draft conversation](#typed-drafts), about a selector that holds a word which
+  also introduces a value, and about the words before such a word or before a
+  number. The default delegates to `recognizes_target`.
 - `matches_target` checks whether a clarification reply identifies a device
   in the choices offered when no canonical name matches. Exactly one match is
   needed to continue.
@@ -289,12 +303,11 @@ stays as configured.
 {{#include ../../crates/esp-agent-turns/tests/smart_home_context.rs:forget}}
 ```
 
-Neither call reaches your handler. A question that your firmware owns, such as
-the [brightness question](#a-question-that-the-firmware-owns), is yours to
-clear.
+Neither call reaches your handler. A [draft conversation](#typed-drafts) has
+the same two calls, which also drop its pending command.
 
-The home assistant firmware cancels both questions when you submit an empty
-line:
+The home assistant firmware cancels the pending question when you submit an
+empty line:
 
 ```text
 > Dim the lamp
@@ -323,10 +336,6 @@ question was pending. A cancel phrase wins over a command with the same text.
 > not call `Conversation::cancel` or `Conversation::forget` from the hook or when you handle
 > `Cancelled`: `forget` would also drop the remembered targets. Clean up only
 > state that your firmware owns.
-
-The home assistant firmware uses `on_cancel` to drop its
-[brightness question](#a-question-that-the-firmware-owns), as its
-[handler](#example-with-the-home-assistant) shows.
 
 ```text
 > Dim the lamp
@@ -359,15 +368,16 @@ at run time and switches language during a conversation.
 The `home-assistant` firmware controls two simulated lamps. It builds an
 `EntityCatalog` at run time and uses an `EntityResolver` to resolve references to
 the lamps. It declares commands for turning a lamp on and off and setting its
-brightness, and understands paraphrases of those commands. For “Dim the lamp”,
-the firmware constructs `BeginDim` directly.
+brightness, and understands paraphrases of those commands. It opts into
+[typed drafts](#typed-drafts), so “Dim the lamp” asks which lamp and then for
+the brightness.
 
 ```rust
 {{#include ../../examples/home-assistant/src/home.rs:examples}}
 ```
 
 The firmware builds the conversation from the model's embedder and gives it
-room for two targets.
+room for two targets and drafts with the default limits.
 
 ```rust
 {{#include ../../examples/home-assistant/src/main.rs:agent_setup}}
@@ -383,10 +393,10 @@ the lamp by the couch” switches on the floor lamp by meaning. See
 {{#include ../../examples/home-assistant/src/home.rs:catalog}}
 ```
 
-The handler forwards parsing and lookups to the resolver. Its spelling checks
-include declared aliases, so a command typo such as `dmi desk one` still asks
-for the brightness of the desk lamp. It also keeps one firmware-owned
-question, described below.
+The handler forwards parsing and lookups to the resolver. It never resolves a
+phrase that joins words, such as “desk and floor”, unless the catalog declares
+it, and it checks a description such as “the lamp next to the couch” before a
+draft keeps it.
 
 ```rust
 {{#include ../../examples/home-assistant/src/home.rs:handler}}
@@ -427,57 +437,209 @@ Which lamp, the desk lamp or the floor lamp?
 The floor lamp is at 12 percent.
 ```
 
-## A question that the firmware owns
+## Typed drafts
 
-The conversation asks which target a command means. It cannot know that a command is
-missing a value, so your firmware asks for that. “Dim the lamp” is a short
-command that the firmware turns into the unannotated `BeginDim` action. The
-whole selector can be a name, alias, or description, as in “Dim desk” or “Dim
-the lamp by the couch”. The parser checks that the whole selector names a lamp
-before accepting the short command and reuses any semantic match for that
-selector within the turn. Dispatching `BeginDim` records the resolved lamp and
-returns a prompt. It changes no hardware.
+A command can name no value: “Dim the lamp” says neither which lamp nor how
+bright. Add `drafts` to the `#[commands(..)]` of an action enum, and its patterns
+also read the unfinished forms. Declare nothing twice:
+
+```rust
+#[derive(TurnCommands)]
+#[commands(previous = "it", cancel("cancel", "never mind"), drafts)]
+enum Action {
+    #[command("dim {target} to {level} percent", "dim {target} to {level}%")]
+    SetBrightness { level: Percent },
+}
+```
+
+The derive adds `Action::parse_draft`, an `ActionField` enum with one variant for
+the target and one for each field, such as `ActionField::SetBrightnessLevel`,
+and the draft alias `ActionDraft`.
+
+### Inspect a command without running it
+
+`parse_draft` needs no model and no catalog. It reads the line and dispatches
+nothing.
+
+```rust
+{{#include ../../crates/esp-agent/tests/home_assistant.rs:draft_inspect}}
+```
+
+| Outcome        | Meaning                                                                    |
+| -------------- | -------------------------------------------------------------------------- |
+| `Complete`     | The line spells a command with all its values.                             |
+| `Incomplete`   | The line stops early. The draft holds the selector and the values it read. |
+| `Rejected`     | The line is recognizably a command and must not run. `Rejection` says why. |
+| `Unrecognized` | The line is not a command of the patterns.                                 |
+
+A draft lists its `missing_fields`, takes each one with `fill`, and becomes a
+command with `try_complete`. The selector stays unresolved text. `fill` takes
+the raw value that the field's `FromStr` reads, such as `37`, without the unit
+of a pattern.
+
+Only the end of a command can be missing:
+
+- “dim the lamp” and “dim the lamp to” both miss the level. Two spellings of one
+  command make one draft, even when they order the values differently, and two
+  different commands are `Ambiguous`.
+- A value that a field rejects, an empty value as in “dim it to %”, a missing
+  unit as in “dim it to 30”, or text after the command is rejected. It is never
+  read as part of the name. A value written without its separator, as in “dim the
+  lamp 30%”, is no draft either, and one before another value, as in “dim the lamp
+  20% to 40%”, is `Conflicting`. After the previous word, as in “dim it to bad% to
+  30%”, only a name of the catalog can hold the first value.
+- An empty target is rejected too. A repeated space leaves one between “dim” and
+  “to 30%”.
+- A middle value cannot be skipped, as in “move it from to 2”.
+- A line that denies a command or joins a second clause, such as “do not dim it
+  to 30%” or “dim it to 30% and dim it to 20%”, is `Conflicting`. So is a second
+  clause inside a text value, as in “rename the hall to attic and rename the hall”,
+  “rename the hall to attic or rename the hall”, or “rename the hall to attic but
+  turn off the lamp”. Words such as “also” and “please” before the second verb
+  change nothing. Other words before the first verb do not hide the second, as in
+  “hello, turn on the lamp and turn off the hall”. A second clause can also
+  spell a pattern that opens with a capture, as in “rename the hall to attic; 30%
+  on the lamp” or “turn on the hall and 30% on the lamp” with “{level}% on
+  {target}”. The same holds for a capture attached to the first word, as in “and
+  ch3 on the lamp” with “ch{number} on {target}”. A name of the catalog can hold
+  such words.
+- Words that follow the target, such as the “on” of “turn {target} on”, are part
+  of the request, so “turn the lamp” is no draft.
+- A pattern that opens with a value or a target, such as “{target} to {level}%”,
+  makes a draft only once the line holds one of its words. “the lamp to” misses
+  the level, and “the lamp” alone is no draft. A line that is the name of a target
+  and also spells the whole pattern is the command.
+
+### Complete a command across turns
+
+`ConversationBuilder::drafts` builds a `DraftConversation`. Give it the same
+query, minimum similarity, and handler as a `Conversation`.
+
+```rust
+{{#include ../../crates/esp-agent/tests/home_assistant.rs:draft_conversation}}
+```
+
+It asks which target first, and then for one missing value at a time. It keeps
+the typed values and the target IDs, never an earlier line, and each
+conversation keeps its own. A turn reads a line in this order:
+
+1. A cancel phrase drops the pending command.
+2. A command of the patterns, complete or unfinished, replaces the pending one.
+   A rejected command also drops it, and no paraphrase matching retries it. So
+   does an unfinished command that the filter of the query refuses. Typing
+   correction never changes a rejected line that holds a denial or a second clause,
+   so “not turn on the lamp” cannot become “now turn on the lamp”, and it never
+   replaces a “not” or “never” in an answer or any other line. While the
+   user chooses a target, a line that picks one, such as an alias “next to the
+   couch”, is the answer unless it spells a complete command.
+3. A valid answer fills the value that the conversation asked for. An answer
+   carries the unit of its pattern, such as “37%” or “37 percent”. A field without
+   a unit takes the value alone. Between two values, as in “{level} percent for
+   {time}”, a unit that follows a space is optional. An answer that fits two
+   patterns equally well with different values is refused, as “attic please” is
+   for a name that ends both “to {name}” and “to {name} please”. If the handler
+   uses another vocabulary than the derived patterns, an exact command of that
+   vocabulary replaces the pending one instead of filling the value.
+4. The handler's `parse` reads other complete commands, such as paraphrases.
+   While the user chooses a target it gets exact commands only.
+5. Anything else answers the pending question. A refused answer leaves it open.
+
+| Outcome        | Meaning                                                          |
+| -------------- | ---------------------------------------------------------------- |
+| `Executed`     | The handler ran the action successfully and returned its result. |
+| `Failed`       | The handler returned an error while running the action.          |
+| `Clarify`      | Ask the user to choose one of the returned targets.              |
+| `NeedTarget`   | Ask for a complete command with a more specific target.          |
+| `NeedField`    | Ask for this value.                                              |
+| `Rejected`     | The command or the answer was refused, and nothing ran.          |
+| `Unrecognized` | The input did not parse, and no question is pending.             |
+| `Cancelled`    | The user said a cancel phrase.                                   |
+
+`pending_field` returns the value that the conversation is waiting for, and
+`pending_targets` the targets of that command. After a `Rejected` answer, use
+`pending_field` to ask the question again. The home assistant uses
+`pending_targets` to refuse a brightness question about two lamps.
+
+When a text value lets the name end at more than one place, as in “rename the lamp
+next to the couch to reading light”, the conversation takes the place that gives a
+name of the catalog. `parse_draft` has no catalog, so such a line is `Ambiguous`.
+
+A number after a target that the catalog knows is a value, so “dim the desk lamp
+150” is `Conflicting`. When a number belongs to a target, as in “lamp 2” or “lamp
+next to couch 2”, declare it in the name or an alias, not only in the description.
+
+### Expiry, permissions, and stale targets
+
+The conversation has no clock. Call `cancel` when a question expires and
+`forget` when a session ends.
+
+```rust
+{{#include ../../crates/esp-agent/tests/home_assistant.rs:draft_expiry}}
+```
+
+Before a kept command runs, every target must still be
+`target_available`, or the outcome is `NeedTarget`. Permissions and device state
+are yours: check them in `dispatch`. Only a successful dispatch changes what
+“it” refers to.
+
+### Limits
+
+`DraftLimits` bounds one line. A turn over a limit returns a `DraftError` and
+runs nothing. It also drops the pending command, because the line may have been
+its replacement. `max_fields` counts the target, and also bounds a paraphrase of a
+derived pattern. A pattern that opens with a value or a target counts only once the
+line holds one of its words.
+
+| Field             | Default | Error        |
+| ----------------- | ------- | ------------ |
+| `max_input_bytes` | 256     | `InputLimit` |
+| `max_fields`      | 8       | `FieldLimit` |
+| `max_steps`       | 4096    | `WorkLimit`  |
+
+The conversation keeps one command, and at most `context(n)` target IDs. An
+unfinished command whose targets do not fit returns `StateLimit`, and with
+`n = 0` only complete commands run. A failed reservation of kept state returns
+`OutOfMemory`. Typing correction and matching by meaning allocate temporary
+buffers, as in any turn, and your field parsers, catalog, and `dispatch` bound
+their own memory.
+
+`parse_draft` and a turn spend `max_steps` the same way on a line that they
+understand. A turn also spends the steps that are left on typing correction, and
+reads a corrected line with a second budget, so one turn takes at most twice
+`max_steps`. A correction that runs out of steps returns `WorkLimit`.
+
+Drafts read the derived patterns only, not a `vocabulary!` or a
+`RuntimeVocabulary`. With one of those, a `CommandHandler` reads complete
+commands from it and makes no draft.
+
+### Drafts in the home assistant
+
+The `home-assistant` firmware turns the outcomes into prompts. It repeats a
+question after a refused answer, and refuses to ask a brightness for two lamps.
 
 ```rust
 {{#include ../../examples/home-assistant/src/home.rs:brightness_followup}}
 ```
-
-The conversation looks like this. An invalid value repeats the question.
 
 ```text
 > Dim the lamp
 Which lamp, the desk lamp or the floor lamp?
 > The desk one
 To what brightness?
-> 150 percent
+> 150%
 To what brightness?
 > 37 percent
 The desk lamp is at 37 percent.
 ```
 
-The firmware keeps this state next to its devices, one value for each
-conversation, and the question is independent of the memory limit of the `Conversation`. A
-new command abandons it, even a paraphrase such as “Put the floor lamp on”, a
-command that needs a clarification, or one that names an unknown lamp. A
-malformed command such as “Dim the floor lamp to 150%” abandons it too, so a
-later “37 percent” cannot revive the old question. The firmware also rejects
-commands with separate clauses or explicit rejections, such as “Turn on the
-desk lamp? No” or “Turn on the lamp next to the couch, no thanks”. It rejects
-undeclared lists of targets; to switch both lamps at once, say “Turn on the
-living room lights”. The firmware clears the question after the turn, because
-`parse` must not change any state.
-
-A unique exact command skips command-ranking embeddings, but the entity resolver
-can still embed a non-exact target, such as “the lamp by the couch”. When a line
-qualifies for semantic command matching, the parser embeds the query and candidate
-phrases and can embed the query again after binding the fields. If the serial
-line is too long, the firmware asks for a shorter command. If the retained line starts with
-“dim”, “turn”, “switch”, “trun”, “shut”, or “set”, it drops the brightness
-question. Other truncated input leaves the question open.
+A new command replaces the question. The firmware also drops it for any line that
+starts with “dim”, “turn”, “switch”, “trun”, “shut”, or “set”, even one too long
+for the serial buffer, so a later “37 percent” cannot revive it. Other truncated
+input leaves it open. The firmware rejects commands with separate clauses or
+explicit rejections, such as “Turn on the desk lamp? No”, and undeclared lists
+of targets. To switch both lamps at once, say “Turn on the living room lights”.
 
 ```text
-> Dim the lamp to 37%
-Which lamp, the desk lamp or the floor lamp?
 > Dim desk lamp
 To what brightness?
 > Turn on the floor lamp
@@ -485,9 +647,6 @@ The floor lamp is on.
 > 37 percent
 Sorry, I did not understand. Try "Turn on the lamp".
 ```
-
-A group has no single brightness question, so “Dim the living room lights”
-replies that you must name one lamp. A complete command still works on a group.
 
 The same walkthrough runs on your computer with `just test` in the
 [home assistant integration test][home-assistant-test].

@@ -8,7 +8,7 @@
 #![deny(clippy::large_stack_frames)]
 
 use esp_agent::model::{Embedder, Model};
-use esp_agent::turns::Conversation;
+use esp_agent::turns::{Conversation, DraftLimits};
 use esp_backtrace as _;
 use esp_hal::main;
 use example_common::board::{self, PROMPT};
@@ -49,6 +49,7 @@ fn main() -> ! {
     let embedder = Embedder::new(USEM);
     let mut conversation = Conversation::builder(embedder)
         .context(CONTEXT_TARGETS)
+        .drafts(DraftLimits::default())
         .build();
     // ANCHOR_END: agent_setup
     info!("the conversation ranks the command phrases of the home");
@@ -63,6 +64,7 @@ fn main() -> ! {
     println!("  Turn on the living room lights");
     println!("  Dim the lamp");
     println!("  The floor one");
+    println!("  150%");
     println!("  37 percent");
     println!("  Never mind");
     println!("  (empty line) cancel the question");

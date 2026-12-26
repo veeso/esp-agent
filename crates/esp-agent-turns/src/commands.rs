@@ -39,6 +39,10 @@ use crate::semantic::{
 /// `#[commands(cancel("cancel", "never mind"))]` on the enum declares the phrases that
 /// cancel a pending question, which [`CANCEL`](Self::CANCEL) holds.
 ///
+/// `#[commands(drafts)]` also reads unfinished commands. It implements
+/// [`DraftCommands`](crate::DraftCommands) and adds `parse_draft` to the enum, with a field
+/// enum and a draft alias named after it, such as `ActionField` and `ActionDraft`.
+///
 /// If the manifest lists both the facade and the turns crate and enables only one, set
 /// `#[commands(crate = ::esp_agent::turns)]` or `#[commands(crate = ::esp_agent_turns)]` on the
 /// enum to select the enabled dependency. Use its local name for a renamed dependency.
@@ -200,6 +204,8 @@ pub struct Vocabulary<T> {
     cancel: &'static [&'static str],
     /// The phrases and constructors of a declared vocabulary. A handwritten parser has none.
     declared: Option<Declared<T>>,
+    /// Whether these are the derived patterns of the action.
+    derived: bool,
 }
 
 impl<T> Vocabulary<T> {
@@ -210,6 +216,7 @@ impl<T> Vocabulary<T> {
             parse: Exact::Plain(parse),
             cancel: &[],
             declared: None,
+            derived: false,
         }
     }
 
@@ -221,6 +228,7 @@ impl<T> Vocabulary<T> {
             parse: Exact::Classified(parse),
             cancel: &[],
             declared: None,
+            derived: false,
         }
     }
 
@@ -382,14 +390,14 @@ impl<T: TurnCommands> Vocabulary<T> {
     /// [`CommandHandler::set_vocabulary`] to restore it after switching languages.
     #[must_use]
     pub const fn derived() -> Self {
-        Self::classified(T::parse_exact)
-            .with_cancel(T::CANCEL)
-            .declared(Declared {
-                previous: T::PREVIOUS,
-                phrases: T::PHRASES,
-                build: |(action, fields)| T::build_action(action, fields),
-                accepts: |(action, field, text)| T::accepts_action(action, field, text),
-            })
+        let mut vocabulary = Self::classified(T::parse_exact);
+        vocabulary.derived = true;
+        vocabulary.with_cancel(T::CANCEL).declared(Declared {
+            previous: T::PREVIOUS,
+            phrases: T::PHRASES,
+            build: |(action, fields)| T::build_action(action, fields),
+            accepts: |(action, field, text)| T::accepts_action(action, field, text),
+        })
     }
 }
 
@@ -475,6 +483,11 @@ impl<T> ActiveVocabulary<T> {
             Source::Compiled(words) => words.build_lexical_index(config),
             Source::Runtime(words) => words.build_lexical_index(config),
         }
+    }
+
+    /// Returns whether these are the derived patterns of the action.
+    fn is_derived(&self) -> bool {
+        matches!(&self.0, Source::Compiled(words) if words.derived)
     }
 
     /// Returns whether there are command phrase literals for word overlap to rank.
@@ -727,6 +740,10 @@ where
 
     fn cancels(&self, input: &str) -> bool {
         self.handler.cancels(input)
+    }
+
+    fn reads_derived_patterns(&self) -> bool {
+        self.handler.parse.is_derived()
     }
 
     fn on_cancel(&mut self, pending: Option<T>) {
