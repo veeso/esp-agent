@@ -18,10 +18,10 @@ required.
 
 ```toml
 [dependencies]
-esp-agent-evidence = "0.9"
-esp-agent-model = "0.9"
-esp-agent-ranking = "0.9"
-esp-agent-retrieval = "0.9"
+esp-agent-evidence = "0.10"
+esp-agent-model = "0.10"
+esp-agent-ranking = "0.10"
+esp-agent-retrieval = "0.10"
 ```
 
 A search hit leads to its evidence like this:

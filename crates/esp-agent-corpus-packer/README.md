@@ -14,7 +14,7 @@ Add the crate to the `build-dependencies` of the firmware, never to its
 
 ```toml
 [build-dependencies]
-esp-agent-corpus-packer = "0.9"
+esp-agent-corpus-packer = "0.10"
 ```
 
 Pack the documents and write the artifact that the firmware includes:

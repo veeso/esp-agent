@@ -21,10 +21,10 @@ dependencies to the firmware manifest. No library feature flags are required.
 
 ```toml
 [dependencies]
-esp-agent-entity-resolution = "0.9"
-esp-agent-model = "0.9"
-esp-agent-ranking = "0.9"
-esp-agent-turns = "0.9"
+esp-agent-entity-resolution = "0.10"
+esp-agent-model = "0.10"
+esp-agent-ranking = "0.10"
+esp-agent-turns = "0.10"
 ```
 
 Declare the devices and the commands, then run each line through a

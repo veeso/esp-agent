@@ -2,6 +2,102 @@
 
 All notable changes to this project are documented in this file.
 
+## 0.10.0
+
+Released on 2026-12-26
+
+### Breaking changes
+
+- **entity-resolution:** resolve scoped references against the entity catalog
+
+> The target catalogs moved from esp-agent-turns to esp-agent-entity-resolution
+> and are generic over the ID type. Import TargetCatalog, TargetLookup,
+> TargetMatch, and CatalogError from esp_agent::entity_resolution instead of
+> esp_agent::turns. TargetId is removed: use your own ID type, such as u32 or an
+> enum. TargetCatalog takes it as a parameter (`static LAMPS: TargetCatalog<u32>
+> = targets! { .. }`), and targets! accepts any constant expression as an ID.
+> DynamicTargetCatalog is replaced by `EntityCatalog<T, S>` and DynamicTarget by
+> `Entity<T, S>`, whose with_replies is now with_aliases; S is the scope type,
+> () when unused. The replies keyword of targets! and the replies key of target!
+> are renamed aliases. TurnHandler and TargetLookup have an associated type
+> Target that replaces TargetId in resolve_targets, target_available,
+> matches_target, and dispatch. `Conversation<A>` is now `Conversation<A, T>`
+> and `TurnOutcome<S, E>` is now `TurnOutcome<S, E, T>`, where T is the target
+> type. CommandHandler no longer defaults its catalog type to TargetCatalog. A
+> previous-target reference to a single remembered target that the handler
+> reports unavailable now returns TurnOutcome::NeedTarget instead of
+> dispatching.
+
+- **esp-agent:** remove the Agent factory (#135)
+
+> esp_agent::Agent was removed. Use Embedder::new or Embedder::with_config and construct components directly. Keep the same Corpus value across requests to retain entries.
+
+### Added
+
+- Breaking: **entity-resolution:** resolve scoped references against the entity catalog
+
+> Add esp-agent-entity-resolution, exposed by the facade as the entity_resolution
+> module behind the entity-resolution feature, which turns enables. An
+> EntityResolver owns an EntityCatalog of firmware entities with names, aliases,
+> descriptions, and scopes. It resolves an informal reference to the canonical ID
+> by exact name, group, choice, and alias in the requested scope, then by meaning,
+> and reports ambiguity instead of guessing. It caches the embedded prototypes of
+> every entry and refreshes them on insert, update, remove, and clear, so a stale
+> ID is never returned. A group phrase keeps its whole membership in any scope.
+> The resolver implements TargetLookup, so conversations can resolve descriptions
+> by meaning, and a follow-up such as "turn it off" no longer dispatches a target
+> that the catalog has removed. TurnHandler gains names_target, which tells a turn
+> whether a selector names a target exactly, so a misspelled name is corrected
+> before the meaning decides.
+
+- **evidence:** return verbatim manual evidence with source ranges (#133)
+
+> Add esp-agent-evidence, exposed by the facade as the evidence module behind the
+> evidence feature, which enables search. An
+> EvidenceExtractor takes the hits of a semantic or hybrid search, splits them
+> into sentences, scores each sentence against the query with the static model, and
+> returns verbatim spans with their hit, corpus index, payload, byte range, and
+> score. Spans keep the prerequisites, negations, and references they depend on,
+> fall back to the whole passage when the context is too large, and are dropped
+> when their context lies outside the passage.
+>
+> An optional boost ranks sentences that repeat the query's identifiers first. It
+> is off by default, because it passes the same cases as plain sentence similarity
+> with every supported model on the pump manual fixture. The similarity threshold
+> defaults to 0.64, the middle of the range where both usem models pass the most
+> cases.
+>
+> Candidate, sentence, span, and byte limits are enforced without cutting a span,
+> and Evidence reports what was omitted and whether the extractor abstained. A pump
+> manual fixture compares extraction with search-only results, and the baseline
+> page records quality, latency, and peak heap. With usem-500k-en, extraction
+> passes 8 of 9 cases and returns 47% of the bytes of search alone, which passes
+> 5 of 9. No threshold passes all nine: the warranty question scores 0.47 and the
+> unanswerable price question 0.61.
+
+- **retrieval:** search knowledge packed on the host from flash (#136)
+
+> Firmware can now pack documents on the build machine with pack_corpus! or the
+> esp-agent-corpus-packer library and load the result with PackedCorpus::from_bytes. The artifact
+> holds the source text, the passage ranges, the precomputed vectors, and optional BM25 postings,
+> and the device searches it in place: no chunking, passage embedding, or index building at boot,
+> and neither the vectors nor the text are copied into RAM. PackedCorpus searches like Corpus,
+> with the same rankings, filters, hints, and hit types, and rejects artifacts built for another
+> model or embedder configuration, truncated or corrupted bytes, and non-finite vectors.
+>
+> The packed-corpus example answers questions about two manuals and, with its compare feature,
+> measures boot time, heap, flash, and query latency against an in-memory corpus.
+
+- **turns:** complete typed commands across conversation turns (#137)
+
+> Derive typed drafts from command patterns and retain validated replies per session. Dispatch only complete requests against available targets.
+
+### Changed
+
+- Breaking: **esp-agent:** remove the Agent factory (#135)
+
+> Let firmware own each component and keep its state across requests. Show direct construction in the guides and examples.
+
 ## 0.9.0
 
 Released on 2026-12-15

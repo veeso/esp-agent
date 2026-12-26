@@ -19,9 +19,9 @@ dependencies to the firmware manifest. No library feature flags are required.
 
 ```toml
 [dependencies]
-esp-agent-classifier = "0.9"
-esp-agent-model = "0.9"
-esp-agent-ranking = "0.9"
+esp-agent-classifier = "0.10"
+esp-agent-model = "0.10"
+esp-agent-ranking = "0.10"
 ```
 
 ```rust

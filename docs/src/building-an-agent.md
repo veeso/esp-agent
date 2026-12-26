@@ -17,7 +17,7 @@ on by default, and `turns`. Enable `int8` for the µSEM model used in the guides
 
 ```toml
 [dependencies]
-esp-agent = { version = "0.9", features = ["turns", "int8"] }
+esp-agent = { version = "0.10", features = ["turns", "int8"] }
 ```
 
 See [Choosing a configuration](crates.md#choosing-a-configuration) for smaller
